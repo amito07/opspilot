@@ -1,0 +1,10 @@
+**/.env
+**/.env.*
+**/node_modules
+**/dist
+**/coverage
+.git
+.claude
+.superpowers
+apps/ai-engine
+docs
