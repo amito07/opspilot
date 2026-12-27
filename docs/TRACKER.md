@@ -1,6 +1,6 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 2, plan not written yet
+**Now:** Phase 2, waiting for plan approval
 **Progress:** 1 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
@@ -51,5 +51,6 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 
 - Design: `docs/superpowers/specs/2026-12-27-opspilot-mvp-design.md`
 - Phase 1 plan: `docs/superpowers/plans/2026-12-27-phase-01-project-skeleton.md`
+- Phase 2 plan: `docs/superpowers/plans/2026-12-28-phase-02-tenant-isolation.md`
 
 Each later phase gets its own detailed plan when the one before it is 🟢.
