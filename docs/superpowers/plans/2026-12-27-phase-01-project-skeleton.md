@@ -19,7 +19,7 @@
 - No Redis. No product features in this phase.
 - `GEMINI_API_KEY` is blank by default, and everything must start without it.
 - Logs and responses never contain connection strings or passwords.
-- Host ports bind to `127.0.0.1` only: Postgres 5433, API 3001, AI engine 8000.
+- Host ports bind to `127.0.0.1` only: Postgres 5434, API 3001, AI engine 8000.
 - Must work on Windows, macOS and Linux. Lockfiles are committed.
 
 ## Review Focus
@@ -51,7 +51,7 @@
 - Create: `package.json`, `pnpm-workspace.yaml`, `.node-version`, `.gitignore`, `.gitattributes`, `.env.example`, `docker-compose.yml`
 
 **Interfaces:**
-- Produces: Compose service `postgres`, database `opspilot`, user `opspilot`; host URL `postgresql://opspilot:opspilot_dev@127.0.0.1:5433/opspilot`; container URL uses host `postgres` and port 5432.
+- Produces: Compose service `postgres`, database `opspilot`, user `opspilot`; host URL `postgresql://opspilot:opspilot_dev@127.0.0.1:5434/opspilot`; container URL uses host `postgres` and port 5432.
 
 - [ ] **Step 1: Prepare the machine**
 
@@ -72,7 +72,7 @@ Run `git init -b main` in `D:\opspilot`.
 
 ```dotenv
 POSTGRES_PASSWORD=opspilot_dev
-DATABASE_URL=postgresql://opspilot:opspilot_dev@127.0.0.1:5433/opspilot
+DATABASE_URL=postgresql://opspilot:opspilot_dev@127.0.0.1:5434/opspilot
 API_PORT=3001
 LLM_PROVIDER=gemini
 GEMINI_API_KEY=
@@ -81,7 +81,7 @@ GEMINI_MODEL=gemini-3.8-flash
 
 - [ ] **Step 4: Add Postgres to `docker-compose.yml`**
 
-Image `postgres:18`, port `127.0.0.1:5433:5432`, health check `pg_isready -U opspilot -d opspilot`. Password is `${POSTGRES_PASSWORD:-opspilot_dev}`. Mount the named volume at `/var/lib/postgresql`: version 18 images moved the data directory, and the older `/var/lib/postgresql/data` mount fails.
+Image `postgres:18`, port `127.0.0.1:5434:5432`, health check `pg_isready -U opspilot -d opspilot`. Password is `${POSTGRES_PASSWORD:-opspilot_dev}`. Mount the named volume at `/var/lib/postgresql`: version 18 images moved the data directory, and the older `/var/lib/postgresql/data` mount fails.
 
 - [ ] **Step 5: Verify**
 
@@ -121,7 +121,7 @@ Vitest does not emit the decorator metadata NestJS injection needs, so `vitest.c
 - [ ] **Step 1: Write the failing config tests**
 
 ```ts
-const url = 'postgresql://u:p@127.0.0.1:5433/db'
+const url = 'postgresql://u:p@127.0.0.1:5434/db'
 
 test('uses port 3001 by default', () => {
   expect(loadConfig({ DATABASE_URL: url })).toEqual({ port: 3001, databaseUrl: url })
@@ -208,7 +208,7 @@ git commit -m "feat(api): add health and readiness endpoints"
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-URL = "postgresql://u:p@127.0.0.1:5433/db"
+URL = "postgresql://u:p@127.0.0.1:5434/db"
 
 @pytest.mark.parametrize("env", [{}, {"DATABASE_URL": ""}, {"DATABASE_URL": "  "}])
 def test_database_url_is_required(env):
@@ -328,7 +328,7 @@ Expected: all pass.
 
 - [ ] **Step 6: Add CI and the README**
 
-The workflow runs on pushes and pull requests with a `postgres:18` service on port 5433. It installs with frozen lockfiles and runs the same commands as `pnpm check`. It has `contents: read` permission only. The README covers prerequisites, the four root commands, ports, and where the tracker is.
+The workflow runs on pushes and pull requests with a `postgres:18` service on port 5434. It installs with frozen lockfiles and runs the same commands as `pnpm check`. It has `contents: read` permission only. The README covers prerequisites, the four root commands, ports, and where the tracker is.
 
 - [ ] **Step 7: Mark the phase**
 

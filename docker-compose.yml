@@ -1,0 +1,22 @@
+name: opspilot
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: opspilot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-opspilot_dev}
+      POSTGRES_DB: opspilot
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      # Version 18 images keep data in a versioned folder under this path.
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U opspilot -d opspilot"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres-data:
