@@ -1,2 +1,6 @@
 packages:
   - apps/api
+
+# This script only checks for a prebuilt binary, which is already installed.
+allowBuilds:
+  "@swc/core": false
