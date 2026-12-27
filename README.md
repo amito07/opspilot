@@ -32,5 +32,8 @@ Every app has `/health` (it is running) and `/ready` (it can reach the database)
 
 ## Settings
 
-The defaults work without any setup. To change a setting, copy `.env.example` to `.env`. Git ignores `.env`.
-`GEMINI_API_KEY` can stay blank until Phase 11.
+The defaults work without any setup. To change a setting, copy `.env.example` to `.env`, edit it, and run `pnpm stack:up` again. Git ignores `.env`.
+
+- `GEMINI_API_KEY` can stay blank until Phase 11.
+- Choose `POSTGRES_PASSWORD` before the first start, using only letters, numbers, `-` and `_`. Changing it later in `.env` does not change it in the database, so the apps would stop connecting.
+- `pnpm check` does not read `.env`. If you changed the password, set `DATABASE_URL` in your terminal first, for example `postgresql://opspilot:<password>@127.0.0.1:5434/opspilot`.

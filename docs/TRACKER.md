@@ -1,7 +1,7 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 1, waiting for plan approval
-**Progress:** 0 of 15 phases done
+**Now:** Phase 2, plan not written yet
+**Progress:** 1 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
 
@@ -9,7 +9,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 
 | # | Phase | Goal | Done when | Status |
 |---|---|---|---|---|
-| 1 | Project skeleton | API, AI worker and database run together | One command starts all three in Docker and the smoke test passes | ⬜ |
+| 1 | Project skeleton | API, AI worker and database run together | One command starts all three in Docker and the smoke test passes | 🟢 |
 | 2 | Tenant isolation | One organization can never see another's data | Cross-tenant tests pass using the real app database roles | ⬜ |
 | 3 | First ingestion | Accept logs and metrics safely | A batch sent with a credential is stored under the right organization, and planted secrets are nowhere in the database or app logs | ⬜ |
 | 4 | First investigation | Prove the full path with a fake AI model | One command sends telemetry, creates an incident, runs an investigation and prints a report with evidence links | ⬜ |
@@ -29,7 +29,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 
 | Before phase | What | Status |
 |---|---|---|
-| 1 | Docker Desktop running | ⬜ |
+| 1 | Docker Desktop running | 🟢 |
 | 11 | Gemini API key (simulated data only) | ⬜ |
 | After 15 | Billing enabled on the Gemini project, before any real telemetry | ⬜ |
 | After 15 | A real application to connect, and a server to run Docker | ⬜ |
@@ -38,6 +38,14 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 
 | Date | Phase | Result and proof |
 |---|---|---|
+| 2026-12-27 | 1 | 🟢 Smoke test 4 of 4. Both apps survive a database stop and recover without a restart. 28 tests, lint, types and formatting pass. Independent review done and its 3 important findings fixed. CI is written but has not run, because the repo is not on GitHub yet. |
+
+## Phase 1 leftovers (minor)
+
+- API logs a database timeout only as `Error`; a clearer label would help.
+- CI does not build the Docker images or run the smoke test.
+- CI would run twice for a pull request from a branch in this repo.
+- The API's lost-connection test simulates the event instead of cutting a real connection.
 
 ## Documents
 
