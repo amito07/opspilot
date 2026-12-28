@@ -5,6 +5,7 @@ import psycopg
 import pytest
 from psycopg.pq import TransactionStatus
 
+from app import tenant
 from app.tenant import tenant_transaction
 
 pytestmark = pytest.mark.anyio
@@ -106,3 +107,148 @@ async def test_worker_cannot_write_services(worker, orgs):
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         async with tenant_transaction(worker, orgs.a):
             await worker.execute("update services set name = 'changed'")
+
+
+async def test_two_tasks_cannot_both_start_on_one_connection(worker, orgs):
+    async def names_in(organization_id):
+        async with tenant_transaction(worker, organization_id):
+            return await service_names(worker)
+
+    async with worker.lock:  # as if other queries were waiting their turn
+        first = asyncio.create_task(names_in(orgs.a))
+        second = asyncio.create_task(names_in(orgs.b))
+        await asyncio.sleep(0)  # both have now looked at the connection
+    results = await asyncio.gather(first, second, return_exceptions=True)
+    assert results[0] == ["a-service"]
+    assert isinstance(results[1], RuntimeError)
+
+
+async def test_refuses_to_become_a_savepoint_of_another_transaction(worker, orgs):
+    finished = asyncio.Event()
+
+    async def other_transaction() -> list[str]:
+        async with worker.transaction():
+            await finished.wait()
+            return await service_names(worker)
+
+    async def use_tenant() -> None:
+        async with tenant_transaction(worker, orgs.a):
+            pass
+
+    async with worker.lock:
+        other = asyncio.create_task(other_transaction())
+        ours = asyncio.create_task(use_tenant())
+        await asyncio.sleep(0)
+    with pytest.raises(RuntimeError, match="already in a transaction"):
+        await ours
+    finished.set()
+    assert await other == []  # still usable, and without an organization
+
+
+@pytest.mark.parametrize("cancellations", [1, 2])
+@pytest.mark.parametrize("block_fails", [False, True])
+async def test_closes_the_connection_when_cancelled_while_leaving(
+    worker, orgs, block_fails, cancellations
+):
+    leaving = asyncio.Event()
+    queries: list[asyncio.Task[object]] = []
+
+    async def work() -> None:
+        async with tenant_transaction(worker, orgs.a):
+            queries.append(asyncio.create_task(worker.execute("select pg_sleep(30)")))
+            await asyncio.sleep(0)  # the query now holds the connection
+            leaving.set()
+            if block_fails:
+                raise ValueError
+
+    task = asyncio.create_task(work())
+    try:
+        await leaving.wait()
+        for _ in range(cancellations):
+            task.cancel()
+            await asyncio.sleep(0)
+        done, _ = await asyncio.wait({task}, timeout=10)
+        assert done
+        assert task.cancelled()
+        assert worker.closed
+        with pytest.raises(psycopg.errors.QueryCanceled):
+            await queries[0]
+    finally:
+        queries[0].cancel()
+        await asyncio.wait(queries)
+
+
+async def test_gives_up_on_a_connection_that_is_never_released(worker, orgs, monkeypatch):
+    monkeypatch.setattr(tenant, "CLEANUP_TIMEOUT_SECONDS", 0.1)
+    held = asyncio.Event()
+    release = asyncio.Event()
+    holders: list[asyncio.Task[None]] = []
+
+    async def hold_connection() -> None:
+        async with worker.lock:
+            held.set()
+            await release.wait()
+
+    async def work() -> None:
+        async with tenant_transaction(worker, orgs.a):
+            holders.append(asyncio.create_task(hold_connection()))
+            await held.wait()
+
+    task = asyncio.create_task(work())
+    try:
+        await held.wait()
+        await asyncio.sleep(0)  # the block is now waiting to leave
+        task.cancel()
+        done, _ = await asyncio.wait({task}, timeout=5)
+        assert done
+        assert task.cancelled()
+        release.set()
+        await holders[0]
+        with pytest.raises(psycopg.OperationalError):
+            await service_names(worker)
+    finally:
+        release.set()
+        await asyncio.wait({task, *holders})
+        await worker.close()
+
+
+async def test_closes_the_connection_when_leaving_out_of_order(worker, orgs):
+    entered = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def nested_transaction() -> None:
+        async with worker.transaction():
+            entered.set()
+            await finished.wait()
+
+    with pytest.raises(psycopg.transaction.OutOfOrderTransactionNesting):
+        async with tenant_transaction(worker, orgs.a):
+            nested = asyncio.create_task(nested_transaction())
+            await entered.wait()
+    closed = worker.closed
+    finished.set()
+    await asyncio.wait({nested})
+    assert closed
+
+
+async def test_reports_that_a_failed_query_discarded_the_work(worker, orgs):
+    with pytest.raises(RuntimeError, match="rolled back"):
+        async with tenant_transaction(worker, orgs.a):
+            await worker.execute("select set_config('app.test_marker', 'written', false)")
+            with pytest.raises(psycopg.errors.DivisionByZero):
+                await worker.execute("select 1/0")
+    assert worker.info.transaction_status == TransactionStatus.IDLE
+    assert await marker(worker) == ""
+
+
+class FalsyError(Exception):
+    def __bool__(self) -> bool:
+        return False
+
+
+async def test_rolls_back_on_an_exception_that_is_falsy(worker, orgs):
+    with pytest.raises(FalsyError):
+        async with tenant_transaction(worker, orgs.a):
+            await worker.execute("select set_config('app.test_marker', 'written', false)")
+            raise FalsyError
+    assert await marker(worker) == ""
