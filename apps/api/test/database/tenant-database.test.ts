@@ -71,6 +71,74 @@ test('rolls back and leaves nothing behind after an error', async () => {
   expect(await tenants.run(orgA, serviceNames)).toEqual(['a-service'])
 })
 
+// Kysely skips the rollback for errors that say a transaction has already ended, without checking
+// which transaction they came from.
+async function expectRolledBack(sharedPool: Pool, rejection: Promise<unknown>, thrown: () => unknown) {
+  const error = await rejection.then(
+    () => expect.unreachable('run should have rejected'),
+    (reason: unknown) => reason,
+  )
+  expect(error).toBe(thrown())
+  expect.soft((await sharedPool.query('select * from services')).rows).toEqual([])
+  await new TenantDatabase(sharedPool).run(orgA, serviceNames)
+  const { rows } = await admin.query('select name from services where organization_id = $1', [orgB])
+  expect(rows).toEqual([{ name: 'b-service' }])
+}
+
+test('rolls back when a nested run fails to commit', async () => {
+  // The nested run needs a second connection.
+  const nestingPool = new Pool({ connectionString: testUrls.api, max: 2 })
+  try {
+    const nesting = new TenantDatabase(nestingPool)
+    let thrown: unknown
+    const rejection = nesting.run(orgB, async (trx) => {
+      await insertService(trx, orgB, 'from-nested')
+      try {
+        // Swallowing a failed query leaves the inner transaction aborted, so its commit fails.
+        await nesting.run(orgA, async (inner) => {
+          await sql`select 1 / 0`.execute(inner).catch(() => {})
+        })
+      } catch (error) {
+        thrown = error
+        throw error
+      }
+    })
+    await expectRolledBack(nestingPool, rejection, () => thrown)
+    expect(thrown).toBeInstanceOf(Error)
+  } finally {
+    await nestingPool.end()
+  }
+})
+
+test('rolls back when work uses a transaction kept from an earlier run', async () => {
+  let kept!: Transaction<Database>
+  await tenants.run(orgA, (trx) => {
+    kept = trx
+    return Promise.resolve()
+  })
+  let thrown: unknown
+  const rejection = tenants.run(orgB, async (trx) => {
+    await insertService(trx, orgB, 'from-leaked')
+    try {
+      await serviceNames(kept)
+    } catch (error) {
+      thrown = error
+      throw error
+    }
+  })
+  await expectRolledBack(pool, rejection, () => thrown)
+  expect(thrown).toBeInstanceOf(Error)
+})
+
+test('passes on a thrown value that is not an Error', async () => {
+  const thrown: unknown = { reason: 'stop' }
+  const work = async (trx: Transaction<Database>) => {
+    await serviceNames(trx)
+    throw thrown
+  }
+  await expect(tenants.run(orgA, work)).rejects.toBe(thrown)
+})
+
 test('keeps simultaneous organizations apart', async () => {
   const sharedPool = new Pool({ connectionString: testUrls.api, max: 5 })
   try {
