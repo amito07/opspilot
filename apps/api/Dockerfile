@@ -20,6 +20,7 @@ COPY --from=production-dependencies /repo/node_modules /repo/node_modules
 COPY --from=production-dependencies /repo/apps/api/node_modules ./node_modules
 COPY --from=build /repo/apps/api/dist ./dist
 COPY apps/api/package.json ./
+COPY apps/api/migrations ./migrations
 USER node
 EXPOSE 3001
 CMD ["node", "dist/main.js"]

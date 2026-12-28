@@ -36,18 +36,34 @@ services:
       timeout: 3s
       retries: 30
 
+  # Creates the database roles and applies migrations, then exits. Only this service gets the admin URL.
+  db-setup:
+    # Built by the api service.
+    image: opspilot-api
+    pull_policy: never
+    command: ["node", "dist/database/setup.js"]
+    environment:
+      ADMIN_DATABASE_URL: postgresql://opspilot:${POSTGRES_PASSWORD:-opspilot_dev}@postgres:5432/opspilot
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:-migrator_dev}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:-api_dev}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:-worker_dev}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
+    image: opspilot-api
     build:
       context: .
       dockerfile: apps/api/Dockerfile
     environment:
-      DATABASE_URL: &database-url postgresql://opspilot:${POSTGRES_PASSWORD:-opspilot_dev}@postgres:5432/opspilot
+      DATABASE_URL: postgresql://opspilot_api:${API_DB_PASSWORD:-api_dev}@postgres:5432/opspilot
       API_PORT: "3001"
     ports:
       - "127.0.0.1:3001:3001"
-    depends_on: &needs-postgres
-      postgres:
-        condition: service_healthy
+    depends_on: &needs-db-setup
+      db-setup:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 3s
@@ -57,13 +73,13 @@ services:
   ai-engine:
     build: apps/ai-engine
     environment:
-      DATABASE_URL: *database-url
+      DATABASE_URL: postgresql://opspilot_worker:${WORKER_DB_PASSWORD:-worker_dev}@postgres:5432/opspilot
       LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
     ports:
       - "127.0.0.1:8000:8000"
-    depends_on: *needs-postgres
+    depends_on: *needs-db-setup
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
       interval: 3s

@@ -13,7 +13,7 @@ AI-assisted incident investigation. Progress is in [docs/TRACKER.md](docs/TRACKE
 
 | Command | What it does |
 |---|---|
-| `pnpm stack:up` | Build and start everything in Docker |
+| `pnpm stack:up` | Build everything, set up the database and start the apps in Docker |
 | `pnpm smoke` | Check that the running apps answer and can reach the database |
 | `pnpm check` | Run linting, type checks and tests. Starts its own test database in Docker |
 | `pnpm db:test` | Recreate the test database, for running one app's tests on its own |
@@ -37,4 +37,12 @@ Every app has `/health` (it is running) and `/ready` (it can reach the database)
 The defaults work without any setup. To change a setting, copy `.env.example` to `.env`, edit it, and run `pnpm stack:up` again. Git ignores `.env`.
 
 - `GEMINI_API_KEY` can stay blank until Phase 11.
-- Choose `POSTGRES_PASSWORD` before the first start, using only letters, numbers, `-` and `_`. Changing it later in `.env` does not change it in the database, so the apps would stop connecting.
+- Passwords may use only letters, numbers, `-` and `_`. The defaults are for development, so real deployments must set their own.
+- `POSTGRES_PASSWORD` is for the database admin, which only the setup step uses. Choose it before the first start. Changing it later in `.env` does not change it in the database, so setup would fail and the apps would not start.
+- `MIGRATOR_DB_PASSWORD`, `API_DB_PASSWORD` and `WORKER_DB_PASSWORD` are for the roles that run migrations, the API and the AI engine. To change one, edit `.env` and run `pnpm stack:up`.
+
+## Database
+
+`pnpm stack:up` runs a setup step before the apps start. It creates the roles and applies new migrations. The apps connect as roles that see one organization's rows at a time. If setup fails, `docker compose logs db-setup` says why.
+
+To add a table, follow [apps/api/migrations/README.md](apps/api/migrations/README.md).
