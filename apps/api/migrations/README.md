@@ -5,7 +5,7 @@ Plain SQL, forward-only. `pnpm stack:up` applies new files to the development da
 ## Files
 
 - Name a file `NNNN_short_description.sql`, with the next free number. Files run in name order, so a new one must sort after all the others.
-- Never edit, rename or delete a merged file. Databases that already applied it will not run it again. Add a new file instead.
+- Never edit, rename or delete a merged file. Databases that already applied it will not run an edit, and setup fails on them after a rename or delete. Add a new file instead.
 
 ## Adding a table
 
@@ -32,7 +32,7 @@ The rules are in [protection-rules.ts](../test/isolation/protection-rules.ts):
 
 - A permissive policy's `using`, and its `with check` if it has one, must be exactly `organization_id = app.current_org_id()`. To limit access further, add an `as restrictive` policy.
 - Apart from `organization_id references organizations (id)`, a foreign key must include `organization_id` on both sides, for example `foreign key (organization_id, thing_id) references things (organization_id, id)`. The parent needs `unique (organization_id, id)`.
-- App roles own nothing, never get `truncate`, `references`, `trigger` or `maintain`, and cannot use views or anything outside `public`.
+- App roles own nothing, never get `truncate`, `references`, `trigger` or `maintain`, and cannot use views, or tables outside `public`.
 - App roles cannot run `security definer` functions. Revoke the default with `revoke execute on function ... from public`.
 
 A reviewed exception for a policy or a function goes in `ALLOWED_EXCEPTIONS` in that file, with the reason.
@@ -48,7 +48,7 @@ Add an entry for the table to [fixtures.ts](../test/isolation/fixtures.ts), afte
 | `row` | A new valid row for the given organization, using the parent ids passed in |
 | `change` | New values for an update, in columns the app roles may update if there are any |
 | `bulkChange` | The same, but safe to write to many rows: no unique column if another can be updated |
-| `grants` | Exactly what the SQL grants each app role: `select`, `insert`, `update`, `delete` |
+| `grants` | Exactly what the SQL grants each app role, listed in this order: `select`, `insert`, `update`, `delete` |
 
 ## Changing existing rows
 
@@ -63,3 +63,14 @@ alter table things force row level security;
 ```
 
 Do this for every protected table the statement reads or writes. Migrations run in a transaction, so no other session sees the table unforced.
+
+Adding a foreign key to a table that already has rows is affected too: Postgres checks no rows and still marks the key valid, even if a row points into another organization. Lift the force on both tables, add the key, then put it back, in the same file:
+
+```sql
+alter table things no force row level security;
+alter table other_things no force row level security;
+alter table other_things
+  add foreign key (organization_id, thing_id) references things (organization_id, id);
+alter table things force row level security;
+alter table other_things force row level security;
+```

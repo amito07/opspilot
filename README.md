@@ -38,11 +38,11 @@ The defaults work without any setup. To change a setting, copy `.env.example` to
 
 - `GEMINI_API_KEY` can stay blank until Phase 11.
 - Passwords may use only letters, numbers, `-` and `_`. The defaults are for development, so real deployments must set their own.
-- `POSTGRES_PASSWORD` is for the database admin, which only the setup step uses. Choose it before the first start. Changing it later in `.env` does not change it in the database, so setup would fail and the apps would not start.
+- `POSTGRES_PASSWORD` is for the database admin, which only the setup step uses. Choose it before the first start. Changing it later in `.env` does not change it in the database, so setup would fail: apps that need recreating would not start, and others would keep running as before.
 - `MIGRATOR_DB_PASSWORD`, `API_DB_PASSWORD` and `WORKER_DB_PASSWORD` are for the roles that run migrations, the API and the AI engine. To change one, edit `.env` and run `pnpm stack:up`.
 
 ## Database
 
-`pnpm stack:up` runs a setup step before the apps start. It creates the roles and applies new migrations. The apps connect as roles that see one organization's rows at a time. If setup fails, `docker compose logs db-setup` says why.
+`pnpm stack:up` runs a setup step before the apps start. It creates the roles and applies new migrations. The apps connect as roles that see one organization's rows at a time. If setup fails, apps that need recreating do not start, others keep running as before, and `docker compose logs db-setup` says why.
 
 To add a table, follow [apps/api/migrations/README.md](apps/api/migrations/README.md).
