@@ -7,9 +7,10 @@
   },
   "scripts": {
     "stack:up": "docker compose up -d --build --wait",
-    "stack:down": "docker compose down",
+    "stack:down": "docker compose --profile test down",
     "smoke": "node scripts/smoke.mjs",
-    "check": "pnpm run --no-bail --aggregate-output \"/^check:/\"",
+    "db:test": "docker compose up -d --wait postgres-test && pnpm --filter @opspilot/api build && node scripts/db-test.mjs",
+    "check": "pnpm run db:test && pnpm run --no-bail --aggregate-output \"/^check:/\"",
     "check:api-lint": "pnpm --filter @opspilot/api lint",
     "check:api-types": "pnpm --filter @opspilot/api typecheck",
     "check:api-test": "pnpm --filter @opspilot/api test",

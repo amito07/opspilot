@@ -15,7 +15,7 @@ from app.config import load_settings
 from app.main import create_app
 
 GOOD_URL = os.environ.get(
-    "DATABASE_URL", "postgresql://opspilot:opspilot_dev@127.0.0.1:5434/opspilot"
+    "DATABASE_URL", "postgresql://opspilot:opspilot_dev@127.0.0.1:5435/opspilot_test"
 )
 PARTS = urlsplit(GOOD_URL)
 

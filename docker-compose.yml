@@ -18,6 +18,24 @@ services:
       timeout: 3s
       retries: 20
 
+  # A throwaway server for `pnpm check`, so tests never touch development roles or data.
+  postgres-test:
+    image: postgres:18
+    profiles: [test]
+    environment:
+      POSTGRES_USER: opspilot
+      POSTGRES_PASSWORD: opspilot_dev
+    ports:
+      - "127.0.0.1:5435:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      # Over TCP, because the temporary server used while initialising listens on a socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U opspilot"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
   api:
     build:
       context: .

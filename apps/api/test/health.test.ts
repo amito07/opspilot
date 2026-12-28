@@ -7,7 +7,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { AppModule } from '../src/app.module.js'
 import { PG_POOL } from '../src/database/database.module.js'
 
-const goodUrl = process.env.DATABASE_URL ?? 'postgresql://opspilot:opspilot_dev@127.0.0.1:5434/opspilot'
+const goodUrl = process.env.DATABASE_URL ?? 'postgresql://opspilot:opspilot_dev@127.0.0.1:5435/opspilot_test'
 const downUrl = withUrl((url) => (url.port = '1'))
 const badPasswordUrl = withUrl((url) => (url.password = 'wrong-secret-123'))
 
