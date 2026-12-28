@@ -1,7 +1,7 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 2, waiting for plan approval
-**Progress:** 1 of 15 phases done
+**Now:** Phase 3, plan not written yet
+**Progress:** 2 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
 
@@ -10,7 +10,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | # | Phase | Goal | Done when | Status |
 |---|---|---|---|---|
 | 1 | Project skeleton | API, AI worker and database run together | One command starts all three in Docker and the smoke test passes | 🟢 |
-| 2 | Tenant isolation | One organization can never see another's data | Cross-tenant tests pass using the real app database roles | ⬜ |
+| 2 | Tenant isolation | One organization can never see another's data | Cross-tenant tests pass using the real app database roles | 🟢 |
 | 3 | First ingestion | Accept logs and metrics safely | A batch sent with a credential is stored under the right organization, and planted secrets are nowhere in the database or app logs | ⬜ |
 | 4 | First investigation | Prove the full path with a fake AI model | One command sends telemetry, creates an incident, runs an investigation and prints a report with evidence links | ⬜ |
 | 5 | Login and roles | People sign in with the right permissions | Admin, engineer and viewer tests pass, including invites and safe password resets | ⬜ |
@@ -39,13 +39,25 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | Date | Phase | Result and proof |
 |---|---|---|
 | 2026-12-27 | 1 | 🟢 Smoke test 4 of 4. Both apps survive a database stop and recover without a restart. 28 tests, lint, types and formatting pass. Independent review done and its 3 important findings fixed. CI is written but has not run, because the repo is not on GitHub yet. |
+| 2026-12-28 | 2 | 🟢 Cross-tenant tests pass as the real API and worker roles, and 9 of them fail when protection is switched off on purpose. 180 tests, lint, types and formatting pass. The Phase 1 database was upgraded in place with its data kept, and both running apps use restricted roles. Each task and the whole branch were reviewed independently; every critical and important finding is fixed. CI has still not run. |
 
 ## Phase 1 leftovers (minor)
 
 - API logs a database timeout only as `Error`; a clearer label would help.
 - CI does not build the Docker images or run the smoke test.
 - CI would run twice for a pull request from a branch in this repo.
-- The API's lost-connection test simulates the event instead of cutting a real connection.
+
+## Phase 2 leftovers (minor)
+
+None of these exposes another organization's data today.
+
+- Phase 3: add the `no-floating-promises` lint rule before feature code uses `TenantDatabase.run`, and revisit the 1-second query timeout for batch inserts.
+- Phase 4: the worker's connection pool must discard a connection that is closed or not idle. Document that `pipeline()` cannot be opened around `tenant_transaction`.
+- Isolation tests: handle a `delete` grant on a table with child rows. Also report `CREATE` on a schema, unenforced foreign keys, `*_id` columns without a foreign key, and every kind of role membership.
+- Setup: print a reason when the database host is unreachable, reset role memberships, and stop app roles from being able to hold the setup lock. Test a password change and the failed-migration message.
+- When a rollback fails, the API reports that error instead of the original one.
+- A `BEGIN` that times out leaves an empty transaction open until the connection is next used.
+- One lost-connection test could fail on a very slow machine.
 
 ## Documents
 
