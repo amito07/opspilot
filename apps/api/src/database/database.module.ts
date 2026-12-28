@@ -1,5 +1,6 @@
 import { type DynamicModule, Inject, Logger, Module, type OnApplicationShutdown } from '@nestjs/common'
 import { Pool } from 'pg'
+import { TenantDatabase } from './tenant-database.js'
 
 export const PG_POOL = Symbol('PG_POOL')
 
@@ -16,8 +17,11 @@ export class DatabaseModule implements OnApplicationShutdown {
   static register(databaseUrl: string): DynamicModule {
     return {
       module: DatabaseModule,
-      providers: [{ provide: PG_POOL, useFactory: () => createPool(databaseUrl) }],
-      exports: [PG_POOL],
+      providers: [
+        { provide: PG_POOL, useFactory: () => createPool(databaseUrl) },
+        { provide: TenantDatabase, useFactory: (pool: Pool) => new TenantDatabase(pool), inject: [PG_POOL] },
+      ],
+      exports: [PG_POOL, TenantDatabase],
     }
   }
 
