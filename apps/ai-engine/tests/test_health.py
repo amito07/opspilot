@@ -8,15 +8,14 @@ from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
 import pytest
+from conftest import WORKER_URL
 from fastapi.testclient import TestClient
 
 from app import main as main_module
 from app.config import load_settings
 from app.main import create_app
 
-GOOD_URL = os.environ.get(
-    "DATABASE_URL", "postgresql://opspilot:opspilot_dev@127.0.0.1:5435/opspilot_test"
-)
+GOOD_URL = os.environ.get("DATABASE_URL", WORKER_URL)
 PARTS = urlsplit(GOOD_URL)
 
 
