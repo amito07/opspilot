@@ -3,7 +3,7 @@ grant usage on schema app to opspilot_api, opspilot_worker;
 
 -- After a transaction ends, Postgres resets the setting to '' rather than null.
 create function app.current_org_id() returns uuid
-  language sql stable
+  language sql stable parallel safe
   return nullif(current_setting('app.org_id', true), '')::uuid;
 
 create table organizations (
