@@ -40,5 +40,7 @@ function createPool(connectionString: string): Pool {
   })
   // Without a listener, losing an idle connection would crash the process.
   pool.on('error', (error) => logger.warn(`Idle connection lost: ${errorCode(error)}`))
+  // The pool stops listening while a connection is in use. The failed query reports the loss.
+  pool.on('connect', (client) => client.on('error', () => {}))
   return pool
 }

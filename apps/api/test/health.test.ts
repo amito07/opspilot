@@ -1,11 +1,15 @@
+import { randomUUID } from 'node:crypto'
 import { createServer, type AddressInfo, type Server } from 'node:net'
 import { ConsoleLogger, type INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
-import type { Pool } from 'pg'
+import { sql, type Transaction } from 'kysely'
+import { Client, type Pool, type PoolClient } from 'pg'
 import request from 'supertest'
 import { afterEach, expect, test, vi } from 'vitest'
 import { AppModule } from '../src/app.module.js'
 import { PG_POOL } from '../src/database/database.module.js'
+import type { Database } from '../src/database/schema.js'
+import { TenantDatabase } from '../src/database/tenant-database.js'
 import { testUrls } from './test-database.js'
 
 const goodUrl = testUrls.api
@@ -88,4 +92,56 @@ test('survives losing an idle database connection', async () => {
   const { app, http } = await startApp(goodUrl)
   app.get<Pool>(PG_POOL).emit('error', new Error('connection lost'), undefined as never)
   await http.get('/ready').expect(200)
+})
+
+// These go through the real module, so that they cover the pool it creates.
+type Loss = { trx: Transaction<Database>; client: PoolClient; admin: Client; pid: number; terminate: () => Promise<void> }
+
+async function loseConnectionInUse(lose: (loss: Loss) => Promise<void>) {
+  const { app } = await startApp(goodUrl)
+  const tenants = app.get(TenantDatabase)
+  const pool = app.get<Pool>(PG_POOL)
+  const organizationId = randomUUID()
+  const admin = new Client({ connectionString: testUrls.admin })
+  await admin.connect()
+  try {
+    let client!: PoolClient
+    pool.once('acquire', (acquired: PoolClient) => {
+      client = acquired
+    })
+    await expect(
+      tenants.run(organizationId, async (trx) => {
+        const { rows } = await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(trx)
+        const { pid } = rows[0]!
+        const terminate = async () => {
+          await admin.query('select pg_terminate_backend($1)', [pid])
+        }
+        await lose({ trx, client, admin, pid, terminate })
+      }),
+    ).rejects.toThrow()
+    // The broken connection has left the pool, so the next run gets a new one.
+    await expect.poll(() => pool.totalCount).toBe(0)
+    await expect(tenants.run(organizationId, () => Promise.resolve('works'))).resolves.toBe('works')
+  } finally {
+    await admin.end()
+  }
+}
+
+test('survives losing a database connection between queries', async () => {
+  await loseConnectionInUse(async ({ client, terminate }) => {
+    const closed = new Promise((resolve) => client.once('end', resolve))
+    await terminate()
+    await closed
+  })
+})
+
+test('survives losing a database connection while a query is running', async () => {
+  await loseConnectionInUse(async ({ trx, admin, pid, terminate }) => {
+    // Shorter than the pool's 1-second query timeout, so only the termination can fail it.
+    const sleeping = expect(sql`select pg_sleep(0.9)`.execute(trx)).rejects.toMatchObject({ code: '57P01' })
+    const asleep = "select 1 from pg_stat_activity where pid = $1 and wait_event = 'PgSleep'"
+    await expect.poll(async () => (await admin.query(asleep, [pid])).rowCount, { interval: 10 }).toBe(1)
+    await terminate()
+    await sleeping
+  })
 })
