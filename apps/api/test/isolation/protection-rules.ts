@@ -2,6 +2,14 @@ import type { Client } from 'pg'
 
 const APP_ROLES = ['opspilot_api', 'opspilot_worker']
 
+/**
+ * Policies and SECURITY DEFINER functions that were reviewed and are safe despite breaking a rule.
+ * To add one, copy its reported line here with a comment saying why.
+ */
+const ALLOWED_EXCEPTIONS = new Set<string>([])
+
+const NOT_SYSTEM_SCHEMA = `n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'`
+
 interface RelationForRole {
   name: string
   schema: string
@@ -41,8 +49,7 @@ const RELATIONS = `
   join pg_namespace n on n.oid = c.relnamespace
   cross join unnest($1::text[]) as app_role
   where c.relkind in ('r', 'p', 'f', 'v', 'm')
-    and n.nspname not in ('pg_catalog', 'information_schema')
-    and n.nspname !~ '^pg_(toast|temp)'
+    and ${NOT_SYSTEM_SCHEMA}
     and (n.nspname <> 'migrations'
       or exists (select from unnest($1::text[]) as other where has_schema_privilege(other, n.oid, 'usage, create')))
   order by name, role`
@@ -68,6 +75,44 @@ const UNSCOPED_FOREIGN_KEYS = `
       where pair.source_column = source.attnum and pair.target_column = target.attnum)
   order by name, k.conname`
 
+// The only condition a permissive policy may use is "the row is the current organization's". Each
+// expression Postgres applies must be exactly that: USING, and for new rows WITH CHECK, or USING when
+// there is none. An INSERT policy ('a') has only WITH CHECK. Restrictive policies can only narrow.
+const OPEN_POLICIES = `
+  select case when n.nspname = 'public' then c.relname else n.nspname || '.' || c.relname end as name,
+    p.polname as policy
+  from pg_policy p
+  join pg_class c on c.oid = p.polrelid
+  join pg_namespace n on n.oid = c.relnamespace
+  cross join lateral format('(%s = app.current_org_id())',
+    case when c.oid = 'public.organizations'::regclass then 'id' else 'organization_id' end) as scoped
+  where p.polpermissive and ${NOT_SYSTEM_SCHEMA}
+    and (
+      (p.polcmd <> 'a' and pg_get_expr(p.polqual, p.polrelid) is distinct from scoped)
+      or (p.polcmd in ('a', 'w', '*')
+        and coalesce(pg_get_expr(p.polwithcheck, p.polrelid), pg_get_expr(p.polqual, p.polrelid))
+          is distinct from scoped)
+    )
+  order by name, policy`
+
+// These run with their owner's rights, so row-level security does not apply to the caller.
+// New functions are executable by everyone unless that is revoked.
+const DEFINER_FUNCTIONS = `
+  select app_role as role, p.oid::regprocedure::text as function
+  from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+  cross join unnest($1::text[]) as app_role
+  where p.prosecdef and ${NOT_SYSTEM_SCHEMA} and has_function_privilege(app_role, p.oid, 'execute')
+  order by role, function`
+
+// Anything a role may SET ROLE to counts, because it can then act with that role's rights.
+const ROLE_POWERS = `
+  select r.rolname as role, r.rolsuper as superuser, r.rolbypassrls as "bypassesRls",
+    array(select other.rolname::text from pg_roles other
+      where other.oid <> r.oid and pg_has_role(r.oid, other.oid, 'SET') order by 1) as "canBecome"
+  from pg_roles r
+  where r.rolname = any ($1)`
+
 const OWNED_OBJECTS = `
   select r.rolname as role, pg_describe_object(d.classid, d.objid, d.objsubid) as object
   from pg_shdepend d
@@ -92,19 +137,44 @@ export async function findUnprotected(client: Client): Promise<string[]> {
       continue
     }
 
-    if (relation.canAccess) {
-      if (!relation.rlsEnabled) report('row-level security is not enabled')
-      if (!relation.rlsForced) report('row-level security is not forced')
-      if (!relation.hasPolicy) report('row-level security has no policy')
-    }
-    if (relation.schema === 'public' && relation.name !== 'organizations' && !relation.hasOrganizationId) {
+    // Every table, whether or not a role can reach it today: a later grant must find it protected.
+    if (!relation.rlsEnabled) report('row-level security is not enabled')
+    if (!relation.rlsForced) report('row-level security is not forced')
+    if (!relation.hasPolicy) report('row-level security has no policy')
+    // Only `public.organizations` is named without its schema.
+    if (relation.name !== 'organizations' && !relation.hasOrganizationId) {
       report('organization_id is missing or nullable')
     }
+    if (relation.schema !== 'public' && relation.canAccess) report('an app role can access a table outside public')
   }
 
   const foreignKeys = await client.query<{ name: string; constraint: string }>(UNSCOPED_FOREIGN_KEYS)
   for (const { name, constraint } of foreignKeys.rows) {
     problems.add(`${name}: foreign key ${constraint} does not include organization_id`)
+  }
+
+  const reportUnlessAllowed = (problem: string) => {
+    if (!ALLOWED_EXCEPTIONS.has(problem)) problems.add(problem)
+  }
+
+  const policies = await client.query<{ name: string; policy: string }>(OPEN_POLICIES)
+  for (const { name, policy } of policies.rows) {
+    reportUnlessAllowed(`${name}: policy ${policy} does not limit rows to the current organization`)
+  }
+
+  const functions = await client.query<{ role: string; function: string }>(DEFINER_FUNCTIONS, [APP_ROLES])
+  for (const row of functions.rows) {
+    reportUnlessAllowed(`${row.role} can execute security definer function ${row.function}`)
+  }
+
+  const roles = await client.query<{ role: string; superuser: boolean; bypassesRls: boolean; canBecome: string[] }>(
+    ROLE_POWERS,
+    [APP_ROLES],
+  )
+  for (const { role, superuser, bypassesRls, canBecome } of roles.rows) {
+    if (superuser) problems.add(`${role} is a superuser`)
+    if (bypassesRls) problems.add(`${role} has BYPASSRLS`)
+    for (const other of canBecome) problems.add(`${role} can act as role ${other}`)
   }
 
   const owned = await client.query<{ role: string; object: string }>(OWNED_OBJECTS, [APP_ROLES])

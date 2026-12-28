@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 
 export type Write = 'insert' | 'update' | 'delete'
+export type Grant = 'select' | Write
 
 export interface Fixture {
   /** The column that says which organization a row belongs to. */
@@ -11,8 +12,10 @@ export interface Fixture {
   row(organizationId: string, ids: Record<string, string>): Record<string, unknown>
   /** New values for an update attempt. Use columns the app roles may update, if there are any. */
   change(): Record<string, unknown>
-  /** The writes each app role is granted. Checked against the database. */
-  writes: { opspilot_api: Write[]; opspilot_worker: Write[] }
+  /** Like `change`, but safe to write to many rows at once: no unique column, where one can be updated. */
+  bulkChange(): Record<string, unknown>
+  /** What each app role is granted. Checked against the database. */
+  grants: { opspilot_api: Grant[]; opspilot_worker: Grant[] }
 }
 
 export function randomName(): string {
@@ -26,20 +29,23 @@ export const fixtures: Record<string, Fixture> = {
     parents: [],
     row: (organizationId) => ({ id: organizationId, name: randomName() }),
     change: () => ({ name: randomName() }),
-    writes: { opspilot_api: ['update'], opspilot_worker: [] },
+    bulkChange: () => ({ name: randomName() }),
+    grants: { opspilot_api: ['select', 'update'], opspilot_worker: ['select'] },
   },
   services: {
     tenantColumn: 'organization_id',
     parents: [],
     row: (organizationId) => ({ organization_id: organizationId, name: randomName() }),
     change: () => ({ name: randomName() }),
-    writes: { opspilot_api: ['insert', 'update'], opspilot_worker: [] },
+    bulkChange: () => ({ updated_at: new Date(0) }),
+    grants: { opspilot_api: ['select', 'insert', 'update'], opspilot_worker: ['select'] },
   },
   service_environments: {
     tenantColumn: 'organization_id',
     parents: ['services'],
     row: (organizationId, ids) => ({ organization_id: organizationId, service_id: ids.services, name: randomName() }),
     change: () => ({ name: randomName() }),
-    writes: { opspilot_api: ['insert'], opspilot_worker: [] },
+    bulkChange: () => ({ name: randomName() }),
+    grants: { opspilot_api: ['select', 'insert'], opspilot_worker: ['select'] },
   },
 }

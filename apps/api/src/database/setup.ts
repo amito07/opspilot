@@ -11,7 +11,7 @@ export interface SetUpOptions {
 }
 
 // Any fixed number: it only has to be the same for every setup run.
-const SETUP_LOCK_ID = 7_301_001
+export const SETUP_LOCK_ID = 7_301_001
 
 const PASSWORD_SETTINGS: Record<keyof RolePasswords, string> = {
   migrator: 'MIGRATOR_DB_PASSWORD',
