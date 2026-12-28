@@ -47,9 +47,13 @@ async def tenant_transaction(
                     "select set_config('app.org_id', %s, true)", [str(organization_id)]
                 )
                 yield
-                # Postgres would turn the commit into a rollback without an error.
-                if _status(connection) == TransactionStatus.INERROR:
-                    raise RuntimeError("A query failed, so the transaction was rolled back")
+                # After a failed or unfinished query, or a lost connection, psycopg can leave
+                # the block without an error although nothing was committed.
+                if _status(connection) != TransactionStatus.INTRANS:
+                    raise RuntimeError(
+                        "Transaction not committed: a query failed or was still running, "
+                        "or the connection was lost"
+                    )
             except BaseException:
                 # psycopg would commit if the exception is falsy.
                 transaction.force_rollback = True

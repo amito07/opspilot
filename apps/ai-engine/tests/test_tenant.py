@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from conftest import ADMIN_URL
 from psycopg.pq import TransactionStatus
 
 from app import tenant
@@ -232,7 +233,7 @@ async def test_closes_the_connection_when_leaving_out_of_order(worker, orgs):
 
 
 async def test_reports_that_a_failed_query_discarded_the_work(worker, orgs):
-    with pytest.raises(RuntimeError, match="rolled back"):
+    with pytest.raises(RuntimeError, match="not committed"):
         async with tenant_transaction(worker, orgs.a):
             await worker.execute("select set_config('app.test_marker', 'written', false)")
             with pytest.raises(psycopg.errors.DivisionByZero):
@@ -252,3 +253,32 @@ async def test_rolls_back_on_an_exception_that_is_falsy(worker, orgs):
             await worker.execute("select set_config('app.test_marker', 'written', false)")
             raise FalsyError
     assert await marker(worker) == ""
+
+
+@pytest.mark.parametrize("lost_by", ["the server", "close"])
+async def test_reports_that_a_lost_connection_discarded_the_work(worker, orgs, lost_by):
+    with pytest.raises(RuntimeError, match="not committed"):
+        async with tenant_transaction(worker, orgs.a):
+            if lost_by == "close":
+                await worker.close()
+            else:
+                with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
+                    pid = worker.info.backend_pid
+                    admin.execute("select pg_terminate_backend(%s, 5000)", [pid])
+            with pytest.raises(psycopg.OperationalError):
+                await worker.execute("select 1")
+    assert worker.closed
+
+
+@pytest.mark.parametrize(
+    ("query", "outcome"), [("select 1", None), ("select 1/0", psycopg.errors.DivisionByZero)]
+)
+async def test_reports_that_a_query_was_still_running(worker, orgs, query, outcome):
+    queries: list[asyncio.Task[object]] = []
+    with pytest.raises(RuntimeError, match="not committed"):
+        async with tenant_transaction(worker, orgs.a):
+            queries.append(asyncio.create_task(worker.execute(query)))
+            await asyncio.sleep(0)  # sent, and its result not read yet
+    assert worker.info.transaction_status == TransactionStatus.IDLE
+    [result] = await asyncio.gather(*queries, return_exceptions=True)
+    assert isinstance(result, outcome or psycopg.AsyncCursor)
