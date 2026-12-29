@@ -32,8 +32,6 @@ const ALLOWED_EXCEPTIONS = new Set<string>([
   // Accounts, sessions and login attempts belong to no organization. The policies are only for the owner, as
   // above, and the functions below are the only way for an app role to reach these tables.
   'identity.users: policy account_lookup does not limit rows to the current organization',
-  // Only for locking an account. Its `with check (false)` allows no change by itself.
-  'identity.users: policy account_locking does not limit rows to the current organization',
   'identity.sessions: policy session_access does not limit rows to the current organization',
   'identity.login_attempts: policy attempt_access does not limit rows to the current organization',
   // A session finds its user's organizations before one is chosen. Only for reading, and only for the owner, whose

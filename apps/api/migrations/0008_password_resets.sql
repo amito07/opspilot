@@ -19,6 +19,8 @@ create policy reset_access on identity.password_resets to opspilot_migrator usin
 
 -- Lets the owner change an account, but only its password: a policy cannot limit the columns, so the grant does.
 -- Locking an account still works, because it needs the right to update any one column.
+-- This policy also covers what `account_locking` was for.
+drop policy account_locking on identity.users;
 create policy password_change on identity.users for update to opspilot_migrator using (true) with check (true);
 revoke update on identity.users from opspilot_migrator;
 grant update (password_hash) on identity.users to opspilot_migrator;
@@ -115,6 +117,7 @@ create function app.use_password_reset(token_hash bytea, password_hash text) ret
     if not app.check_password_reset(use_password_reset.token_hash) then return false; end if;
 
     update identity.users u set password_hash = use_password_reset.password_hash where u.id = reset.user_id;
+    -- A link issued while this one is being used can stay open, exactly like one issued just after.
     update identity.password_resets r set used_at = now() where r.user_id = reset.user_id and r.used_at is null;
     delete from identity.login_attempts a where a.email_hash = identity.email_hash(account_email);
     -- Last, and in its own statement, so that it finds a session made by a login that held the account until now.
