@@ -1,8 +1,10 @@
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
@@ -129,6 +131,7 @@ async def test_groups_log_messages_that_differ_only_in_numbers(worker, telemetry
         query={
             "source": "logs",
             "pattern": "timeout after # ms",
+            "severities": ["WARN", "ERROR", "FATAL"],
             "window": {"from": "2026-12-29T10:00:00Z", "to": "2026-12-29T10:30:00Z"},
             "baseline": {"from": "2026-12-29T09:30:00Z", "to": "2026-12-29T10:00:00Z"},
         },
@@ -239,12 +242,50 @@ async def test_reports_the_metric_that_changed_most_first(worker, telemetry):
     }
 
 
+async def test_compares_a_delta_metric_by_its_total(worker, telemetry):
+    for name, before, during in [("gauge.up", 100, 110), ("gauge.down", 100, 95)]:
+        telemetry.metric(name, before, BEFORE)
+        telemetry.metric(name, during)
+    for name, before, during in [
+        ("errors.count", 2, 50),
+        ("same.count", 3, 3),
+        ("new.count", 0, 4),
+    ]:
+        for _ in range(before):
+            telemetry.metric(name, 1, BEFORE, kind="delta", unit=None)
+        for _ in range(during):
+            telemetry.metric(name, 1, kind="delta", unit=None)
+    items = await collect(worker, telemetry.scope)
+    assert [item.summary for item in items] == [
+        "errors.count (delta): total 50, total before 2",
+        "gauge.up (gauge): average 110 ms, maximum 110 ms, average before 100 ms",
+        "gauge.down (gauge): average 95 ms, maximum 95 ms, average before 100 ms",
+        "same.count (delta): total 3, total before 3",
+        "new.count (delta): total 4, no earlier values",
+    ]
+    assert items[0].record_count == 50
+
+
+async def test_measures_the_baseline_in_real_time_across_a_clock_change(worker, telemetry):
+    new_york = ZoneInfo("America/New_York")
+    # Clocks went from 2:00 to 3:00, so this window is two hours long.
+    start = datetime(2026, 3, 8, 1, 30, tzinfo=new_york)
+    end = datetime(2026, 3, 8, 4, 30, tzinfo=new_york)
+    telemetry.log("late", datetime(2026, 3, 8, 7, 0, tzinfo=UTC))
+    telemetry.log("late", datetime(2026, 3, 8, 4, 30, tzinfo=UTC))
+    telemetry.log("late", datetime(2026, 3, 8, 4, 29, tzinfo=UTC))
+    [item] = await collect(worker, replace(telemetry.scope, start=start, end=end))
+    assert item.summary == '1 x "late", 1 before'
+    assert item.query["window"] == {"from": "2026-03-08T06:30:00Z", "to": "2026-03-08T08:30:00Z"}
+    assert item.query["baseline"] == {"from": "2026-03-08T04:30:00Z", "to": "2026-03-08T06:30:00Z"}
+
+
 async def test_keeps_metrics_of_another_type_or_unit_apart(worker, telemetry):
     telemetry.metric("load", 1, kind="delta", unit=None)
     telemetry.metric("load", 2, kind="gauge", unit=None)
     telemetry.metric("load", 3, kind="gauge", unit="s")
     assert [item.summary for item in await collect(worker, telemetry.scope)] == [
-        "load (delta): average 1, maximum 1, no earlier values",
+        "load (delta): total 1, no earlier values",
         "load (gauge): average 3 s, maximum 3 s, no earlier values",
         "load (gauge): average 2, maximum 2, no earlier values",
     ]
@@ -296,6 +337,24 @@ async def test_shortens_a_long_message(worker, telemetry):
     [item] = await collect(worker, telemetry.scope)
     assert item.excerpt == message[:300]
     assert item.query["pattern"] == ("failed # " + "x" * 1000)[:200]
+
+
+async def test_groups_messages_whose_digits_run_past_the_pattern_length(worker, telemetry):
+    for digits in ("1", "2" * 30, "3" * 900):
+        telemetry.log("y" * 190 + digits + " end")
+    [item] = await collect(worker, telemetry.scope)
+    assert item.summary == f'3 x "{"y" * 190}# end", 0 before'
+
+
+async def test_marks_a_pattern_that_was_cut(worker, telemetry):
+    telemetry.log("a" * 200)
+    telemetry.log("b" * 201)
+    telemetry.log("7" * 2001)  # only the start of a very long message is read
+    assert [item.summary for item in await collect(worker, telemetry.scope)] == [
+        '1 x "#…", 0 before',
+        f'1 x "{"a" * 200}", 0 before',
+        f'1 x "{"b" * 200}…", 0 before',
+    ]
 
 
 async def test_treats_quotes_and_placeholders_in_messages_as_text(worker, telemetry):

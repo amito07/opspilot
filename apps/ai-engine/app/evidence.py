@@ -10,17 +10,22 @@ from psycopg.rows import DictRow, dict_row
 # Both queries read the window and the baseline, the equally long period just before it.
 # They group in the database, so memory use here does not depend on the number of records.
 
+_SEVERITIES = ["WARN", "ERROR", "FATAL"]
+
+# Replacing digits is slow on long messages, so only the first 2,000 characters are read,
+# and `materialized` makes it happen once. Character 201 only tells whether a pattern was cut.
 _LOGS = """
-with records as (
-  select id, timestamp, timestamp >= %(start)s as in_window,
-    left(regexp_replace(message, '[0-9]+', '#', 'g'), 200) collate "C" as pattern
+with records as materialized (
+  select id, timestamp, timestamp >= %(start)s as in_window, length(message) > 2000 as is_long,
+    left(regexp_replace(left(message, 2000), '[0-9]+', '#', 'g'), 201) collate "C" as text
   from application_logs
   where organization_id = %(organization_id)s and service_id = %(service_id)s
     and environment_id = %(environment_id)s
     and timestamp >= %(baseline_start)s and timestamp < %(end)s
-    and severity in ('WARN', 'ERROR', 'FATAL')
+    and severity = any(%(severities)s)
 ), patterns as (
-  select pattern,
+  select left(text, 200) as pattern,
+    bool_or(is_long or length(text) > 200) as is_cut,
     count(*) filter (where in_window) as record_count,
     count(*) filter (where not in_window) as count_before,
     (array_agg(id order by timestamp, id) filter (where in_window))[1:5] as source_ids
@@ -35,7 +40,8 @@ from patterns
 order by record_count desc, pattern
 """
 
-# Averages use numeric, because adding up extreme doubles overflows.
+# A delta sample is itself a change, so deltas are compared by their total, gauges by their average.
+# Both use numeric, because adding up extreme doubles overflows.
 _METRICS = """
 with records as (
   select id, timestamp, timestamp >= %(start)s as in_window,
@@ -48,9 +54,11 @@ with records as (
 ), metrics as (
   select name, type, unit,
     count(*) filter (where in_window) as record_count,
-    avg(value) filter (where in_window) as average,
+    case type when 'delta' then sum(value) filter (where in_window)
+      else avg(value) filter (where in_window) end as amount,
+    case type when 'delta' then sum(value) filter (where not in_window)
+      else avg(value) filter (where not in_window) end as amount_before,
     max(value) filter (where in_window) as maximum,
-    avg(value) filter (where not in_window) as average_before,
     (array_agg(id order by timestamp, id) filter (where in_window))[1:5] as source_ids
   from records
   group by name, type, unit
@@ -60,9 +68,9 @@ select *
 from metrics
 order by
   case
-    when average = average_before then 0
-    when average_before = 0 then 'Infinity'
-    else abs(average - average_before) / abs(average_before)
+    when amount = amount_before then 0
+    when amount_before = 0 then 'Infinity'
+    else abs(amount - amount_before) / abs(amount_before)
   end desc nulls last,
   name, type, unit
 limit 5
@@ -93,18 +101,21 @@ class Evidence:
 
 async def collect_evidence(connection: AsyncConnection[Any], scope: Scope) -> list[Evidence]:
     """Compare the window with the period before it. Call this inside `tenant_transaction`."""
-    baseline_start = scope.start - (scope.end - scope.start)
+    # In UTC, because subtracting local times ignores a clock change between them.
+    start, end = scope.start.astimezone(UTC), scope.end.astimezone(UTC)
+    baseline_start = start - (end - start)
     parameters = {
         "organization_id": scope.organization_id,
         "service_id": scope.service_id,
         "environment_id": scope.environment_id,
         "baseline_start": baseline_start,
-        "start": scope.start,
-        "end": scope.end,
+        "start": start,
+        "end": end,
+        "severities": _SEVERITIES,
     }
     periods: dict[str, object] = {
-        "window": describe_period(scope.start, scope.end),
-        "baseline": describe_period(baseline_start, scope.start),
+        "window": describe_period(start, end),
+        "baseline": describe_period(baseline_start, start),
     }
     async with connection.cursor(row_factory=dict_row) as cursor:
         logs = await (await cursor.execute(_LOGS, parameters)).fetchall()
@@ -125,12 +136,18 @@ def _utc_text(time: datetime) -> str:
 
 
 def _log_evidence(label: str, row: DictRow, periods: dict[str, object]) -> Evidence:
+    pattern = row["pattern"] + ("…" if row["is_cut"] else "")
     return Evidence(
         label=label,
         source="logs",
-        summary=f'{row["record_count"]} x "{row["pattern"]}", {row["count_before"]} before',
+        summary=f'{row["record_count"]} x "{pattern}", {row["count_before"]} before',
         excerpt=row["excerpt"],
-        query={"source": "logs", "pattern": row["pattern"], **periods},
+        query={
+            "source": "logs",
+            "pattern": row["pattern"],
+            "severities": _SEVERITIES,
+            **periods,
+        },
         record_count=row["record_count"],
         source_ids=row["source_ids"],
     )
@@ -138,19 +155,18 @@ def _log_evidence(label: str, row: DictRow, periods: dict[str, object]) -> Evide
 
 def _metric_evidence(label: str, row: DictRow, periods: dict[str, object]) -> Evidence:
     unit = row["unit"]
-    average_before = row["average_before"]
-    before = (
-        "no earlier values"
-        if average_before is None
-        else f"average before {_readable(average_before, unit)}"
-    )
+    measure = "total" if row["type"] == "delta" else "average"
+    parts = [f"{measure} {_readable(row['amount'], unit)}"]
+    if row["type"] == "gauge":
+        parts.append(f"maximum {_readable(row['maximum'], unit)}")
+    if row["amount_before"] is None:
+        parts.append("no earlier values")
+    else:
+        parts.append(f"{measure} before {_readable(row['amount_before'], unit)}")
     return Evidence(
         label=label,
         source="metrics",
-        summary=(
-            f"{row['name']} ({row['type']}): average {_readable(row['average'], unit)}, "
-            f"maximum {_readable(row['maximum'], unit)}, {before}"
-        ),
+        summary=f"{row['name']} ({row['type']}): {', '.join(parts)}",
         excerpt=None,
         query={
             "source": "metrics",
@@ -165,7 +181,7 @@ def _metric_evidence(label: str, row: DictRow, periods: dict[str, object]) -> Ev
 
 
 def _readable(value: Decimal, unit: str | None) -> str:
-    """Round to a whole number or four digits. A float could not hold every average."""
+    """Round to a whole number or four digits. A float could not hold every value."""
     if value == 0:
         text = "0"
     elif 1000 <= abs(value) < 10**15:

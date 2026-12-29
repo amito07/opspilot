@@ -1,7 +1,15 @@
 import json
+import unicodedata
 from typing import Annotated, Any, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from app.config import Settings
 from app.evidence import Evidence, Scope, describe_period
@@ -41,12 +49,23 @@ class LlmProvider(Protocol):
         ...
 
 
+def _check_text(text: str) -> str:
+    if "\0" in text:
+        raise ValueError("Text must not contain U+0000")  # PostgreSQL cannot store it
+    if all(char.isspace() or unicodedata.category(char) in ("Cc", "Cf") for char in text):
+        raise ValueError("Text must have a visible character")
+    return text
+
+
+_Text = Annotated[str, AfterValidator(_check_text)]
+
+
 def _text(max_length: int) -> StringConstraints:
     return StringConstraints(strip_whitespace=True, min_length=1, max_length=max_length)
 
 
 # There are never more than ten evidence items.
-_Citations = Annotated[list[Annotated[str, _text(10)]], Field(max_length=10)]
+_Citations = Annotated[list[Annotated[_Text, _text(10)]], Field(max_length=10)]
 
 
 class _ModelOutput(BaseModel):
@@ -63,16 +82,16 @@ class _ModelOutput(BaseModel):
 
 
 class ModelHypothesis(_ModelOutput):
-    statement: Annotated[str, _text(500)]
+    statement: Annotated[_Text, _text(500)]
     strength: Literal["weak", "moderate", "strong"]
     supports: Annotated[_Citations, Field(min_length=1)]
     contradicts: _Citations
 
 
 class ModelAnswer(_ModelOutput):
-    summary: Annotated[str, _text(2000)]
+    summary: Annotated[_Text, _text(2000)]
     hypotheses: Annotated[list[ModelHypothesis], Field(max_length=5)]
-    next_steps: Annotated[list[Annotated[str, _text(500)]], Field(max_length=10)]
+    next_steps: Annotated[list[Annotated[_Text, _text(500)]], Field(max_length=10)]
 
 
 def build_prompt(title: str, scope: Scope, evidence: list[Evidence]) -> tuple[str, str]:

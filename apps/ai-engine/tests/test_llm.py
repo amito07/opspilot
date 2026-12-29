@@ -162,3 +162,28 @@ def test_refuses_an_invalid_answer_without_repeating_it(answer):
         ModelAnswer.model_validate_json(answer)
     assert SECRET not in str(error.value)
     assert SECRET not in repr(error.value)
+
+
+@pytest.mark.parametrize(
+    "text", [f"{SECRET}\0", "\0", " \t\n\u00a0", "\x1b\x07", "\u200b \u202e\ufeff"]
+)
+@pytest.mark.parametrize(
+    "answer_of",
+    [
+        lambda text: answer_with(summary=text),
+        lambda text: answer_with(next_steps=[text]),
+        lambda text: answer_with(hypotheses=[hypothesis_with(statement=text)]),
+        lambda text: answer_with(hypotheses=[hypothesis_with(supports=[text])]),
+    ],
+    ids=["summary", "next step", "statement", "label"],
+)
+def test_refuses_text_that_cannot_be_stored_or_seen(answer_of, text):
+    with pytest.raises(ValidationError) as error:
+        ModelAnswer.model_validate_json(answer_of(text))
+    assert SECRET not in str(error.value)
+    assert "\0" not in str(error.value)
+
+
+def test_keeps_visible_text_with_format_characters():
+    text = "\U0001f469\u200d\U0001f4bb deploy\nfailed"
+    assert ModelAnswer.model_validate_json(answer_with(summary=f" {text} ")).summary == text
