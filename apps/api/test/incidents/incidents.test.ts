@@ -44,8 +44,8 @@ function newIncident(changes: Partial<Input> = {}): Promise<string> {
     environment: 'production',
     title: 'Payment API latency',
     severity: 'sev2',
-    from: new Date('2026-12-29T10:00:00Z'),
-    to: new Date('2026-12-29T10:30:00Z'),
+    from: new Date('2026-12-28T10:00:00Z'),
+    to: new Date('2026-12-28T10:30:00Z'),
     ...changes,
   })
 }
@@ -73,8 +73,8 @@ test('stores an incident for an existing service and environment', async () => {
       title: 'Payment API latency',
       severity: 'sev2',
       status: 'open',
-      window_start: new Date('2026-12-29T10:00:00Z'),
-      window_end: new Date('2026-12-29T10:30:00Z'),
+      window_start: new Date('2026-12-28T10:00:00Z'),
+      window_end: new Date('2026-12-28T10:30:00Z'),
     },
   ])
 })
@@ -86,9 +86,9 @@ const TITLE = 'The title must be 1 to 200 characters'
 test.each<[string, Partial<Input>, string]>([
   ['an unknown service', { service: 'other-service' }, PLACE],
   ['an unknown environment', { environment: 'staging' }, PLACE],
-  ['a window over 6 hours', { to: new Date('2026-12-29T16:00:00.001Z') }, WINDOW],
-  ['a window that ends before it starts', { to: new Date('2026-12-29T09:59:59Z') }, WINDOW],
-  ['an empty window', { to: new Date('2026-12-29T10:00:00Z') }, WINDOW],
+  ['a window over 6 hours', { to: new Date('2026-12-28T16:00:00.001Z') }, WINDOW],
+  ['a window that ends before it starts', { to: new Date('2026-12-28T09:59:59Z') }, WINDOW],
+  ['an empty window', { to: new Date('2026-12-28T10:00:00Z') }, WINDOW],
   ['a time that is not one', { to: new Date(NaN) }, WINDOW],
   ['a blank title', { title: ' \t ' }, TITLE],
   ['a title of invisible characters', { title: '\u200b \u200b' }, TITLE],
@@ -103,8 +103,29 @@ test('refuses a service of another organization', async () => {
   await expect(newIncident({ organizationId: other })).rejects.toThrow(PLACE)
 })
 
+// By the database's clock, because that is what the check uses.
+async function windowEndingIn(seconds: number): Promise<Pick<Input, 'from' | 'to'>> {
+  const { rows } = await admin.query<{ from: Date; to: Date }>(
+    `select now() + make_interval(secs => $1) - interval '1 hour' as from, now() + make_interval(secs => $1) as to`,
+    [seconds],
+  )
+  return rows[0]!
+}
+
+test.each([70, 50 * 60])('refuses a window that ends in %i seconds', async (seconds) => {
+  await expect(newIncident(await windowEndingIn(seconds))).rejects.toThrow(
+    'The window must not end in the future. For an ongoing incident, use the current time as the end',
+  )
+  expect(await rowsOf('incidents')).toEqual([])
+})
+
+test.each([0, 50])('accepts a window that ends in %i seconds', async (seconds) => {
+  await newIncident(await windowEndingIn(seconds))
+  expect(await rowsOf('incidents')).toHaveLength(1)
+})
+
 test('accepts a window of exactly 6 hours', async () => {
-  await newIncident({ to: new Date('2026-12-29T16:00:00Z') })
+  await newIncident({ to: new Date('2026-12-28T16:00:00Z') })
   expect(await rowsOf('incidents')).toHaveLength(1)
 })
 

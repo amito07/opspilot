@@ -1,3 +1,4 @@
+import { sql } from 'kysely'
 import type { TenantDatabase } from '../database/tenant-database.js'
 import { scrub } from '../redaction/scrub.js'
 
@@ -34,10 +35,18 @@ export async function createIncident(
       .selectFrom('service_environments as e')
       .innerJoin('services as s', 's.id', 'e.service_id')
       .select(['e.id as environmentId', 's.id as serviceId'])
+      // By the database's clock. The minute allows for the clock of the computer that `to` comes from.
+      .select(sql<boolean>`${to}::timestamptz > now() + interval '1 minute'`.as('endsInFuture'))
       .where('s.name', '=', service)
       .where('e.name', '=', environment)
       .executeTakeFirst()
     if (!place) throw new Error('The organization has no service with that name and environment')
+    // An investigation compares the window with an equally long period, so all of it must have passed.
+    if (place.endsInFuture) {
+      throw new Error(
+        'The window must not end in the future. For an ongoing incident, use the current time as the end',
+      )
+    }
 
     const { id } = await trx
       .insertInto('incidents')
