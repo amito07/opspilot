@@ -7,8 +7,10 @@ import { redactConnectionStrings, redactUrls } from './urls.js'
 /**
  * Removes secrets and personal data from text. When unsure, it removes too much.
  *
- * The text is hostile, so every pattern must run in roughly linear time: a repeated part either has a
- * small upper limit, or can only start where the previous attempt ended.
+ * The text is hostile, so every pattern must run in linear time. Two rules make sure of that:
+ * - Neighbouring repeated parts never match the same character, so there is only one way to divide a text.
+ * - A part of unlimited length stops where the next match can start, or belongs to the match even when no
+ *   secret follows. Otherwise the same text would be read again for every match.
  */
 export function scrub(text: string): string {
   let result = text
@@ -43,7 +45,7 @@ const STEPS = [
 
 // A key that was cut off has no END line. Then everything after BEGIN goes.
 const PRIVATE_KEY =
-  /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY[^]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY(?: BLOCK)?-----|$)/g
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY[^]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g
 
 function redactPrivateKeys(text: string): string {
   return text.replace(PRIVATE_KEY, '[redacted:private-key]')
@@ -58,7 +60,7 @@ function redactJwts(text: string): string {
 
 const KNOWN_TOKEN = new RegExp(
   [
-    '(?:AKIA|ASIA)[A-Z0-9]{16}', // AWS
+    '(?:AKIA|ASIA)[A-Z0-9]{16,}', // AWS
     '(?:gh[pousr]_|github_pat_)\\w{8,}',
     'glpat-[\\w-]{8,}', // GitLab
     '(?:[srp]k_(?:live|test)|whsec)_\\w{8,}', // Stripe

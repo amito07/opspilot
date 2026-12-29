@@ -1,13 +1,13 @@
 import { findValue } from './secret-value.js'
 
 const NAME = [
+  '(?:api|access|private|secret|account|encryption|signing|master|service|shared|auth)[ _-]?key',
   'pass(?:word|wd|phrase|code)',
   'pwd',
   'secret',
   'token',
   'credential',
   'jwt',
-  '(?:api|access|private|secret|account|encryption|signing|master|service|shared|auth)[ _-]?key',
   '(?:j|php)?sess(?:ion)?[_-]?id',
   '(?<![a-z])(?:db_?)?pass(?![a-z])',
   // smtpPass, but not bypass
@@ -16,35 +16,35 @@ const NAME = [
 ].join('|')
 
 // Between a name and its value: `password=`, `"password": "`, `user[password]=`, `password%3D`, `:password=>`.
-const CLOSERS = String.raw`(?:\\{0,7}["'\x60\])]|%22|%27|%5d){0,3}`
-const ASSIGN = String.raw`${CLOSERS}[^\S\n]{0,20}(?:=>|->|:=|={1,3}|:|%3d|%3a)[^\S\n]{0,20}`
+const CLOSERS = String.raw`(?:\\*["'\x60\])]|%22|%27|%5d){0,3}`
+const ASSIGN = String.raw`${CLOSERS}[ \t]*(?:=>|->|:=|={1,3}|:|%3d|%3a)[ \t]*`
 // Our own replacements contain names too: `[redacted:token]`.
 const NOT_REPLACED = String.raw`(?<!\[redacted:[a-z-]{0,20})`
-const LIST_ITEM = String.raw`["'],\s{0,20}(?=["'])`
+const LIST_ITEM = String.raw`["'],\s*(?=["'])`
 
 const AUTHORIZATION = new RegExp(
-  String.raw`${NOT_REPLACED}(authorization|(?:set-)?cookie)(?:${ASSIGN}|${LIST_ITEM})`,
+  String.raw`${NOT_REPLACED}(authorization|(?:set-)?cookie)(${ASSIGN}|${LIST_ITEM})`,
   'gi',
 )
+// What leads to the value is optional. A name without a value is then still matched to its end, so that the
+// names inside "tokentokentoken" are not each tried again.
 const NAMED = new RegExp(
-  String.raw`((?:${NAME})${NOT_REPLACED}[\w.-]{0,64})(?![\w.]|-(?!>))(?:` +
+  String.raw`((?:${NAME})${NOT_REPLACED}(?:[\w.]|-(?!>))*)(` +
     [
       ASSIGN,
       // --password hunter2
-      String.raw`(?=[ \t])(?<=(?<![\w-])--[\w-]{0,99})[ \t]{1,20}(?=[^\s-])`,
+      String.raw`(?=[ \t])(?<=(?<![\w-])--[\w-]*)[ \t]+(?=[^\s-])`,
       // password 'hunter2'. Not for tokens and secrets: "unexpected token '<'", 'secret "payments-db" not found'.
-      String.raw`(?<=pass(?:word|wd|phrase))[ \t]{1,5}(?:(?:is|was)[ \t]{1,5})?(?=["'])`,
+      String.raw`(?<=pass(?:word|wd|phrase))[ \t]+(?:(?:is|was)[ \t]+)?(?=["'])`,
       // ['X-Api-Key', 'abc']
-      String.raw`(?<=["']x-[\w-]{0,99})${LIST_ITEM}`,
+      String.raw`(?<=["']x-[\w-]*)${LIST_ITEM}`,
     ].join('|') +
-    ')',
+    ')?',
   'gi',
 )
 // <password>hunter2</password>
-const XML = new RegExp(
-  String.raw`(<[\w.:-]{0,40}?(?:${NAME})[\w.-]{0,64})((?:\s[^<>]{0,200})?>(?:<!\[CDATA\[)?)[^<]+(?=<\/|$)`,
-  'gi',
-)
+const XML = /<([\w.:-]+)((?:\s[^<>]*)?>(?:<!\[CDATA\[)?)[^<]+(?=<\/|$)/g
+const XML_NAME = new RegExp(NAME, 'i')
 
 // `Bearer x` without a header name. The words are those that follow in plain sentences and in challenges.
 const BEARER =
@@ -59,7 +59,7 @@ export function redactAuthorization(text: string): string {
 
 export function redactNamedSecrets(text: string): string {
   const withoutElements = text.replace(XML, (element, name: string, end: string) =>
-    HARMLESS_NAME.test(name) ? element : `${name}${end}[redacted:secret]`,
+    XML_NAME.test(name) && !HARMLESS_NAME.test(name) ? `<${name}${end}[redacted:secret]` : element,
   )
   return redactValues(withoutElements, NAMED, '[redacted:secret]')
 }
@@ -78,6 +78,7 @@ function redactValues(text: string, names: RegExp, replacement: string): string 
   for (let match = names.exec(text); match; match = names.exec(text)) {
     const start = names.lastIndex
     const name = match[1] ?? ''
+    if (match[2] === undefined) continue
     if (HARMLESS_NAME.test(name) || startsWith(HARMLESS_VALUE, text, start)) continue
     if (/tokens$/i.test(name) && startsWith(COUNT, text, start)) continue
     const value = findValue(text, start, name)

@@ -1,5 +1,5 @@
 // `\\u0026` is how some JSON writers escape "&". A quote ends the query unless a word continues after it.
-const QUERY = String.raw`(?:[^\s"'\\]|\\{1,4}u[0-9a-f]{4}|'(?=[\w%&=]))*`
+const QUERY = String.raw`(?:[^\s"'\\]|\\+u[0-9a-f]{4}|'(?=[\w%&=]))*`
 
 // Schemes whose URLs hold no credentials, but may hold an "@", as in "webpack://app/node_modules/@scope".
 const OTHER_SCHEME = /(?<!https?|wss?|file|webpack|webpack-internal):\/\/(?!\/)/i
@@ -23,19 +23,19 @@ function replaceBetween(word: string, start: number, end: number): string {
 }
 
 // Some JSON writers escape "/" as "\/". A second URL in the same word is matched on its own.
-const SLASH = String.raw`\\{0,3}\/`
+const SLASH = String.raw`\\*\/`
 const ABSOLUTE = new RegExp(
   String.raw`((?:https?|wss?):${SLASH}${SLASH})` +
     String.raw`((?:(?!(?:https?|wss?):)[^\s"/?#\\])*)` + // user, password, host and port
-    String.raw`((?:(?!(?:https?|wss?):)(?:[^\s"?#\\]|\\+\/))*)` + // path
+    String.raw`((?:\\*\/(?:(?!(?:https?|wss?):)(?:[^\s"?#\\]|\\+\/))*)?)` + // path
     `(?:[?#]${QUERY})?`,
   'gi',
 )
 const ROOTED = new RegExp(
-  String.raw`(?<=^|[\s"'\x60(=[,:>{|])(\\{0,3}\/(?!\\{0,3}\/)(?:[^\s"?#\\]|\\+\/)*)(?:[?#]${QUERY})?`,
+  String.raw`(?<=^|[\s"'\x60(=[,:>{|])(\\*\/(?!\\*\/)(?:[^\s"?#\\]|\\+\/)*)(?:[?#]${QUERY})?`,
   'gi',
 )
-const ANY_QUERY = new RegExp(String.raw`(?:\?|%3f)(?=(?:[^\s"'&=?%\\]|\\{1,4}u[0-9a-f]{4}){1,100}(?:=|%3d))${QUERY}`, 'gi')
+const ANY_QUERY = new RegExp(String.raw`(?:\?|%3f)(?=(?:[^\s"'&=?%\\]|\\+u[0-9a-f]{4})+(?:=|%3d))${QUERY}`, 'gi')
 
 /** Drops credentials, query and fragment, and replaces IDs in the path with `{id}`. */
 export function redactUrls(text: string): string {

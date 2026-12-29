@@ -3,11 +3,12 @@
 // In JSON or a URL, the character before a word can belong to an escaped line break or space.
 const WORD_START = String.raw`(?:(?<![A-Za-z0-9_])|(?<=\\[nrt]|%20|%0[aA]|%09))`
 const WORD_END = '(?![A-Za-z0-9_])'
-const GAP = String.raw`(?:\s|\+|\\[nrt]|%20|%0a|%09|/\*[^*]{0,100}\*/)+`
+const GAP = String.raw`(?:\s|\+|\\[nrt]|%20|%0a|%09|/\*[^*]*\*/)+`
 
-const IDENTIFIER = String.raw`[\w$#@:\u0080-\uffff]{1,128}`
+// No part of a name may match what GAP matches, or a long gap could be divided in many ways.
+const IDENTIFIER = String.raw`(?:[\w$#@:]|[^\0-\x7f\s])+`
 // Our own replacement is not a name, or scrubbing again would also remove the words before it.
-const QUOTED = String.raw`(?!\[redacted:sql\])\\{0,7}["\x60\[][^"\x60\[\]\\\n]{1,128}\\{0,7}["\x60\]]`
+const QUOTED = String.raw`(?!\[redacted:sql\])\\*["\x60\[][^"\x60\[\]\\\n]+\\*["\x60\]]`
 const NAME = `(?:${IDENTIFIER}|${QUOTED})`
 const TABLE = String.raw`${NAME}(?:\.${NAME}){0,3}`
 const ALIAS = `(?:${GAP}(?:as${GAP})?${NAME})?`
@@ -15,7 +16,7 @@ const ALIAS = `(?:${GAP}(?:as${GAP})?${NAME})?`
 const SELECT_LIST = [
   String.raw`\*`,
   String.raw`\d`,
-  String.raw`\\{0,7}["'\x60\[]`,
+  String.raw`\\*["'\x60\[]`,
   // "one. The answer from" is a sentence, "u.name" is not.
   String.raw`${IDENTIFIER}(?:\(|\.[\w"*\x60\[\\]|(?:${GAP})?,|${GAP}(?:as|from)${WORD_END})`,
 ].join('|')
@@ -40,7 +41,7 @@ const OTHER = [
   ),
   pattern(String.raw`merge${GAP}into${GAP}${TABLE}${ALIAS}${GAP}using(?:${GAP})?\(`),
   // A call needs no FROM: SELECT set_config('app.user', 'x').
-  new RegExp(String.raw`${WORD_START}SELECT\s+(?:'|[\w.]{1,128}\()`),
+  new RegExp(String.raw`${WORD_START}SELECT\s+(?:'|[\w.]+\()`),
 ]
 
 /** Removes everything from the first statement on, because its end cannot be found reliably. */

@@ -227,3 +227,43 @@ test('reaches a stable result however deep a text is nested', () => {
   expect(scrub(nestings[0] ?? '')).toBe('password=[redacted:secret]')
   expect(scrub(nestings[1] ?? '')).toBe('password=[redacted:secret]')
 })
+
+test('keeps nested JSON valid after authorization parameters', () => {
+  expect(scrub(String.raw`{\"m\":\"Authorization: Token a=x\",\"x\":1}`)).toBe(
+    String.raw`{\"m\":\"Authorization: [redacted:authorization]\",\"x\":1}`,
+  )
+})
+
+test('turns unusual spaces into plain ones and separators into line breaks', () => {
+  expect(scrub('a\u00a0b\u3000c\u2003d\u2028e\u2029f\tg\nh')).toBe('a b c d\ne\nf\tg\nh')
+  expect(scrub('login\u2003--password\u00a0hunter2')).toBe('login --password [redacted:secret]')
+})
+
+test.each([
+  `password${' '.repeat(100)}=${' '.repeat(100)}hunter2`,
+  `password_${'a'.repeat(200)}=hunter2`,
+  `/search?${'a'.repeat(300)}=hunter2`,
+  `<password hint="${'a'.repeat(500)}">hunter2</password>`,
+  `insert into ${'a'.repeat(300)} values ('hunter2')`,
+  `insert into /* ${'a'.repeat(300)} */ users values ('hunter2')`,
+  `pass\u001b[${'0;'.repeat(50)}mword=hunter2`,
+  `AKIA${'ABCDEFGH12345678'.repeat(3)}hunter2`.replace('hunter2', ' '),
+])('has no length limit that a secret could hide behind: %#', (text) => {
+  const scrubbed = scrub(text)
+  expect(scrubbed).not.toContain('hunter2')
+  expect(scrubbed).not.toContain('12345678')
+})
+
+test.each([
+  ['', 'update '],
+  ['update ', '\u00a0'],
+  ['merge into ', '\u3000'],
+  ['', 'authorization=&'],
+  ['', 'authorization:a&b='],
+  ['', 'cookie:a`:`'],
+])('is fast for %j followed by many %j', (start, piece) => {
+  const text = (start + piece.repeat(16_000)).slice(0, 16_000)
+  const started = performance.now()
+  for (let i = 0; i < 64; i++) scrub(text)
+  expect(performance.now() - started).toBeLessThan(1000)
+})
