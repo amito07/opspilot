@@ -1,6 +1,6 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 5, plan not written yet
+**Now:** Phase 5, plan waiting for approval
 **Progress:** 4 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
@@ -95,5 +95,6 @@ The plan's own list of later work is in its last section. These came up while bu
 - Phase 2 plan: `docs/superpowers/plans/2026-12-28-phase-02-tenant-isolation.md`
 - Phase 3 plan: `docs/superpowers/plans/2026-12-29-phase-03-first-ingestion.md`
 - Phase 4 plan: `docs/superpowers/plans/2026-12-29-phase-04-first-investigation.md`
+- Phase 5 plan: `docs/superpowers/plans/2026-12-29-phase-05-login-and-roles.md`
 
 Each later phase gets its own detailed plan when the one before it is 🟢.
