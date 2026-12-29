@@ -1,6 +1,6 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 6, plan not written yet
+**Now:** Phase 11, built early so that a local AI model is used from now on. Its plan is waiting for approval. Phase 6 follows.
 **Progress:** 5 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
@@ -18,11 +18,11 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 7 | Full ingestion | Handle deployments, limits, duplicates and old data | Tests pass for bad records, repeats, quotas and 14-day cleanup | ⬜ |
 | 8 | Simulator | Realistic incidents on demand | All 7 scenarios load through the public API, and no answers leak into the telemetry | ⬜ |
 | 9 | Reliable jobs | Investigations survive failures | Tests pass for a killed worker, retries, cancellation and duplicate starts | ⬜ |
-| 10 | Investigation agent | Controlled tools, evidence rules and budgets | With the fake model, invented evidence is rejected, and scope and budget limits hold | ⬜ |
-| 11 | Gemini | Use the real model on simulated data | One scenario completes with Gemini; a blank key gives a clear message; planted secrets are not sent | ⬜ |
+| 10 | Investigation agent | A LangGraph agent with controlled tools, evidence rules and budgets | With the fake model, invented evidence is rejected, and scope and budget limits hold | ⬜ |
+| 11 | Local model | Investigate with a real AI model on this computer | `pnpm demo` prints a report written by `qwen3.5:4b`; a stopped Ollama or a missing model gives a clear message; telemetry goes only to Ollama | ⬜ |
 | 12 | UI part 1 | Login, services and incident screens | A browser test signs in, creates a credential and creates an incident | ⬜ |
 | 13 | UI part 2 | Live progress and report review | A browser test goes from incident to an accepted hypothesis | ⬜ |
-| 14 | AI evaluation | Measure investigation quality | Every scenario is correct in at least 4 of 5 Gemini runs, with cost and speed recorded | ⬜ |
+| 14 | AI evaluation | Measure investigation quality | Every scenario is correct in at least 4 of 5 runs with the local model, with speed recorded | ⬜ |
 | 15 | Trial ready | Safe to connect a real application | A backup is restored, the load test meets its targets, a data purge works and the integration guide has been followed end to end | ⬜ |
 
 ## Needed from you
@@ -30,9 +30,8 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | Before phase | What | Status |
 |---|---|---|
 | 1 | Docker Desktop running | 🟢 |
-| 11 | Gemini API key (simulated data only) | ⬜ |
-| After 15 | Billing enabled on the Gemini project, before any real telemetry | ⬜ |
-| After 15 | A real application to connect, and a server to run Docker | ⬜ |
+| 11 | Ollama running, with `qwen3.5:4b` downloaded | 🟢 |
+| After 15 | A real application to connect, and a server to run Docker and the model (with a graphics card) | ⬜ |
 
 ## Log
 
@@ -76,14 +75,15 @@ None of these exposes another organization's data today.
 
 The plan's own list of later work is in its last section. These came up while building.
 
-- Phase 6: endpoints must check that an ID is a UUID before using it, because a Postgres error repeats it. Answer `503 llm_not_configured` when an investigation is started without a model; today it is queued and then fails.
+- Phase 6: endpoints must check that an ID is a UUID before using it, because a Postgres error repeats it. An investigation started while Ollama is away is queued and then fails; decide whether the API should say so at once.
 - Phase 6: the isolation tests do not compare which columns a role may update.
 - Phase 6: hypothesis reviews. The report also has no timeline yet, and there are no follow-up investigations.
 - Phase 9: an investigation stays `running` if its worker is killed, if the database is down when a failure is saved, or if shutdown takes over 8 seconds. A connection that goes silent during a job is noticed only at the 8-minute limit; consider `idle_in_transaction_session_timeout`.
 - Phase 10: rank evidence by severity and change, not only by count. Today a rare fatal error can be cut, and a new metric is cut first. The report says when something was cut.
 - Phase 10, before a real model reads the evidence: show the severity, escape quotes in log summaries, and say when a service went silent during the window.
 - Phase 10 or 15: the evidence queries have a 10-second limit. It could be reached at roughly 1.5 million error logs, or 30,000 very long ones, in the window and the period before it.
-- Phase 11: `LLM_DATA_TERMS_ACKNOWLEDGED` and the AI setting per organization must exist before real telemetry goes to Gemini.
+- Before a hosted model such as Gemini gets real telemetry: accepted data terms, an AI setting per organization, and scrubbing of every outgoing prompt.
+- Phase 10: with only harmless evidence, `qwen3.5:4b` gave a `moderate` cause in 2 of 2 tests instead of none. Rules in code must catch this.
 - Phase 13: check again how a report treats untrusted text when it is shown in a browser.
 - Phase 15: the data purge must also clear telemetry text kept in evidence and reports. Add counters for waiting jobs and model usage.
 - The database owner role, used by the operator command, can see and change every organization's jobs. Its queries on `jobs` must always filter by organization.
@@ -117,5 +117,6 @@ The plan's own list of later work is in its last section. These came up while bu
 - Phase 3 plan: `docs/superpowers/plans/2026-12-29-phase-03-first-ingestion.md`
 - Phase 4 plan: `docs/superpowers/plans/2026-12-29-phase-04-first-investigation.md`
 - Phase 5 plan: `docs/superpowers/plans/2026-12-29-phase-05-login-and-roles.md`
+- Phase 11 plan: `docs/superpowers/plans/2026-12-30-phase-11-local-model.md`
 
 Each later phase gets its own detailed plan when the one before it is 🟢.

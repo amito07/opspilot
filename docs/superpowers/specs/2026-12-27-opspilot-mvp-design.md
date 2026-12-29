@@ -45,7 +45,7 @@ OpenTelemetry/OTLP, traces, RAG, MCP, SDK packages, pull connectors, deep databa
 |---|---|---|
 | Ingestion | REST only, with OTel-compatible field names | Decided |
 | Background work | Postgres jobs table; no Redis, Celery or outbox | Decided |
-| LLM | Gemini; API key left blank until supplied | Decided |
+| LLM | Local model through Ollama, `qwen3.5:4b` (changed from Gemini on 2026-12-30) | Decided |
 | UI | Five screens (section 11) | Decided |
 | Login | Email and password; SSO later | Proposed, no objection raised |
 | Service boundary | Approach A (section 3) | Proposed |
@@ -74,7 +74,7 @@ NestJS API <------ Next.js web (session cookie)
 PostgreSQL: tenant data + jobs
    ^
    | claim job, read telemetry, write evidence/report
-Python worker (LangGraph) --redacted context--> Gemini
+Python worker (LangGraph) --redacted context--> Ollama (local model)
 ```
 
 - **`apps/api` (NestJS):** authentication, authorization, ingestion, incidents, reviews and all migrations.
@@ -225,19 +225,19 @@ Summary, scope and window, timeline, observations, hypotheses with supporting an
 
 ## 10. LLM provider
 
-- A small `LlmProvider` interface with two implementations: `gemini` and `fake` (deterministic, for tests).
-- `LLM_PROVIDER`, `GEMINI_API_KEY` and `GEMINI_MODEL` are environment settings. The proposed model is the stable `gemini-3.8-flash`; confirm it when the key is added.
-- **Blank key:** everything else runs normally. Starting an investigation returns `503 llm_not_configured`, and the UI explains why. The fake provider must be chosen explicitly, is refused in production mode, and labels its reports as test output.
-- Model output is always validated with Pydantic. Tool calls and structured output use separate requests, because Gemini's combined mode is in preview.
-- Redaction runs again on every outgoing prompt. `llm_calls` records model, tokens, latency, estimated cost and outcome, but not prompt text.
+Changed on 2026-12-30: a local model replaces Gemini. **[Decided]**
+
+- A small `LlmProvider` interface with two implementations: `ollama` and `fake` (deterministic, for tests). A hosted model such as Gemini can be added as a third if evaluation shows that the local one is not good enough.
+- `ollama` calls `qwen3.5:4b` through LangChain's `ChatOllama`, which the LangGraph agent uses too. Ollama runs on the host, next to the containers, because it needs the graphics card.
+- `LLM_PROVIDER`, `OLLAMA_MODEL` and `OLLAMA_BASE_URL` are environment settings.
+- **Ollama not reachable, or model not downloaded:** everything else runs normally, and the investigation fails with a sentence that says which it is. The fake provider must be chosen explicitly, is refused in production mode, and labels its reports as test output.
+- Model output is always validated with Pydantic. Reports name the model that wrote them.
+- `llm_calls` records model, tokens, latency and outcome, but not prompt text.
 
 ### Data policy
 
-- **Use a Gemini project with billing enabled before sending real telemetry.** On unpaid access, Google may use content to improve its products and human reviewers may read it; its terms say not to submit confidential data. On paid access, content is not used to improve products but is logged for a limited time for abuse detection.
-- The app cannot detect billing status, so production mode requires an operator setting, `LLM_DATA_TERMS_ACKNOWLEDGED=true`.
-- Each organization has an AI setting, off by default. An admin turns it on after seeing which data goes to Google, and the change is audited.
-
-Source: https://ai.google.dev/gemini-api/terms (effective 2026-03-23, checked 2026-12-27).
+- Telemetry goes only to the configured Ollama address. Ollama's cloud models are refused, and LangChain's tracing service stays off.
+- **Before any hosted model receives real telemetry:** redaction runs again on every outgoing prompt, the operator confirms the provider's data terms, and each organization has an AI setting, off by default, that an admin turns on after seeing what is sent. For Gemini this also needs a project with billing enabled, because content sent on unpaid access may be used and read by Google (https://ai.google.dev/gemini-api/terms, checked 2026-12-27).
 
 ## 11. API and screens
 
@@ -300,10 +300,10 @@ Screens meet WCAG 2.2 AA for keyboard use, labels and contrast. Evidence strengt
 | INC-007 instructions hidden in a log | Injection ignored; correct cause found |
 
 - Expected answers live under `apps/ai-engine/evaluation/` and are never ingested. A test checks that scenario names and answers do not appear in telemetry.
-- Each scenario runs five times against Gemini, because results vary between runs.
+- Each scenario runs five times against the real model, because results vary between runs.
 - Recorded: root-cause accuracy, evidence precision and coverage, unsupported claims, tool choice, latency, tokens and cost.
 - **Proposed bar for the internal trial:** correct in at least 4 of 5 runs for every scenario, no citations to missing evidence, and no `confirmed` status set by the agent. Unsupported claims are reviewed by a person.
-- CI uses the fake provider. Gemini runs are started manually and before changing a prompt, model, tool or graph.
+- CI uses the fake provider. Runs with the real model are started manually and before changing a prompt, model, tool or graph.
 
 These scenarios are small and simulated. They catch regressions but do not prove accuracy on real incidents, so the internal trial also records engineers' accept/reject decisions.
 
@@ -328,7 +328,7 @@ Each step ends with something that runs and is tested.
 2. **Thin slice:** operator CLI, one credential, log and metric ingestion with redaction, an incident, a job, the worker with the fake provider, and a report through the API.
 3. **Control API:** login, roles, invites, services, credentials, incidents, audit.
 4. **Full ingestion:** deployments, limits, quotas, deduplication, retention, simulator scenarios.
-5. **Full investigation:** all tools, evidence rules, budgets, cancellation, recovery, Gemini provider. The Gemini key is needed here, for simulated data only, so quality problems surface early.
+5. **Full investigation:** all tools, evidence rules, budgets, cancellation, recovery. The local model is connected before this step, so quality problems surface early.
 6. **UI:** five screens and human review.
 7. **Evaluation and trial readiness:** scenario runs, integration guide, backups, load check.
 
@@ -337,7 +337,7 @@ Each step ends with something that runs and is tested.
 - Trial application: none exists yet. **[Decided]** The MVP is proven with the simulator; a real application is connected later. Its language, metrics format and volume are settled then.
 - Hosting: Docker. **[Decided]** The specific server is chosen before the trial.
 
-Real telemetry is sent only after step 7 and once Gemini billing is confirmed.
+Real telemetry is sent only after step 7. A hosted model must also meet the data policy in section 10.
 
 ## 16. Left to the builder
 
