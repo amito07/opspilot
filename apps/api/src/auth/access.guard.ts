@@ -55,6 +55,6 @@ function checkRole({ role }: Session, needed: Role): void {
   if (ROLES.indexOf(role) < ROLES.indexOf(needed)) throw forbidden()
 }
 
-function forbidden(): ApiError {
+export function forbidden(): ApiError {
   return new ApiError(403, 'forbidden', 'You are not allowed to do this')
 }

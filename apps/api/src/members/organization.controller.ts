@@ -20,7 +20,7 @@ export class OrganizationController {
   @Access('admin')
   async rename(@Req() { session }: SessionRequest, @Body() body: unknown) {
     const name = readName(readBody(body, ['name']).name, 'name', MAX_NAME_LENGTH)
-    await this.members.renameOrganization(session.organizationId!, name)
+    await this.members.renameOrganization(session.organizationId!, session.userId, name)
     return { id: session.organizationId, name }
   }
 }

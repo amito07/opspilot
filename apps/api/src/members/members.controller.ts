@@ -17,12 +17,13 @@ export class MembersController {
   @Patch(':id')
   changeRole(@Req() { session }: SessionRequest, @Param('id') id: string, @Body() body: unknown) {
     const memberId = readId(id, 'id')
-    return this.members.changeRole(session.organizationId!, memberId, readRole(readBody(body, ['role']).role))
+    const role = readRole(readBody(body, ['role']).role)
+    return this.members.changeRole(session.organizationId!, session.userId, memberId, role)
   }
 
   @Delete(':id')
   @HttpCode(204)
   async remove(@Req() { session }: SessionRequest, @Param('id') id: string) {
-    await this.members.remove(session.organizationId!, readId(id, 'id'))
+    await this.members.remove(session.organizationId!, session.userId, readId(id, 'id'))
   }
 }

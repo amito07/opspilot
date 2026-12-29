@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { NestExpressApplication } from '@nestjs/platform-express'
-import { afterAll, beforeAll, expect, test } from 'vitest'
+import { Client } from 'pg'
+import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import type { Role } from '../../src/auth/session.js'
 import { configureApp } from '../../src/http/configure-app.js'
 import {
@@ -11,8 +12,10 @@ import {
   signIn,
   startApp,
   type TestUser,
+  waitUntilBlocked,
   WEB_ORIGIN,
 } from '../test-app.js'
+import { testUrls } from '../test-database.js'
 
 let app: NestExpressApplication
 let http: Http
@@ -221,4 +224,45 @@ test('keeps one admin when two remove each other at once', { timeout: 60_000 }, 
       member.memberId = row!.id
     }
   }
+})
+
+/** Starts `change`, takes the caller's rights away while it waits for the organization, then lets it continue. */
+async function runAfter(rightsChange: string, organizationId: string, caller: Member, change: () => ReturnType<typeof send>) {
+  const admin = new Client({ connectionString: testUrls.admin })
+  await admin.connect()
+  try {
+    await admin.query('begin')
+    await admin.query('select from organizations where id = $1 for no key update', [organizationId])
+    const response = change().then((answer) => answer)
+    await waitUntilBlocked('')
+    await admin.query(`${rightsChange} where id = $1`, [caller.memberId])
+    await admin.query('commit')
+    return await response
+  } finally {
+    await admin.end()
+  }
+}
+
+const WAITING_CHANGES: [string, (caller: Member, other: Member) => ReturnType<typeof send>][] = [
+  ['promoting oneself', (caller) => send('patch', `members/${caller.memberId}`, caller.cookie, { role: 'admin' })],
+  ['changing another', (caller, other) => send('patch', `members/${other.memberId}`, caller.cookie, { role: 'admin' })],
+  ['removing another', (caller, other) => send('delete', `members/${other.memberId}`, caller.cookie)],
+  ['renaming', (caller) => send('patch', 'organization', caller.cookie, { name: 'Taken' })],
+]
+
+describe.each([
+  ['demoted', "update organization_members set role = 'viewer'", ['admin', 'viewer', 'viewer']],
+  ['removed', 'delete from organization_members', ['admin', 'viewer']],
+])('refuses a waiting change of an admin who was %s', (_name, rightsChange, rolesAfter) => {
+  test.each(WAITING_CHANGES)('%s', async (_change, change) => {
+    const organization = await addOrganization()
+    await join(organization.id, 'admin')
+    const [caller, other] = [await join(organization.id, 'admin'), await join(organization.id, 'viewer')]
+
+    const response = await runAfter(rightsChange, organization.id, caller, () => change(caller, other))
+    expect(response.status).toBe(403)
+    expect(response.body).toEqual(errorBody('forbidden'))
+    expect(await rolesIn(organization.id)).toEqual(rolesAfter)
+    expect(await queryAsAdmin('select id, name from organizations where id = $1', [organization.id])).toEqual([organization])
+  })
 })
