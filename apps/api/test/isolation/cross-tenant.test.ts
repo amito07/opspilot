@@ -5,6 +5,7 @@ import { setUpDatabase } from '../../src/database/setup.js'
 import { testUrls, urlsFor } from '../test-database.js'
 import * as checks from './checks.js'
 import { type Fixture, fixtures, randomName, type Write } from './fixtures.js'
+import { GLOBAL_TABLES } from './protection-rules.js'
 
 const ROLES = ['opspilot_api', 'opspilot_worker'] as const
 const tables = Object.entries(fixtures)
@@ -35,8 +36,9 @@ test('every tenant table has a fixture', async () => {
 test.each(tables)('the %s fixture names the tables its rows point to', async (table, fixture) => {
   const { rows } = await admin.query<{ name: string }>(
     `select distinct target.relname as name from pg_constraint k join pg_class target on target.oid = k.confrelid
-     where k.contype = 'f' and k.conrelid = $1::regclass and target.relname <> 'organizations'`,
-    [table],
+     where k.contype = 'f' and k.conrelid = $1::regclass and target.relname <> 'organizations'
+       and target.oid <> all ($2::regclass[])`,
+    [table, GLOBAL_TABLES],
   )
   expect([...fixture.parents].sort()).toEqual(rows.map((row) => row.name).sort())
 })

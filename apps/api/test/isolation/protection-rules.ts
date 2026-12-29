@@ -3,6 +3,12 @@ import type { Client } from 'pg'
 const APP_ROLES = ['opspilot_api', 'opspilot_worker']
 
 /**
+ * Tables that belong to no organization, so they may lack `organization_id`. They still need forced row-level
+ * security, and app roles get no privilege on them or their schema.
+ */
+export const GLOBAL_TABLES = ['identity.users', 'identity.sessions', 'identity.login_attempts']
+
+/**
  * Policies and SECURITY DEFINER functions that were reviewed and are safe despite breaking a rule.
  * To add one, copy its reported line here with a comment saying why.
  */
@@ -18,6 +24,30 @@ const ALLOWED_EXCEPTIONS = new Set<string>([
   'jobs: policy job_claiming does not limit rows to the current organization',
   // That search. It takes one queued job and returns only its id, organization and investigation.
   'opspilot_worker can execute security definer function app.claim_job()',
+  // Accounts, sessions and login attempts belong to no organization. The policies are only for the owner, as
+  // above, and the functions below are the only way for an app role to reach these tables.
+  'identity.users: policy account_lookup does not limit rows to the current organization',
+  // Only for locking an account. Its `with check (false)` refuses every change.
+  'identity.users: policy account_locking does not limit rows to the current organization',
+  'identity.sessions: policy session_access does not limit rows to the current organization',
+  'identity.login_attempts: policy attempt_access does not limit rows to the current organization',
+  // A session finds its user's organizations before one is chosen. Only for reading, and only for the owner, whose
+  // queries on both tables must therefore filter by organization themselves.
+  'organizations: policy organization_lookup does not limit rows to the current organization',
+  'organization_members: policy member_lookup does not limit rows to the current organization',
+  // Returns only a number of seconds.
+  'opspilot_api can execute security definer function app.count_login_attempt(text)',
+  // Login needs the password hash of one account, found by its exact email.
+  'opspilot_api can execute security definer function app.find_login(text)',
+  // Needs the account's current password hash.
+  'opspilot_api can execute security definer function app.create_session(uuid,text,bytea)',
+  // These four act only on the session whose token hash the caller has, and on its user's own memberships.
+  'opspilot_api can execute security definer function app.find_session(bytea)',
+  'opspilot_api can execute security definer function app.list_organizations(bytea)',
+  'opspilot_api can execute security definer function app.switch_organization(bytea,uuid)',
+  'opspilot_api can execute security definer function app.end_session(bytea)',
+  // Adds emails and names to the members of the current organization, which it filters by itself.
+  'opspilot_api can execute security definer function app.list_members()',
 ])
 
 const NOT_SYSTEM_SCHEMA = `n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'`
@@ -65,6 +95,15 @@ const RELATIONS = `
     and (n.nspname <> 'migrations'
       or exists (select from unnest($1::text[]) as other where has_schema_privilege(other, n.oid, 'usage, create')))
   order by name, role`
+
+// App roles have no business in any other schema.
+const OPEN_SCHEMAS = `
+  select app_role as role, n.nspname as schema
+  from pg_namespace n
+  cross join unnest($1::text[]) as app_role
+  where ${NOT_SYSTEM_SCHEMA} and n.nspname not in ('public', 'app')
+    and has_schema_privilege(app_role, n.oid, 'usage, create')
+  order by role, schema`
 
 // A tenant table's key is the column that names the organization. A foreign key between two of them
 // must match key to key, or a row could point into another organization.
@@ -154,11 +193,15 @@ export async function findUnprotected(client: Client): Promise<string[]> {
     if (!relation.rlsForced) report('row-level security is not forced')
     if (!relation.hasPolicy) report('row-level security has no policy')
     // Only `public.organizations` is named without its schema.
-    if (relation.name !== 'organizations' && !relation.hasOrganizationId) {
+    const needsOrganizationId = relation.name !== 'organizations' && !GLOBAL_TABLES.includes(relation.name)
+    if (needsOrganizationId && !relation.hasOrganizationId) {
       report('organization_id is missing or nullable')
     }
     if (relation.schema !== 'public' && relation.canAccess) report('an app role can access a table outside public')
   }
+
+  const schemas = await client.query<{ role: string; schema: string }>(OPEN_SCHEMAS, [APP_ROLES])
+  for (const { role, schema } of schemas.rows) problems.add(`${role} can use schema ${schema}`)
 
   const foreignKeys = await client.query<{ name: string; constraint: string }>(UNSCOPED_FOREIGN_KEYS)
   for (const { name, constraint } of foreignKeys.rows) {

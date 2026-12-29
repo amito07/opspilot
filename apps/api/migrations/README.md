@@ -32,10 +32,28 @@ The rules are in [protection-rules.ts](../test/isolation/protection-rules.ts):
 
 - A permissive policy's `using`, and its `with check` if it has one, must be exactly `organization_id = app.current_org_id()`. To limit access further, add an `as restrictive` policy.
 - Apart from `organization_id references organizations (id)`, a foreign key must include `organization_id` on both sides, for example `foreign key (organization_id, thing_id) references things (organization_id, id)`. The parent needs `unique (organization_id, id)`.
-- App roles own nothing, never get `truncate`, `references`, `trigger` or `maintain`, and cannot use views, or tables outside `public`.
+- App roles own nothing, never get `truncate`, `references`, `trigger` or `maintain`, and cannot use views, tables outside `public`, or schemas other than `public` and `app`.
 - App roles cannot run `security definer` functions. Revoke the default with `revoke execute on function ... from public`.
 
 A reviewed exception for a policy or a function goes in `ALLOWED_EXCEPTIONS` in that file, with the reason.
+
+## Data that spans organizations
+
+Accounts, sessions and login attempts belong to no organization. They live in the `identity` schema, and `GLOBAL_TABLES` in [protection-rules.ts](../test/isolation/protection-rules.ts) lists them. Such a table:
+
+- may lack `organization_id`, but still has row-level security enabled and forced
+- gives app roles no privilege at all, not even `usage` on its schema
+- has policies only `to opspilot_migrator`, because the owner is also subject to forced row-level security
+- needs no fixture
+
+The API reaches this data only through `security definer` functions in `app`. Copy one from [0006_accounts.sql](0006_accounts.sql). Each has a fixed `search_path`, is revoked from `public`, returns only what its caller needs, and is a reviewed exception like each policy.
+
+Two tenant tables, `organizations` and `organization_members`, have an extra `select` policy that lets the owner read every organization. For them:
+
+- Every query that runs as the owner must filter by organization itself. This covers `security definer` functions, migrations and the operator command.
+- Writes keep the tenant policy. A function that writes to a tenant table first sets `app.org_id`, from a row it found and never from an argument it has not checked.
+
+A tenant table may point to `identity.users` with a simple foreign key.
 
 ## Adding a fixture
 
@@ -45,14 +63,14 @@ Add an entry for the table to [fixtures.ts](../test/isolation/fixtures.ts), afte
 |---|---|
 | `tenantColumn` | `'organization_id'` |
 | `parents` | The tables its foreign keys point to, without `organizations` |
-| `row` | A new valid row for the given organization, using the parent ids passed in |
+| `row` | A new valid row for the given organization, using the parent ids passed in, and `ids.user` for an account |
 | `change` | New values for an update, in columns the app roles may update if there are any |
 | `bulkChange` | The same, but safe to write to many rows: no unique column if another can be updated |
 | `grants` | Exactly what the SQL grants each app role, listed in this order: `select`, `insert`, `update`, `delete` |
 
 ## Changing existing rows
 
-Forced row-level security also applies to `opspilot_migrator`, which owns the tables. No organization is set during a migration, so a `select`, `update` or `delete` on a protected table finds no rows and reports no error.
+Forced row-level security also applies to `opspilot_migrator`, which owns the tables. No organization is set during a migration, so a `select`, `update` or `delete` on a protected table finds no rows and reports no error. The exceptions are the tables with a policy for the owner, but do not rely on that for a change.
 
 Lift the force for the change and put it back in the same file:
 

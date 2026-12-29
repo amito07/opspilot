@@ -8,7 +8,7 @@ export interface Fixture {
   tenantColumn: 'id' | 'organization_id'
   /** The other tenant tables a row points to. Checked against the foreign keys. */
   parents: string[]
-  /** A new valid row. `ids` holds one row id per table, for the parents. */
+  /** A new valid row. `ids` holds one row id per table, for the parents, and the id of an account as `user`. */
   row(organizationId: string, ids: Record<string, string>): Record<string, unknown>
   /** New values for an update attempt. Use columns the app roles may update, if there are any. */
   change(): Record<string, unknown>
@@ -31,6 +31,14 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ name: randomName() }),
     bulkChange: () => ({ name: randomName() }),
     grants: { opspilot_api: ['select', 'update'], opspilot_worker: ['select'] },
+  },
+  organization_members: {
+    tenantColumn: 'organization_id',
+    parents: [],
+    row: (organizationId, ids) => ({ organization_id: organizationId, user_id: ids.user, role: 'viewer' }),
+    change: () => ({ role: 'admin' }),
+    bulkChange: () => ({ role: 'admin' }),
+    grants: { opspilot_api: ['select', 'update', 'delete'], opspilot_worker: [] },
   },
   services: {
     tenantColumn: 'organization_id',

@@ -9,6 +9,14 @@ export interface OrganizationsTable {
   created_at: Generated<Date>
 }
 
+export interface OrganizationMembersTable {
+  id: Generated<string>
+  organization_id: string
+  user_id: string
+  role: string
+  created_at: Generated<Date>
+}
+
 export interface ServicesTable {
   id: Generated<string>
   organization_id: string
@@ -143,9 +151,13 @@ export interface JobsTable {
   created_at: Generated<Date>
 }
 
-/** The tables as Kysely sees them. The SQL migrations are the source of truth. */
+/**
+ * The tables as Kysely sees them. The SQL migrations are the source of truth. The `identity` tables are
+ * left out, because only the functions in 0006_accounts.sql may use them.
+ */
 export interface Database {
   organizations: OrganizationsTable
+  organization_members: OrganizationMembersTable
   services: ServicesTable
   service_environments: ServiceEnvironmentsTable
   integration_credentials: IntegrationCredentialsTable

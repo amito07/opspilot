@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Client, DatabaseError, escapeIdentifier } from 'pg'
 import { expect } from 'vitest'
 import type { urlsFor } from '../test-database.js'
-import type { Fixture, Grant, Write } from './fixtures.js'
+import { type Fixture, type Grant, randomName, type Write } from './fixtures.js'
 
 // The cross-tenant checks. They live apart from the tests so that they can also be run against a
 // deliberately broken database, to show that they notice.
@@ -11,7 +11,7 @@ export type Role = 'opspilot_api' | 'opspilot_worker'
 
 export interface Organization {
   id: string
-  /** The id of its row in each tenant table. */
+  /** The id of its row in each tenant table, and of its account as `user`. */
   rows: Record<string, string>
 }
 
@@ -90,7 +90,12 @@ function remove(table: string, id: string | undefined): Statement {
 }
 
 export async function createOrganization(admin: Client, fixtures: Record<string, Fixture>): Promise<Organization> {
-  const organization: Organization = { id: randomUUID(), rows: {} }
+  // Accounts belong to no organization, so they have no fixture. A membership needs one.
+  const user = await admin.query<{ id: string }>(
+    `insert into identity.users (email, name, password_hash) values ($1, 'Test', 'none') returning id`,
+    [`${randomName()}@example.com`],
+  )
+  const organization: Organization = { id: randomUUID(), rows: { user: user.rows[0]!.id } }
   for (const [table, fixture] of Object.entries(fixtures)) {
     const { text, values } = insert(table, fixture.row(organization.id, organization.rows))
     const { rows } = await admin.query<{ id: string }>(`${text} returning id`, values)

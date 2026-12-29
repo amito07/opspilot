@@ -149,6 +149,42 @@ test.each([
     'billing.bad: policy leak does not limit rows to the current organization',
   ],
   [
+    'a table in identity that an app role can read',
+    'grant select on identity.users to opspilot_api',
+    'identity.users: an app role can access a table outside public',
+  ],
+  [
+    'a column in identity that an app role can change',
+    'grant update (name) on identity.users to opspilot_worker',
+    'identity.users: an app role can access a table outside public',
+  ],
+  // Only the listed tables may lack organization_id. Neither the name nor the schema alone is enough.
+  [
+    'a table outside identity without organization_id',
+    'create table users (id uuid)',
+    'users: organization_id is missing or nullable',
+  ],
+  [
+    'an unlisted table in identity without organization_id',
+    'create table identity.bad (id uuid)',
+    'identity.bad: organization_id is missing or nullable',
+  ],
+  [
+    'a listed table without forced RLS',
+    'alter table identity.login_attempts no force row level security',
+    'identity.login_attempts: row-level security is not forced',
+  ],
+  [
+    'an app role that may use the identity schema',
+    'grant usage on schema identity to opspilot_worker',
+    'opspilot_worker can use schema identity',
+  ],
+  [
+    'an app role that may create in the identity schema',
+    'grant create on schema identity to public',
+    'opspilot_api can use schema identity',
+  ],
+  [
     'a security definer function',
     'create function bad() returns bigint language sql security definer return (select count(*) from services)',
     'opspilot_api can execute security definer function bad()',
