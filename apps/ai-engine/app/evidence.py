@@ -76,6 +76,21 @@ order by
 limit 5
 """
 
+_HAS_TELEMETRY = """
+select
+  exists (
+    select from application_logs
+    where organization_id = %(organization_id)s and service_id = %(service_id)s
+      and environment_id = %(environment_id)s
+      and timestamp >= %(start)s and timestamp < %(end)s
+  ) or exists (
+    select from metric_samples
+    where organization_id = %(organization_id)s and service_id = %(service_id)s
+      and environment_id = %(environment_id)s
+      and timestamp >= %(start)s and timestamp < %(end)s
+  )
+"""
+
 
 @dataclass(frozen=True)
 class Scope:
@@ -101,9 +116,7 @@ class Evidence:
 
 async def collect_evidence(connection: AsyncConnection[Any], scope: Scope) -> list[Evidence]:
     """Compare the window with the period before it. Call this inside `tenant_transaction`."""
-    # In UTC, because subtracting local times ignores a clock change between them.
-    start, end = scope.start.astimezone(UTC), scope.end.astimezone(UTC)
-    baseline_start = start - (end - start)
+    baseline_start, start, end = _periods(scope)
     parameters = {
         "organization_id": scope.organization_id,
         "service_id": scope.service_id,
@@ -125,6 +138,30 @@ async def collect_evidence(connection: AsyncConnection[Any], scope: Scope) -> li
         _metric_evidence(f"E{number}", row, periods)
         for number, row in enumerate(metrics, len(logs) + 1)
     ]
+
+
+async def has_baseline(connection: AsyncConnection[Any], scope: Scope) -> bool:
+    """Whether the service sent anything, of any severity, in the period before the window."""
+    baseline_start, start, _ = _periods(scope)
+    cursor = await connection.execute(
+        _HAS_TELEMETRY,
+        {
+            "organization_id": scope.organization_id,
+            "service_id": scope.service_id,
+            "environment_id": scope.environment_id,
+            "start": baseline_start,
+            "end": start,
+        },
+    )
+    row = await cursor.fetchone()
+    return row is not None and bool(row[0])
+
+
+def _periods(scope: Scope) -> tuple[datetime, datetime, datetime]:
+    """Return the start of the baseline, and the start and end of the window."""
+    # In UTC, because subtracting local times ignores a clock change between them.
+    start, end = scope.start.astimezone(UTC), scope.end.astimezone(UTC)
+    return start - (end - start), start, end
 
 
 def describe_period(start: datetime, end: datetime) -> dict[str, str]:

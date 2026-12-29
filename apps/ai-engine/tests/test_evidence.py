@@ -1,116 +1,18 @@
 import json
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import NamedTuple
-from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
-from conftest import ADMIN_URL
+from conftest import BEFORE, DURING, END, LENGTH, START
 
 from app.evidence import Evidence, Scope, collect_evidence
 from app.tenant import tenant_transaction
 
 pytestmark = pytest.mark.anyio
 
-START = datetime(2026, 12, 29, 10, 0, tzinfo=UTC)
-LENGTH = timedelta(minutes=30)
-END = START + LENGTH
-DURING = START + timedelta(minutes=5)
-BEFORE = START - timedelta(minutes=5)
 TICK = timedelta(microseconds=1)
-
-
-class Place(NamedTuple):
-    """Where telemetry belongs."""
-
-    organization_id: UUID
-    service_id: UUID
-    environment_id: UUID
-
-
-class Telemetry:
-    def __init__(self, admin: psycopg.Connection, place: Place, elsewhere: list[Place]) -> None:
-        self.admin = admin
-        self.place = place
-        self.elsewhere = elsewhere
-        self.scope = Scope(*place, start=START, end=END)
-
-    def log(
-        self,
-        message: str,
-        at: datetime = DURING,
-        severity: str = "ERROR",
-        place: Place | None = None,
-    ) -> UUID:
-        row = self.admin.execute(
-            "insert into application_logs "
-            "(organization_id, service_id, environment_id, timestamp, severity, message) "
-            "values (%s, %s, %s, %s, %s, %s) returning id",
-            [*(place or self.place), at, severity, message],
-        ).fetchone()
-        assert row
-        return row[0]
-
-    def metric(
-        self,
-        name: str,
-        value: float,
-        at: datetime = DURING,
-        kind: str = "gauge",
-        unit: str | None = "ms",
-        place: Place | None = None,
-    ) -> UUID:
-        row = self.admin.execute(
-            "insert into metric_samples "
-            "(organization_id, service_id, environment_id, timestamp, name, type, value, unit) "
-            "values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
-            [*(place or self.place), at, name, kind, value, unit],
-        ).fetchone()
-        assert row
-        return row[0]
-
-
-def insert_id(admin: psycopg.Connection, statement: str, values: list[object]) -> UUID:
-    row = admin.execute(statement, values).fetchone()
-    assert row
-    return row[0]
-
-
-def add_environment(admin: psycopg.Connection, organization_id: UUID, service_id: UUID) -> UUID:
-    return insert_id(
-        admin,
-        "insert into service_environments (organization_id, service_id, name) "
-        "values (%s, %s, 'env-' || gen_random_uuid()) returning id",
-        [organization_id, service_id],
-    )
-
-
-def add_place(admin: psycopg.Connection, organization_id: UUID) -> Place:
-    service_id = insert_id(
-        admin,
-        "insert into services (organization_id, name) "
-        "values (%s, 'service-' || gen_random_uuid()) returning id",
-        [organization_id],
-    )
-    return Place(organization_id, service_id, add_environment(admin, organization_id, service_id))
-
-
-@pytest.fixture
-def telemetry(orgs) -> Iterator[Telemetry]:
-    with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
-        place = add_place(admin, orgs.a)
-        other_environment = place._replace(
-            environment_id=add_environment(admin, orgs.a, place.service_id)
-        )
-        elsewhere = [other_environment, add_place(admin, orgs.a), add_place(admin, orgs.b)]
-        yield Telemetry(admin, place, elsewhere)
-        ids = list(orgs)
-        admin.execute("delete from application_logs where organization_id = any(%s)", [ids])
-        admin.execute("delete from metric_samples where organization_id = any(%s)", [ids])
-        admin.execute("delete from service_environments where organization_id = any(%s)", [ids])
 
 
 async def collect(worker: psycopg.AsyncConnection, scope: Scope) -> list[Evidence]:

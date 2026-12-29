@@ -26,6 +26,8 @@ async def tenant_transaction(
     """Run the block in a transaction that can only see one organization's rows.
 
     Await every query before leaving the block, and do not share the connection between tasks.
+    Do not use it inside `connection.pipeline()`, which sends queries later: the transaction status
+    checked here would be out of date, so the block fails and is rolled back.
     Afterwards, discard the connection if it is closed: it is closed, or made unusable, when the
     transaction could not be ended.
     """
@@ -100,10 +102,10 @@ async def _discard(connection: AsyncConnection[Any]) -> None:
                 await connection.close()
     except TimeoutError:
         logger.warning("Connection not released: shutting down its socket")
-        _shut_down_socket(connection)
+        shut_down_socket(connection)
 
 
-def _shut_down_socket(connection: AsyncConnection[Any]) -> None:
+def shut_down_socket(connection: AsyncConnection[Any]) -> None:
     """Stop all further traffic, leaving the descriptor open for whoever is waiting on it."""
     try:
         with socket.fromfd(connection.pgconn.socket, socket.AF_INET, socket.SOCK_STREAM) as copy:
