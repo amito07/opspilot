@@ -57,7 +57,8 @@ def _check_text(text: str) -> str:
     return text
 
 
-_Text = Annotated[str, AfterValidator(_check_text)]
+# Goes after the limits: otherwise they would also count the white space that is stripped.
+_CHECKED = AfterValidator(_check_text)
 
 
 def _text(max_length: int) -> StringConstraints:
@@ -65,7 +66,7 @@ def _text(max_length: int) -> StringConstraints:
 
 
 # There are never more than ten evidence items.
-_Citations = Annotated[list[Annotated[_Text, _text(10)]], Field(max_length=10)]
+_Citations = Annotated[list[Annotated[str, _text(10), _CHECKED]], Field(max_length=10)]
 
 
 class _ModelOutput(BaseModel):
@@ -82,16 +83,16 @@ class _ModelOutput(BaseModel):
 
 
 class ModelHypothesis(_ModelOutput):
-    statement: Annotated[_Text, _text(500)]
+    statement: Annotated[str, _text(500), _CHECKED]
     strength: Literal["weak", "moderate", "strong"]
     supports: Annotated[_Citations, Field(min_length=1)]
     contradicts: _Citations
 
 
 class ModelAnswer(_ModelOutput):
-    summary: Annotated[_Text, _text(2000)]
+    summary: Annotated[str, _text(2000), _CHECKED]
     hypotheses: Annotated[list[ModelHypothesis], Field(max_length=5)]
-    next_steps: Annotated[list[Annotated[_Text, _text(500)]], Field(max_length=10)]
+    next_steps: Annotated[list[Annotated[str, _text(500), _CHECKED]], Field(max_length=10)]
 
 
 def build_prompt(title: str, scope: Scope, evidence: list[Evidence]) -> tuple[str, str]:

@@ -339,6 +339,12 @@ async def test_shortens_a_long_message(worker, telemetry):
     assert item.query["pattern"] == ("failed # " + "x" * 1000)[:200]
 
 
+async def test_reads_only_the_first_2000_characters_of_a_message(worker, telemetry):
+    telemetry.log("7" * 1995 + "x" * 300)
+    [item] = await collect(worker, telemetry.scope)
+    assert item.summary == '1 x "#xxxxx…", 0 before'
+
+
 async def test_groups_messages_whose_digits_run_past_the_pattern_length(worker, telemetry):
     for digits in ("1", "2" * 30, "3" * 900):
         telemetry.log("y" * 190 + digits + " end")

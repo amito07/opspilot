@@ -127,6 +127,19 @@ def test_accepts_an_answer_at_its_limits():
     assert ModelAnswer.model_validate_json(answer_with()).hypotheses == []
 
 
+def test_does_not_count_white_space_around_a_text():
+    hypothesis = hypothesis_with(statement=f"  {'s' * 500}\n", supports=["  E1", "E10" + " " * 10])
+    answer = ModelAnswer.model_validate_json(
+        answer_with(
+            summary=f" {'s' * 2000} ", hypotheses=[hypothesis], next_steps=[f"\t{'s' * 500} "]
+        )
+    )
+    assert answer.summary == "s" * 2000
+    assert answer.hypotheses[0].statement == "s" * 500
+    assert answer.hypotheses[0].supports == ["E1", "E10"]
+    assert answer.next_steps == ["s" * 500]
+
+
 SECRET = "secret-telemetry"
 
 
