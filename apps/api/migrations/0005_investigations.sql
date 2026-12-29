@@ -3,7 +3,7 @@ create table incidents (
   organization_id uuid not null,
   service_id uuid not null,
   environment_id uuid not null,
-  title text not null check (length(trim(title)) between 1 and 200),
+  title text not null check (length(title) <= 200 and trim(title) <> ''),
   severity text not null check (severity in ('sev1', 'sev2', 'sev3', 'sev4')),
   status text not null default 'open' check (status in ('open', 'investigating', 'resolved', 'closed')),
   window_start timestamptz not null,
@@ -67,7 +67,7 @@ create table investigation_hypotheses (
   id uuid primary key default uuidv7(),
   organization_id uuid not null,
   investigation_id uuid not null,
-  position int not null,
+  position int not null check (position > 0),
   statement text not null,
   strength text not null check (strength in ('weak', 'moderate', 'strong')),
   created_at timestamptz not null default now(),
@@ -108,8 +108,8 @@ create table investigation_reports (
   id uuid primary key default uuidv7(),
   organization_id uuid not null,
   investigation_id uuid not null,
-  schema_version int not null,
-  content jsonb not null,
+  schema_version int not null check (schema_version > 0),
+  content jsonb not null check (jsonb_typeof(content) = 'object'),
   created_at timestamptz not null default now(),
   unique (organization_id, investigation_id),
   foreign key (organization_id, investigation_id) references investigations (organization_id, id)
@@ -141,9 +141,11 @@ create policy tenant_isolation on jobs
 grant select, update (status, finished_at) on jobs to opspilot_worker;
 
 -- A worker looks for work before it knows the organization. Only the owner, which app.claim_job runs
--- as, can look across organizations, and only in this table.
+-- as, can look across organizations, and only in this table. The operator command connects as the owner
+-- too, so across organizations it may only turn a queued job into a running one.
 create policy job_lookup on jobs for select to opspilot_migrator using (true);
-create policy job_claiming on jobs for update to opspilot_migrator using (true);
+create policy job_claiming on jobs for update to opspilot_migrator
+  using (status = 'queued') with check (status = 'running');
 
 create function app.claim_job() returns table (job_id uuid, organization_id uuid, investigation_id uuid)
   language sql volatile security definer set search_path = pg_catalog, pg_temp

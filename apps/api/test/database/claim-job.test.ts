@@ -117,3 +117,20 @@ test('the API role cannot claim', async () => {
     await api.end()
   }
 })
+
+test('the migrator role cannot change a queued job of another organization', async () => {
+  const job = await queueJob(b)
+  const migrator = new Client({ connectionString: urls.migrator })
+  await migrator.connect()
+  try {
+    await migrator.query(`select set_config('app.org_id', $1, false)`, [a.id])
+    // The update may be refused or may skip the row. What matters is that the job stays as it was.
+    await migrator.query(`update jobs set status = 'failed'`).catch((error: unknown) => {
+      expect(error).toMatchObject({ code: '42501' })
+    })
+  } finally {
+    await migrator.end()
+  }
+  const { rows } = await admin.query('select status from jobs where id = $1', [job.job_id])
+  expect(rows).toEqual([{ status: 'queued' }])
+})
