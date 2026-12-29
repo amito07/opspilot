@@ -1,6 +1,6 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 4, plan not written yet
+**Now:** Phase 4, plan written and waiting for approval
 **Progress:** 3 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
@@ -78,5 +78,6 @@ None of these exposes another organization's data today.
 - Phase 1 plan: `docs/superpowers/plans/2026-12-27-phase-01-project-skeleton.md`
 - Phase 2 plan: `docs/superpowers/plans/2026-12-28-phase-02-tenant-isolation.md`
 - Phase 3 plan: `docs/superpowers/plans/2026-12-29-phase-03-first-ingestion.md`
+- Phase 4 plan: `docs/superpowers/plans/2026-12-29-phase-04-first-investigation.md`
 
 Each later phase gets its own detailed plan when the one before it is 🟢.
