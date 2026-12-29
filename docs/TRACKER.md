@@ -88,6 +88,21 @@ The plan's own list of later work is in its last section. These came up while bu
 - The database owner role, used by the operator command, can see and change every organization's jobs. Its queries on `jobs` must always filter by organization.
 - No test covers a value given to `--wait`, for example `--wait=yes`.
 
+## Phase 5 leftovers
+
+The plan's own list of later work is in its last section. These came up while building.
+
+- Phase 12, required before outside customers: change your own password. An admin who used a reset link themselves knows that user's password, and could use it in every organization the user joins later.
+- Before outside customers: an invite link shows the admin who holds it whether that email has an account. Only email delivery closes this.
+- Phase 6: audit entries. Until then, changes to members, invites and password resets leave none.
+- Phase 12: a list of open invites. Until then, a mistaken invite is cancelled by inviting the same email again, or by waiting 72 hours.
+- Phase 12: check the session cookie in Firefox and Safari. Chrome and Edge store it on `http://localhost` and send it back.
+- Phase 15: a login limit per network address in the reverse proxy. Today there is only the limit per email.
+- The login limit uses fixed windows, so up to 20 guesses fit around the moment when one ends. The rate over a longer time is the same.
+- Raising the cost of password hashing needs a new hash at the next login. Otherwise the time a login takes tells older accounts apart from unknown emails.
+- An invite or reset link that was refused can work again before it expires, if the reason goes away: its admin becomes an admin again, or the user leaves the other organization.
+- Scrubbing can take part of an ID for a payment card number, in rare cases. An ingestion test failed once because of it and no longer sends IDs.
+
 ## Documents
 
 - Design: `docs/superpowers/specs/2026-12-27-opspilot-mvp-design.md`

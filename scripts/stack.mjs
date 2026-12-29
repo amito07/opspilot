@@ -2,10 +2,14 @@
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 
-const API = 'http://127.0.0.1:3001/v1/ingestion'
+const API = 'http://127.0.0.1:3001/v1'
 const ROOT = join(import.meta.dirname, '..')
+const LOGGING_SERVICES = ['api', 'ai-engine', 'postgres']
 // Children first, which is the order to delete in.
 const TABLES = [
+  'identity.password_resets',
+  'invites',
+  'organization_members',
   'hypothesis_evidence',
   'investigation_hypotheses',
   'investigation_evidence',
@@ -20,7 +24,17 @@ const TABLES = [
   'services',
   'organizations',
 ]
+// These belong to people, who can be in several organizations. For each, the column that names the account.
+const ACCOUNT_TABLES = {
+  'identity.sessions': 'user_id',
+  'identity.login_attempts': 'email_hash',
+  'identity.users': 'id',
+}
+// The accounts that an organization's removal deletes too.
+const LEAVING = 'leaving_accounts'
+const ALL_TABLES = [...TABLES, ...Object.keys(ACCOUNT_TABLES)]
 export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+const ACCOUNT = /^[0-9a-f-]{36} [0-9a-f]{64}$/
 export const KEY = /^opk_[0-9a-f]{16}_([\w-]{43})$/
 
 /** An error whose message is safe to print. */
@@ -97,26 +111,67 @@ export async function sql(text, options) {
   return stdout.trim()
 }
 
-/** How many rows an organization has in each table. */
+/** How many rows an organization has in each table. An account counts for every organization it is in. */
 export async function countRows(organizationId, options) {
-  const counts = TABLES.map((table) => `'${table}', (select count(*) from ${table} where ${ownedBy(table, organizationId)})`)
+  const members = `select user_id from organization_members where ${ownedBy('organization_members', organizationId)}`
+  const conditions = {
+    ...Object.fromEntries(TABLES.map((table) => [table, ownedBy(table, organizationId)])),
+    ...ofAccounts(`select id, identity.email_hash(email) as email_hash from identity.users where id in (${members})`),
+  }
+  const counts = Object.entries(conditions).map(
+    ([table, condition]) => `'${table}', (select count(*) from ${table} where ${condition})`,
+  )
   return JSON.parse(await sql(`select json_build_object(${counts.join(', ')})`, options))
 }
 
 /** What `countRows` gives for an organization with rows in no other tables than these. */
 export function onlyRows(counts) {
-  return { ...Object.fromEntries(TABLES.map((table) => [table, 0])), organizations: 1, ...counts }
+  return { ...Object.fromEntries(ALL_TABLES.map((table) => [table, 0])), organizations: 1, ...counts }
 }
 
-/** The SQL that removes an organization and everything stored under it. */
+/**
+ * The SQL that removes an organization, everything stored under it, and its members' accounts. An account that is
+ * also in another organization stays.
+ */
 export function removalSql(organizationId) {
-  // The locks wait for a batch or a result that is being saved right now, and refuse any later one. Otherwise
-  // its rows could appear after their table was emptied, and the removal would fail.
-  const locks = ['service_environments', 'investigations'].map(
-    (table) => `select from ${table} where ${ownedBy(table, organizationId)} for update;`,
+  const owned = (table) => ownedBy(table, organizationId)
+  // The locks wait for a batch, a result, a joining member or a reset that is being saved right now, and refuse any
+  // later one. Otherwise its rows could appear after their table was emptied, and the removal would fail.
+  const locks = [
+    ...['service_environments', 'investigations'].map((table) => `select from ${table} where ${owned(table)} for update;`),
+    // The same order as in the API: a new invite locks the organization, and an acceptance the invite.
+    `select from organizations where ${owned('organizations')} for no key update;`,
+    ...['invites', 'organization_members'].map((table) => `select from ${table} where ${owned(table)} for update;`),
+  ]
+  // Noted before the memberships are deleted, because afterwards nothing connects the accounts to the organization.
+  const members = `select user_id from organization_members where ${owned('organization_members')}`
+  const accounts = [
+    `select from identity.users where id in (${members}) for update;`,
+    `create temp table ${LEAVING} on commit drop as
+      select u.id, identity.email_hash(u.email) as email_hash from identity.users u where u.id in (${members})
+      and not exists (select from organization_members m where m.user_id = u.id
+        and m.organization_id <> '${organizationId}');`,
+  ]
+  const deletes = [
+    // Also the operator's links for these accounts, which name no organization.
+    `delete from identity.password_resets where user_id in (select id from ${LEAVING});`,
+    ...TABLES.filter((table) => table !== 'organizations').map((table) => `delete from ${table} where ${owned(table)};`),
+    ...Object.entries(ofAccounts(`select * from ${LEAVING}`)).map(
+      ([table, condition]) => `delete from ${table} where ${condition};`,
+    ),
+    `delete from organizations where ${owned('organizations')};`,
+  ]
+  return [...locks, ...accounts, ...deletes].join(' ').replace(/\s+/g, ' ')
+}
+
+/** For each table that belongs to people, the condition for the rows of these accounts: a query with id and email_hash. */
+function ofAccounts(accounts) {
+  return Object.fromEntries(
+    Object.entries(ACCOUNT_TABLES).map(([table, column]) => {
+      const key = column === 'email_hash' ? 'email_hash' : 'id'
+      return [table, `${column} in (select ${key} from (${accounts}) a)`]
+    }),
   )
-  const deletes = TABLES.map((table) => `delete from ${table} where ${ownedBy(table, organizationId)};`)
-  return [...locks, ...deletes].join(' ')
 }
 
 function ownedBy(table, organizationId) {
@@ -124,14 +179,9 @@ function ownedBy(table, organizationId) {
   return `${table === 'organizations' ? 'id' : 'organization_id'} = '${organizationId}'`
 }
 
-/** Sends a request body to the ingestion API. */
-export async function send(path, key, body) {
-  const response = await fetch(`${API}/${path}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body,
-    signal: working,
-  })
+/** Sends a request to the API. */
+export async function request(path, options) {
+  const response = await fetch(`${API}/${path}`, { ...options, signal: working })
   const text = await response.text()
   let json
   try {
@@ -139,7 +189,40 @@ export async function send(path, key, body) {
   } catch {
     // The parser's message would repeat the text. The checks fail on the missing value.
   }
-  return { status: response.status, text, json }
+  return { status: response.status, headers: response.headers, text, json }
+}
+
+/** Sends a request body to the ingestion API. */
+export function send(path, key, body) {
+  const headers = { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }
+  return request(`ingestion/${path}`, { method: 'POST', headers, body })
+}
+
+/** The containers' own clock in seconds, because the one on this computer can differ. */
+export function readClock() {
+  return sql('select floor(extract(epoch from now()))')
+}
+
+/** What each container has logged since then. */
+export async function readLogs(since) {
+  const logs = {}
+  for (const service of LOGGING_SERVICES) {
+    const { stdout, stderr } = await compose(['logs', '--no-color', '--since', since, service])
+    logs[`the ${service} logs`] = stdout + stderr
+    // Without this, a search that finds nothing could mean that nothing was read.
+    const control = await compose(['logs', '--no-color', '--tail', '10', service])
+    check(`the ${service} logs can be read`, (control.stdout + control.stderr).trim() !== '')
+  }
+  return logs
+}
+
+/** Checks that no secret is in any of these texts. `secrets` has a name for each value, and only that is printed. */
+export function checkForLeaks(secrets, places) {
+  for (const [place, text] of Object.entries(places)) {
+    const searched = text.toLowerCase()
+    const leaked = [...secrets].filter(([, value]) => searched.includes(value.toLowerCase())).map(([name]) => name)
+    check(`none of ${secrets.size} secrets is in ${place}${leaked.length ? `, found ${leaked.join(', ')}` : ''}`, !leaked.length)
+  }
 }
 
 /** Runs a script's `main`, then removes the organizations left in the set it was given. Sets the exit code. */
@@ -159,7 +242,7 @@ export async function run(main, { limitMs }) {
   process.exitCode = failures === 0 ? 0 : 1
 }
 
-/** Deletes organizations by exact ID, and everything stored under them. */
+/** Deletes organizations by exact ID, with everything stored under them and the accounts that are only in them. */
 async function cleanUp(toRemove) {
   if (toRemove.size === 0) return
   // Every Ctrl+C is ignored from here on. The time limits below still end the script.
@@ -180,9 +263,19 @@ async function cleanUp(toRemove) {
 async function remove(id) {
   // Detached, so that Ctrl+C does not reach docker either.
   const options = { signal: AbortSignal.timeout(30_000), detached: true }
-  await sql(removalSql(id), options)
-  const left = await countRows(id, options)
-  if (Object.values(left).some((count) => count !== 0)) throw new SafeError('some rows are left')
+  // The accounts are listed before the end, because nothing connects them to the organization later.
+  const listAccounts = `select id || ' ' || encode(email_hash, 'hex') from ${LEAVING};`
+  const output = await sql(`${removalSql(id)} ${listAccounts}`, options)
+  const accounts = output.split(/\r?\n/).filter((line) => ACCOUNT.test(line)).map((line) => line.split(' '))
+
+  const left = Object.values(await countRows(id, options))
+  if (accounts.length > 0) {
+    const values = accounts.map(([userId, hash]) => `('${userId}'::uuid, '\\x${hash}'::bytea)`).join(', ')
+    const conditions = Object.entries(ofAccounts(`select * from (values ${values}) v (id, email_hash)`))
+    const counts = conditions.map(([table, condition]) => `(select count(*) from ${table} where ${condition})`)
+    left.push(Number(await sql(`select ${counts.join(' + ')}`, options)))
+  }
+  if (left.some((count) => count !== 0)) throw new SafeError('some rows are left')
 }
 
 function describe(error) {

@@ -16,10 +16,11 @@ AI-assisted incident investigation. Progress is in [docs/TRACKER.md](docs/TRACKE
 | `pnpm stack:up` | Build everything, set up the database and start the apps in Docker |
 | `pnpm smoke` | Check that the running apps answer and can reach the database |
 | `pnpm smoke:ingest` | Send test data with fake secrets, check that it is stored correctly and that no secret is, then remove it |
+| `pnpm smoke:login` | Check sign-in, roles, invites and password resets with test accounts, then remove them |
 | `pnpm demo` | Send an incident's telemetry, have it investigated, print and check the report, then remove it. See [Demo](#demo) |
 | `pnpm check` | Run linting, type checks and tests. Starts its own test database in Docker |
 | `pnpm db:test` | Recreate the test databases, for running one app's tests on its own |
-| `pnpm operator` | Create an organization or a credential (see [Sending telemetry](docs/sending-telemetry.md#create-a-credential)), or create an incident, start an investigation and show its report (see [Investigate an incident](#investigate-an-incident)) |
+| `pnpm operator` | Create an organization or a credential (see [Sending telemetry](docs/sending-telemetry.md#create-a-credential)), invite its first admin or reset a password (see [Sign in](#sign-in)), or create an incident, start an investigation and show its report (see [Investigate an incident](#investigate-an-incident)) |
 | `pnpm stack:down` | Stop everything and keep the data |
 
 Before the first `pnpm check`, run `pnpm install`.
@@ -37,6 +38,73 @@ With the stack running, `pnpm demo` tells the story of a payment service: 30 qui
 `pnpm demo --keep` leaves the organization with the story in place, and prints the commands that show its report again and remove it.
 
 If you have an older `.env` that says `LLM_PROVIDER=gemini`, the investigation fails. Change it to `LLM_PROVIDER=fake` and run `pnpm stack:up`.
+
+## Sign in
+
+People join an organization with an invite. Each has a role there: a `viewer` reads, an `engineer` will also work on incidents, and an `admin` also manages members.
+
+**The pages for signing in and for opening links arrive in Phase 12.** Until then, an invite or a password reset is only a token, and you send the requests below yourself. They are for Bash; on Windows, use Git Bash. The stack must be running.
+
+### Invite the first admin
+
+Create an [organization](docs/sending-telemetry.md#create-a-credential), then invite its admin. This prints the token once, and works in PowerShell too:
+
+```bash
+pnpm operator invite-admin --organization <organization ID> --email ada@example.com
+```
+
+Give the token only to that person: OpsPilot sends no email, so whoever uses it first owns the account. It works once, within 72 hours. A new invite for the same email replaces it. The same command helps an organization that has lost its admins.
+
+### Accept an invite and sign in
+
+`Origin` must be the `WEB_ORIGIN` [setting](#settings), or the API refuses every change. The session is kept in the file `cookies.txt`. It is as good as a password, so delete it when you are done.
+
+```bash
+API=http://127.0.0.1:3001/v1
+ORIGIN=http://localhost:3000
+read -rs TOKEN      # paste the token and press Enter
+read -rs PASSWORD   # 12 to 128 characters, here without " and \
+
+curl -c cookies.txt "$API/invites/$TOKEN/accept" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  --data @- <<<"{ \"name\": \"Ada\", \"password\": \"$PASSWORD\" }"
+```
+
+That also signs you in. An email that already has an account must sign in to it first, then accept with `-b cookies.txt` and the body `{}`. To sign in later:
+
+```bash
+curl -c cookies.txt "$API/auth/login" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  --data @- <<<"{ \"email\": \"ada@example.com\", \"password\": \"$PASSWORD\" }"
+curl -b cookies.txt "$API/auth/me"
+```
+
+A session ends after 12 hours without use, and after 7 days in any case. After 10 attempts for one email in 15 minutes, the API answers `429` and says in `Retry-After` how many seconds to wait.
+
+### Invite others and reset a password
+
+As an admin, invite a colleague, and list the members with their IDs:
+
+```bash
+curl -b cookies.txt "$API/invites" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  --data '{ "email": "grace@example.com", "role": "engineer" }'
+curl -b cookies.txt "$API/members"
+```
+
+If a member forgot the password, create a reset token for their member ID:
+
+```bash
+curl -b cookies.txt -X POST "$API/members/<member ID>/password-reset" -H "Origin: $ORIGIN"
+```
+
+The member then chooses a new password with it. That signs them out everywhere:
+
+```bash
+curl "$API/password-resets/$TOKEN" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  --data @- <<<"{ \"password\": \"$PASSWORD\" }"
+```
+
+- **Hand over the token, never a password that you set yourself.** Whoever knows a password can use it wherever that account is a member, now or later. There is no way yet to change your own password.
+- A reset token works once, within 24 hours, and only while the admin who made it is still an admin.
+- An admin cannot reset a member who is also in another organization. The operator can, after making sure who is asking: `pnpm operator reset-password --email grace@example.com` prints the token.
 
 ## Investigate an incident
 
@@ -84,6 +152,7 @@ Every app has `/health` (it is running) and `/ready` (it can reach the database)
 The defaults work without any setup. To change a setting, copy `.env.example` to `.env`, edit it, and run `pnpm stack:up` again. Git ignores `.env`.
 
 - `LLM_PROVIDER` is `fake` by default. `gemini` arrives in Phase 11: until then, every investigation fails with it, and `GEMINI_API_KEY` has no effect.
+- `WEB_ORIGIN` is `http://localhost:3000` by default. It is where people open the web app: scheme, host and port, without a path. The API accepts changes from people only with exactly this `Origin`.
 - `APP_MODE` is `development` by default. In `production`, the AI engine refuses to start with the fake model.
 - Passwords may use only letters, numbers, `-` and `_`. The defaults are for development, so real deployments must set their own.
 - `POSTGRES_PASSWORD` is for the database admin, which only the setup step uses. Choose it before the first start. Changing it later in `.env` does not change it in the database, so setup would fail: apps that need recreating would not start, and others would keep running as before.

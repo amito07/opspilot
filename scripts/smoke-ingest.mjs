@@ -3,9 +3,21 @@
 // Prints no secret, and removes what it stored.
 import { randomBytes, randomInt } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { check, compose, countRows, createOrganization, KEY, onlyRows, operator, run, send, sql } from './stack.mjs'
-
-const LOGGING_SERVICES = ['api', 'ai-engine', 'postgres']
+import {
+  check,
+  checkForLeaks,
+  compose,
+  countRows,
+  createOrganization,
+  KEY,
+  onlyRows,
+  operator,
+  readClock,
+  readLogs,
+  run,
+  send,
+  sql,
+} from './stack.mjs'
 
 const secrets = new Map()
 function secret(name, value = randomBytes(16).toString('hex')) {
@@ -61,8 +73,7 @@ function metricBatch() {
 }
 
 async function main(toRemove) {
-  // The containers' own clock, because the one on this computer can differ.
-  const startedAt = await sql('select floor(extract(epoch from now()))')
+  const startedAt = await readClock()
 
   const sender = await createOrganization('Ingestion smoke test', toRemove)
   const bystander = await createOrganization('Ingestion smoke test, unused', toRemove)
@@ -103,19 +114,8 @@ async function main(toRemove) {
   const markers = [...messages.map((message) => message.marker), metricMarker]
   check('the search finds a harmless marker from every stored record', markers.every((text) => dump.includes(text)))
 
-  const places = { 'the database': dump, 'the answers': [logsAnswer, metricsAnswer, brokenAnswer].map((a) => a.text).join() }
-  for (const service of LOGGING_SERVICES) {
-    const { stdout, stderr } = await compose(['logs', '--no-color', '--since', startedAt, service])
-    places[`the ${service} logs`] = stdout + stderr
-    // Without this, a search that finds nothing could mean that nothing was read.
-    const control = await compose(['logs', '--no-color', '--tail', '10', service])
-    check(`the ${service} logs can be read`, (control.stdout + control.stderr).trim() !== '')
-  }
-  for (const [place, text] of Object.entries(places)) {
-    const searched = text.toLowerCase()
-    const leaked = [...secrets].filter(([, value]) => searched.includes(value.toLowerCase())).map(([name]) => name)
-    check(`none of ${secrets.size} secrets is in ${place}${leaked.length ? `, found ${leaked.join(', ')}` : ''}`, !leaked.length)
-  }
+  const answers = [logsAnswer, metricsAnswer, brokenAnswer].map((a) => a.text).join()
+  checkForLeaks(secrets, { 'the database': dump, 'the answers': answers, ...(await readLogs(startedAt)) })
 }
 
 await run(main, { limitMs: 60_000 })
