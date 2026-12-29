@@ -2,8 +2,9 @@ const ESCAPE = '\u001b'
 // Such as U+00A0 and U+2028. The others that \s matches are removed below, as control characters or, for
 // U+FEFF, because it has no width.
 const UNUSUAL_SPACES = /[^\S\t\n\v\f\r \ufeff]/g
+// \p{Cs} is half of a surrogate pair.
 // eslint-disable-next-line no-control-regex
-const INVISIBLE_EXCEPT_ESCAPE = /(?![\t\n\u001b])[\p{Cc}\p{Cf}]/gu
+const INVISIBLE_EXCEPT_ESCAPE = /(?![\t\n\u001b])[\p{Cc}\p{Cf}\p{Cs}]/gu
 // Terminal colors, as raw characters or as JSON escapes: "password\u001b[0m=x".
 const ESCAPES = [ESCAPE, '\\u001b', '\\x1b']
 
@@ -12,10 +13,7 @@ const ESCAPES = [ESCAPE, '\\u001b', '\\x1b']
  * Also makes the text storable: Postgres refuses NUL and half of a surrogate pair.
  */
 export function removeInvisible(text: string): string {
-  const visible = text
-    .toWellFormed()
-    .replace(UNUSUAL_SPACES, ' ')
-    .replace(INVISIBLE_EXCEPT_ESCAPE, '')
+  const visible = text.replace(UNUSUAL_SPACES, ' ').replace(INVISIBLE_EXCEPT_ESCAPE, '')
   return removeColors(visible).replaceAll(ESCAPE, '')
 }
 

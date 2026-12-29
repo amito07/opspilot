@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from 'node:timers/promises'
 import { Injectable } from '@nestjs/common'
 import type { Transaction } from 'kysely'
 import type { CredentialScope } from '../credentials/credential.guard.js'
@@ -54,11 +55,13 @@ export class IngestionService {
     const now = new Date()
     const good: T[] = []
     const rejected: IngestionResult['rejected'] = []
-    records.forEach((input, index) => {
+    for (const [index, input] of records.entries()) {
+      // Reading a large batch takes long, so other requests get a turn between two records.
+      if (index > 0) await nextTurn()
       const parsed = parse(input, now)
       if ('record' in parsed) good.push(parsed.record)
       else rejected.push({ index, reason: parsed.reason })
-    })
+    }
 
     if (good.length > 0 || environments.length > 0) {
       await this.tenants.run(scope.organizationId, async (trx) => {
@@ -112,7 +115,11 @@ function scopeColumns(scope: CredentialScope) {
 }
 
 function invalidBody(): ApiError {
-  return new ApiError(400, 'invalid_body', 'The body must be an object with a non-empty "records" list')
+  return new ApiError(
+    400,
+    'invalid_body',
+    'The body must be an object with a non-empty "records" list, sent as application/json',
+  )
 }
 
 function scopeMismatch(): ApiError {

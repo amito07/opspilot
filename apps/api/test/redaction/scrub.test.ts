@@ -25,7 +25,7 @@ test('replaces IDs in URL paths', () => {
   )
 })
 
-test('returns text that Postgres can store', () => expect(scrub('a\u0000b\ud800c')).toBe('ab\ufffdc'))
+test('returns text that Postgres can store', () => expect(scrub('a\u0000b\ud800c')).toBe('abc'))
 
 test('stays fast on hostile input', () => {
   for (const piece of ['a', 'select ', 'eyJ', 'password', '1 ', 'x.', '/', '-----BEGIN PRIVATE KEY', 'http://']) {

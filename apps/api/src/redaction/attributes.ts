@@ -40,6 +40,11 @@ function scrubValue(name: string, value: string): string {
   return name === 'url.path' ? replaceIds(scrub(value)) : scrub(value)
 }
 
+// A card number can be sent as a number. JSON has no way to write the numbers that are not finite.
+function isHarmless(value: number): boolean {
+  return Number.isFinite(value) && scrub(String(value)) === String(value)
+}
+
 /** Keeps the listed attributes, with their text scrubbed. Everything else is dropped. */
 export function filterAttributes(input: Record<string, unknown>): Record<string, AttributeValue> {
   const kept: Record<string, AttributeValue> = {}
@@ -47,7 +52,7 @@ export function filterAttributes(input: Record<string, unknown>): Record<string,
   for (const name of ALLOWED) {
     const value = Object.hasOwn(input, name) ? input[name] : undefined
     if (typeof value === 'string') kept[name] = scrubValue(name, value)
-    else if (typeof value === 'number' || typeof value === 'boolean') kept[name] = value
+    else if (typeof value === 'boolean' || (typeof value === 'number' && isHarmless(value))) kept[name] = value
   }
   return kept
 }

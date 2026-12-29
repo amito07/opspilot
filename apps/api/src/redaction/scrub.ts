@@ -68,6 +68,10 @@ const KNOWN_TOKEN = new RegExp(
     'AIza[\\w-]{20,}', // Google
     'ya29\\.[\\w-]{8,}', // Google OAuth
     'npm_\\w{20,}',
+    'SG\\.[\\w-]{22}\\.[\\w-]{43}', // SendGrid
+    'shp(?:at|ss|ca|pa)_[0-9a-fA-F]{32}', // Shopify
+    'hf_[A-Za-z0-9]{30,}', // Hugging Face
+    'do[por]_v1_[0-9a-f]{64}', // DigitalOcean
     '(?<![A-Za-z0-9])sk-[\\w-]{20,}', // OpenAI, Anthropic
     'opk_[\\w-]{8,}', // OpsPilot, see credential-key.ts
   ].join('|'),

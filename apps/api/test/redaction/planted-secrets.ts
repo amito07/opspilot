@@ -1,6 +1,7 @@
 // Synthetic secrets. Token-like values are built from pieces so that secret scanners ignore this file.
 const PASSWORD = 'hunter' + '2-Synthetic'
 const RANDOM = 'a1B2c3D4e5F6' + 'g7H8i9J0k1L2' + 'm3N4o5P6q7R8'
+const HEX = 'a1b2c3d4e5f60718' + '293a4b5c6d7e8f90'
 const JWT = ['eyJ' + 'hbGciOiJIUzI1NiJ9', 'eyJ' + 'zdWIiOiIxMjM0NTYifQ', 'c2lnbmF0dXJl' + '-_x'].join('.')
 const KEY_BODY = 'MIIEvQIBADANBgkq' + 'hkiG9w0BAQEFAASC'
 const BEGIN = '-----BEGIN ' + 'PRIVATE KEY-----'
@@ -26,6 +27,15 @@ export const PLANTED: { name: string; text: string; secret: string }[] = [
   token('a Stripe key', 'sk_live_' + RANDOM),
   token('a Slack token', 'xoxb-' + '123456789012-' + RANDOM),
   token('a Google key', 'AIza' + RANDOM.slice(0, 35)),
+  token('a SendGrid key', 'SG' + `.${RANDOM.slice(0, 22)}.${(RANDOM + RANDOM).slice(0, 43)}`),
+  token('a Shopify access token', 'shpat' + `_${HEX}`),
+  token('a Shopify shared secret', 'shpss' + `_${HEX}`),
+  token('a Shopify custom app token', 'shpca' + `_${HEX}`),
+  token('a Shopify private app token', 'shppa' + `_${HEX}`),
+  token('a Hugging Face token', 'hf' + `_${RANDOM.slice(0, 30)}`),
+  token('a DigitalOcean personal token', 'dop' + `_v1_${HEX}${HEX}`),
+  token('a DigitalOcean OAuth token', 'doo' + `_v1_${HEX}${HEX}`),
+  token('a DigitalOcean refresh token', 'dor' + `_v1_${HEX}${HEX}`),
   token('an OpsPilot key', 'opk_' + '0123456789abcdef_' + RANDOM + 'S9-_t0U'),
   { name: 'an email address', text: 'user jane.doe+test@example.com not found', secret: 'jane.doe+test@example.com' },
   { name: 'a card number with spaces', text: 'card 4111 1111 1111 1111 declined', secret: '4111 1111 1111 1111' },
@@ -40,4 +50,5 @@ export const PLANTED: { name: string; text: string; secret: string }[] = [
   { name: 'a URL fragment', text: 'https://host/a?reset=1#planted-code', secret: 'planted-code' },
   { name: 'a request query', text: 'GET /reset?code=planted-code HTTP/1.1', secret: 'planted-code' },
   { name: 'a name split by a control character', text: `pass\u0000word=${PASSWORD}`, secret: PASSWORD },
+  { name: 'a name split by half of a surrogate pair', text: `pass\ud800word=${PASSWORD}`, secret: PASSWORD },
 ]

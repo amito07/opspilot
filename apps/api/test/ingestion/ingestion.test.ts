@@ -25,6 +25,8 @@ const operator = new TenantDatabase(operatorPool)
 let app: NestExpressApplication
 let http: ReturnType<typeof request>
 let lastRequest: unknown
+// Called for every request once its body has been read.
+let onRequest = () => {}
 
 beforeAll(async () => {
   await admin.connect()
@@ -32,6 +34,7 @@ beforeAll(async () => {
     configureApp(created)
     created.use((received: unknown, _response: unknown, next: () => void) => {
       lastRequest = received
+      onRequest()
       next()
     })
   }))
@@ -168,6 +171,32 @@ test('keeps simultaneous organizations apart', async () => {
   }
 })
 
+test('answers a small request while large batches are still being read', { timeout: 60_000 }, async () => {
+  const [large, small] = await Promise.all([newSender(), newSender()])
+  const BATCHES = 4
+  // Slow to scrub, and short enough that reading one record of every batch takes only a moment.
+  const records = Array.from({ length: 100 }, () => log({ message: 'cookie:a '.repeat(440) }))
+
+  // The small request starts when every large body has arrived, but no record of the last one has been read.
+  const allArrived = new Promise<void>((resolve) => {
+    let arrived = 0
+    onRequest = () => {
+      if (++arrived === BATCHES) resolve()
+    }
+  })
+  const flood = Promise.all(Array.from({ length: BATCHES }, () => send(large.key, { records }).expect(202)))
+  await allArrived
+
+  const started = performance.now()
+  const elapsed = () => performance.now() - started
+  const [smallTime, largeTime] = await Promise.all([
+    send(small.key, { records: [log()] }).expect(202).then(elapsed),
+    flood.then(elapsed),
+  ])
+  // Compared with each other, because both take longer on a slow machine.
+  expect(smallTime).toBeLessThan(largeTime / 2)
+})
+
 describe('the credential', () => {
   const headers: Record<string, () => Promise<string | undefined>> = {
     missing: () => Promise.resolve(undefined),
@@ -281,6 +310,7 @@ describe('the body', () => {
     const form = new URLSearchParams(fields).toString()
     const response = await http.post(LOGS).set('Authorization', `Bearer ${key}`).type('form').send(form).expect(400)
     expect(response.body).toEqual(errorBody('invalid_body'))
+    expect(response.text).toContain('application/json')
     expect(await stored('application_logs', organizationId)).toEqual([])
   })
 
@@ -326,7 +356,7 @@ describe('the body', () => {
     const text = 'before\u0000 \ud800 after'
     const record = log({ message: text, attributes: { 'exception.message': text } })
     await send(key, { records: [record] }).expect(202, { accepted: 1, rejected: [] })
-    const kept = 'before \ufffd after'
+    const kept = 'before  after'
     expect(await stored('application_logs', organizationId)).toMatchObject([
       { message: kept, attributes: { 'exception.message': kept } },
     ])
