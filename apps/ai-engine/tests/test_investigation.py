@@ -284,6 +284,15 @@ async def test_starts_only_a_queued_investigation(worker, telemetry, status):
     assert telemetry.status(investigation_id)[0] == status
 
 
+async def test_saves_nothing_when_the_job_is_not_running(worker, telemetry):
+    telemetry.log("pool empty")
+    investigation_id = telemetry.start_investigation()  # never claimed
+    with pytest.raises(RuntimeError, match="job is not running"):
+        await investigate(worker, telemetry.place.organization_id, investigation_id, FakeProvider())
+    assert telemetry.status(investigation_id) == ("running", None, "queued")
+    assert_nothing_saved(telemetry, investigation_id)
+
+
 async def test_cannot_investigate_for_another_organization(worker, telemetry, orgs):
     investigation_id = telemetry.start_investigation()
     with pytest.raises(RuntimeError, match="not queued"):

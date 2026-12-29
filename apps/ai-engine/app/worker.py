@@ -50,21 +50,25 @@ class Worker:
         self._stopping = asyncio.Event()
         self._connection: Connection | None = None
 
+    @property
+    def is_stopping(self) -> bool:
+        return self._stopping.is_set()
+
     def stop(self) -> None:
         """Let the current investigation finish, and take no other."""
         self._stopping.set()
 
     async def run(self) -> None:
         try:
-            while not self._stopping.is_set():
+            while not self.is_stopping:
                 try:
-                    job = await self._use_connection(self._database_seconds, _claim_job)
+                    job = await self._use_connection(self._database_seconds, self._claim_job)
                     if job:
                         await self._process(*job)
                     else:
                         await self._pause(self._idle_seconds)
                 except Exception as error:
-                    _log_error(error)
+                    log_error(error)
                     await self._pause(self._error_seconds)
         finally:
             if self._connection:
@@ -87,7 +91,7 @@ class Worker:
         except _TimeLimitReached:
             error_code = "timeout"
         except Exception as error:
-            _log_error(error, investigation_id)
+            log_error(error, investigation_id)
             error_code = "internal_error"
 
         if error_code:
@@ -100,7 +104,7 @@ class Worker:
                     ),
                 )
             except Exception as error:
-                _log_error(error, investigation_id)
+                log_error(error, investigation_id)
         _log(
             "investigation_finished",
             investigationId=str(investigation_id),
@@ -108,6 +112,15 @@ class Worker:
             errorCode=error_code,
             durationMs=round((time.monotonic() - started) * 1000),
         )
+
+    async def _claim_job(self, connection: Connection) -> tuple[UUID, UUID] | None:
+        if self.is_stopping:  # while connecting, which can take seconds
+            return None
+        cursor = await connection.execute(
+            "select organization_id, investigation_id from app.claim_job()"
+        )
+        row = await cursor.fetchone()
+        return (row[0], row[1]) if row else None
 
     async def _pause(self, seconds: float) -> None:
         with suppress(TimeoutError):
@@ -141,14 +154,6 @@ def _is_usable(connection: Connection) -> bool:
     return not connection.closed and connection.info.transaction_status == TransactionStatus.IDLE
 
 
-async def _claim_job(connection: Connection) -> tuple[UUID, UUID] | None:
-    cursor = await connection.execute(
-        "select organization_id, investigation_id from app.claim_job()"
-    )
-    row = await cursor.fetchone()
-    return (row[0], row[1]) if row else None
-
-
 async def _within[T](
     seconds: float, work: Coroutine[Any, Any, T], connection: Connection | None = None
 ) -> T:
@@ -166,6 +171,10 @@ async def _within[T](
         if task.cancelled():
             # Passed on, this would look like a cancellation of the worker itself.
             raise RuntimeError("The work was cancelled from inside")
+        error = task.exception()
+        if error is not None and not isinstance(error, (Exception, KeyboardInterrupt, SystemExit)):
+            # Passed on, this would end the worker.
+            raise RuntimeError("The work ended with an unusual error")
         result = task.result()
         succeeded = True
         return result
@@ -191,7 +200,7 @@ def _log(event: str, **fields: object) -> None:
     logger.info(json.dumps({"event": event, **fields}))
 
 
-def _log_error(error: Exception, investigation_id: UUID | None = None) -> None:
+def log_error(error: BaseException, investigation_id: UUID | None = None) -> None:
     """Log only the type of an error, because its text can hold telemetry or connection details."""
     fields = {"investigationId": str(investigation_id)} if investigation_id else {}
     _log("worker_error", **fields, errorType=type(error).__name__)

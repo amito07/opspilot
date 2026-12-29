@@ -156,7 +156,8 @@ async def _finish(
     )
     if cursor.rowcount != 1:
         raise RuntimeError("The investigation is no longer running")
-    await _finish_job(connection, organization_id, investigation_id, status)
+    if not await _finish_job(connection, organization_id, investigation_id, status):
+        raise RuntimeError("The job is not running")
 
 
 async def _finish_job(
@@ -164,13 +165,15 @@ async def _finish_job(
     organization_id: UUID,
     investigation_id: UUID,
     investigation_status: str,
-) -> None:
+) -> bool:
+    """End the job to match its investigation. Return whether it was running."""
     succeeded = investigation_status in ("completed", "inconclusive")
-    await connection.execute(
+    cursor = await connection.execute(
         "update jobs set status = %s, finished_at = now() "
         "where organization_id = %s and investigation_id = %s and status = 'running'",
         ["succeeded" if succeeded else "failed", organization_id, investigation_id],
     )
+    return cursor.rowcount == 1
 
 
 async def _save_result(

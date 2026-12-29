@@ -11,7 +11,7 @@ from fastapi import FastAPI, Response, status
 from app.config import Settings, load_settings
 from app.database import is_reachable
 from app.llm import create_provider
-from app.worker import Worker
+from app.worker import Worker, log_error
 
 PORT = 8000
 
@@ -24,6 +24,7 @@ def create_app(settings: Settings) -> FastAPI:
     async def run_worker(_app: FastAPI) -> AsyncIterator[None]:
         worker = Worker(settings, create_provider(settings))
         task = asyncio.create_task(worker.run())
+        task.add_done_callback(lambda ended: _check_end(worker, ended))
         yield
         worker.stop()
         _, unfinished = await asyncio.wait({task}, timeout=SHUTDOWN_SECONDS)
@@ -59,9 +60,19 @@ def main() -> None:
         # Containers only publish this port on the host's loopback address.
         host="0.0.0.0",  # noqa: S104
         port=PORT,
+        access_log=False,  # only the worker's JSON lines go to stdout
         # Async psycopg does not support the default event loop on Windows.
         loop="asyncio:SelectorEventLoop",
     )
+
+
+def _check_end(worker: Worker, task: asyncio.Task[None]) -> None:
+    """End the process if the worker ended without being stopped: /health would not show it."""
+    # Reading the error also keeps asyncio from logging it, with its text.
+    error = asyncio.CancelledError() if task.cancelled() else task.exception()
+    if not worker.is_stopping:
+        log_error(RuntimeError() if error is None else error)
+        os._exit(1)
 
 
 def _print_worker_log() -> None:

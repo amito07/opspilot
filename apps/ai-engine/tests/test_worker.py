@@ -6,8 +6,9 @@ import socket
 import subprocess
 import sys
 import time
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+import urllib.request
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -17,7 +18,6 @@ import pytest
 from conftest import WORKER_URL
 from fastapi.testclient import TestClient
 
-from app import investigation as investigation_module
 from app import main as main_module
 from app import worker as worker_module
 from app.config import Settings, load_settings
@@ -90,6 +90,10 @@ class HeldProvider(FakeProvider):
         return self.answer or await super().analyze(instructions, data)
 
 
+class UnusualError(BaseException):
+    pass
+
+
 class FailingProvider(FakeProvider):
     """Fails the first time only."""
 
@@ -118,6 +122,8 @@ async def test_finishes_a_queued_investigation(telemetry):
         ValueError(SECRET),
         TimeoutError(SECRET),  # of the provider itself, not the time limit
         asyncio.CancelledError(SECRET),  # must not look like a cancelled worker
+        UnusualError(SECRET),
+        BaseExceptionGroup(SECRET, [UnusualError(SECRET)]),
     ],
     ids=lambda error: type(error).__name__,
 )
@@ -211,6 +217,9 @@ class Proxy:
     def __init__(self) -> None:
         self.url = ""
         self.answers = True
+        self.delay = 0.0
+        self.loses_commit_reply = False
+        self.drops_connection = False
         self.accepted = 0
         self.pumps: set[asyncio.Task[None]] = set()
         self.writers: list[asyncio.StreamWriter] = []
@@ -229,6 +238,13 @@ class Proxy:
     async def pump(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         try:
             while data := await reader.read(65536):
+                if self.drops_connection:  # these data are the reply
+                    self.drops_connection = False
+                    break
+                if self.loses_commit_reply and b"COMMIT" in data:
+                    self.loses_commit_reply = False
+                    self.drops_connection = True
+                await asyncio.sleep(self.delay)
                 writer.write(data)
         except OSError:
             pass
@@ -286,17 +302,18 @@ async def test_recovers_when_the_server_accepts_but_never_answers(telemetry, pro
         await wait_for_status(telemetry, telemetry.start_investigation(), *COMPLETED)
 
 
-async def test_keeps_a_result_whose_commit_was_not_confirmed(telemetry, monkeypatch, caplog):
-    async def lose_the_reply(*args: object) -> str:
-        await investigation_module.investigate(*args)
-        raise psycopg.OperationalError(SECRET)
-
-    monkeypatch.setattr(worker_module, "investigate", lose_the_reply)
+async def test_keeps_a_result_whose_commit_was_not_confirmed(telemetry, proxy, caplog):
     caplog.set_level(logging.INFO)
     telemetry.log("pool empty")
     investigation_id = telemetry.start_investigation()
-    async with running(worker_for(FakeProvider())):
+    provider = HeldProvider()
+    async with running(worker_for(provider, proxy.url)):
+        await asyncio.wait_for(provider.asked.wait(), 10)
+        proxy.loses_commit_reply = True
+        provider.released.set()
         await wait_until(lambda: "investigation_finished" in caplog.text)
+    assert not proxy.loses_commit_reply
+    assert [line["errorType"] for line in log_lines(caplog, "worker_error")] == ["OperationalError"]
     assert telemetry.status(investigation_id) == COMPLETED
     [finished] = log_lines(caplog, "investigation_finished")
     assert (finished["status"], finished["errorCode"]) == ("completed", None)
@@ -333,6 +350,17 @@ async def test_stop_finishes_the_current_job_and_takes_no_other(telemetry):
     await asyncio.wait_for(task, 10)
     assert telemetry.status(first) == COMPLETED
     assert telemetry.status(second) == ("queued", None, "queued")
+
+
+async def test_takes_no_job_when_stopped_while_connecting(telemetry, proxy):
+    investigation_id = telemetry.start_investigation()
+    proxy.delay = 0.3
+    worker = worker_for(FakeProvider(), proxy.url)
+    task = asyncio.create_task(worker.run())
+    await wait_until(lambda: proxy.accepted == 1)
+    worker.stop()
+    await asyncio.wait_for(task, 10)
+    assert telemetry.status(investigation_id) == ("queued", None, "queued")
 
 
 @pytest.mark.parametrize("url", [WORKER_URL, "postgresql://worker@127.0.0.1:1/none"])
@@ -458,26 +486,56 @@ def test_shutdown_does_not_wait_forever_for_a_job(telemetry, monkeypatch):
     assert telemetry.status(investigation_id) == ("running", None, "running")
 
 
-def test_the_program_prints_its_log_lines_on_stdout(telemetry, tmp_path):
-    telemetry.log("pool empty")
-    investigation_id = telemetry.start_investigation()
-    with socket.create_server(("127.0.0.1", 0)) as server:
-        port = server.getsockname()[1]
-    output = tmp_path / "stdout.txt"
-    with output.open("wb") as stdout:
-        program = subprocess.Popen(  # noqa: S603
-            [sys.executable, "-c", f"from app import main; main.PORT = {port}; main.main()"],
+@contextmanager
+def program(folder: Path, port: int, changes: str = "") -> Iterator[subprocess.Popen[bytes]]:
+    """Run the real program, with its output in two files."""
+    code = f"from app import main\nmain.PORT = {port}\n{changes}\nmain.main()"
+    with (folder / "out").open("wb") as out, (folder / "err").open("wb") as err:
+        process = subprocess.Popen(  # noqa: S603
+            [sys.executable, "-c", code],
             cwd=Path(main_module.__file__).parent.parent,
             env={**os.environ, "DATABASE_URL": WORKER_URL, **FAKE_MODEL},
-            stdout=stdout,
-            stderr=subprocess.DEVNULL,
+            stdout=out,
+            stderr=err,
         )
         try:
-            wait_in_thread(lambda: "investigation_finished" in output.read_text())
+            yield process
         finally:
-            program.kill()
-            program.wait(10)
-    lines = [json.loads(line) for line in output.read_text().splitlines() if line.startswith("{")]
+            process.kill()
+            process.wait(10)
+
+
+@pytest.fixture
+def free_port() -> int:
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        return server.getsockname()[1]
+
+
+def test_the_program_prints_only_its_log_lines_on_stdout(telemetry, tmp_path, free_port):
+    telemetry.log("pool empty")
+    output = tmp_path / "out"
+    with program(tmp_path, free_port):
+        wait_in_thread(lambda: "Uvicorn running" in (tmp_path / "err").read_text())
+        with urllib.request.urlopen(f"http://127.0.0.1:{free_port}/health", timeout=5) as response:
+            assert response.status == 200
+        investigation_id = telemetry.start_investigation()
+        wait_in_thread(lambda: "investigation_finished" in output.read_text())
+    lines = [json.loads(line) for line in output.read_text().splitlines()]
     assert [line["event"] for line in lines] == ["investigation_started", "investigation_finished"]
     assert lines[1]["investigationId"] == str(investigation_id)
     assert lines[1]["status"] == "completed"
+
+
+def test_the_program_ends_when_the_worker_ends_unexpectedly(tmp_path, free_port):
+    changes = f"""
+async def run(self):
+    raise ValueError("{SECRET}")
+main.Worker.run = run
+"""
+    with program(tmp_path, free_port, changes) as process:
+        assert process.wait(15) == 1
+    assert json.loads((tmp_path / "out").read_text()) == {
+        "event": "worker_error",
+        "errorType": "ValueError",
+    }
+    assert SECRET not in (tmp_path / "err").read_text()
