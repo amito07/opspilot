@@ -19,7 +19,7 @@ AI-assisted incident investigation. Progress is in [docs/TRACKER.md](docs/TRACKE
 | `pnpm demo` | Send an incident's telemetry, have it investigated, print and check the report, then remove it. See [Demo](#demo) |
 | `pnpm check` | Run linting, type checks and tests. Starts its own test database in Docker |
 | `pnpm db:test` | Recreate the test databases, for running one app's tests on its own |
-| `pnpm operator` | Create an organization, a credential or an incident, start an investigation, or show its report. See [Sending telemetry](docs/sending-telemetry.md) |
+| `pnpm operator` | Create an organization or a credential (see [Sending telemetry](docs/sending-telemetry.md#create-a-credential)), or create an incident, start an investigation and show its report (see [Investigate an incident](#investigate-an-incident)) |
 | `pnpm stack:down` | Stop everything and keep the data |
 
 Before the first `pnpm check`, run `pnpm install`.
@@ -35,6 +35,38 @@ With the stack running, `pnpm demo` tells the story of a payment service: 30 qui
 - Each `PASS` or `FAIL` line is a check, most of them on what is in the database. The command exits with 1 if any fails.
 
 `pnpm demo --keep` leaves the organization with the story in place, and prints the commands that show its report again and remove it.
+
+If you have an older `.env` that says `LLM_PROVIDER=gemini`, the investigation fails. Change it to `LLM_PROVIDER=fake` and run `pnpm stack:up`.
+
+## Investigate an incident
+
+These commands work in Bash and PowerShell, with the stack running. The service must have [a credential](docs/sending-telemetry.md#create-a-credential) and have sent its logs and metrics. For now the report is test output, as in the [demo](#demo).
+
+Create the incident. This prints its ID:
+
+```bash
+pnpm operator create-incident --organization <organization ID> --service payment-service --environment production --title "Payments are slow" --severity sev2 --from 2026-12-28T10:00:00Z --to 2026-12-28T10:30:00Z
+```
+
+Start an investigation. This prints its ID, which is not the incident's:
+
+```bash
+pnpm operator start-investigation --organization <organization ID> --incident <incident ID>
+```
+
+Show the report:
+
+```bash
+pnpm operator show-report --organization <organization ID> --investigation <investigation ID> --wait
+```
+
+- `--from` and `--to` are the window to investigate. A time needs a zone: `Z` for UTC, or an offset such as `2026-12-28T12:00:00+02:00`.
+- The window is at most 6 hours long and must have ended. For an ongoing incident, use the current time as `--to`.
+- The window is compared with the baseline, the equally long period just before it. In the example, that is 09:30 to 10:00.
+- `--severity` is `sev1`, `sev2`, `sev3` or `sev4`.
+- `--wait` waits up to a minute for the investigation to finish. Without it, the command shows the current state.
+
+If the AI engine is killed during an investigation, that investigation stays `running` until Phase 9 adds recovery. Start a new one for the same incident.
 
 ## Ports (this computer only)
 
