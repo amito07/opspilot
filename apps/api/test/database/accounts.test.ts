@@ -440,6 +440,9 @@ const CALLS = [
   `app.switch_organization(sha256(''), uuidv7())`,
   `app.end_session(sha256(''))`,
   'app.list_members()',
+  `app.issue_password_reset(uuidv7(), uuidv7(), sha256(''))`,
+  `app.check_password_reset(sha256(''))`,
+  `app.use_password_reset(sha256(''), 'hash')`,
 ]
 
 test('the worker role can run none of these functions', async () => {
@@ -456,6 +459,6 @@ test('the worker role can run none of these functions', async () => {
   }
 })
 
-test.each(['users', 'sessions', 'login_attempts'])('the API role cannot read identity.%s', async (table) => {
+test.each(['users', 'sessions', 'login_attempts', 'password_resets'])('the API role cannot read identity.%s', async (table) => {
   await expect(api.query(`select from identity.${table}`)).rejects.toMatchObject({ code: '42501' })
 })

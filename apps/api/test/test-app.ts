@@ -5,7 +5,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express'
 import { Test } from '@nestjs/testing'
 import { Client, type QueryResultRow } from 'pg'
 import request from 'supertest'
-import { vi } from 'vitest'
+import { expect, vi } from 'vitest'
 import { AppModule } from '../src/app.module.js'
 import { hashPassword } from '../src/auth/password.js'
 import type { Role } from '../src/auth/session.js'
@@ -16,13 +16,17 @@ export type Http = ReturnType<typeof request>
 /** What the app under test accepts as `Origin`. */
 export const WEB_ORIGIN = 'https://web.test'
 
+// Names the app's connections after this test file, because the other files use the same database at the same time.
+const APP_NAME = `test-${randomBytes(8).toString('hex')}`
+const APP_DATABASE_URL = `${testUrls.api}?application_name=${APP_NAME}`
+
 /** The real app, logging everything. `prepare` runs before it starts. */
 export async function startApp(
   prepare: (app: NestExpressApplication) => void,
   controllers: Type<unknown>[] = [],
 ): Promise<{ app: NestExpressApplication; http: Http }> {
   const module = await Test.createTestingModule({
-    imports: [AppModule.register({ port: 0, databaseUrl: testUrls.api, webOrigin: WEB_ORIGIN })],
+    imports: [AppModule.register({ port: 0, databaseUrl: APP_DATABASE_URL, webOrigin: WEB_ORIGIN })],
     controllers,
   }).compile()
   const app = module.createNestApplication<NestExpressApplication>({
@@ -84,6 +88,21 @@ export async function addMember(organizationId: string, role: Role, existing?: T
 export async function signIn(http: Http, email: string, password: string): Promise<string> {
   const response = await http.post('/v1/auth/login').set('Origin', WEB_ORIGIN).send({ email, password }).expect(200)
   return response.get('Set-Cookie')![0]!.split(';')[0]!
+}
+
+/** Waits until `count` queries of the app under test that start like this wait for a lock. */
+export async function waitUntilBlocked(start: string, count = 1): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        queryAsAdmin(
+          `select count(*) = $2 as blocked from pg_stat_activity
+           where application_name = $3 and wait_event_type = 'Lock' and starts_with(query, $1)`,
+          [start, count, APP_NAME],
+        ),
+      { timeout: 3000 },
+    )
+    .toEqual([{ blocked: true }])
 }
 
 /** Collects everything the app prints. Undo it with `vi.restoreAllMocks()`. */

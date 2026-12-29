@@ -17,6 +17,7 @@ import {
   signIn,
   startApp,
   type TestUser,
+  waitUntilBlocked,
   WEB_ORIGIN,
 } from '../test-app.js'
 import { testUrls } from '../test-database.js'
@@ -379,21 +380,6 @@ test('an invite made during an acceptance never stays open for a member', async 
     expect([[200, 409], [404, 201]]).toContainEqual([accepted.status, invited.status])
   }
 })
-
-/** Waits until a query that starts like this waits for a lock. */
-async function waitUntilBlocked(start: string): Promise<void> {
-  await expect
-    .poll(
-      () =>
-        queryAsAdmin(
-          `select 1 as found from pg_stat_activity
-           where datname = current_database() and wait_event_type = 'Lock' and starts_with(query, $1)`,
-          [start],
-        ),
-      { timeout: 3000 },
-    )
-    .toEqual([{ found: 1 }])
-}
 
 test('waits for a change to the account, and then checks the session again', async () => {
   const workspace = await addWorkspace()

@@ -128,6 +128,8 @@ const ROUTES = {
   'GET v1/members': 'admin',
   'PATCH v1/members/:id': 'admin',
   'DELETE v1/members/:id': 'admin',
+  'POST v1/members/:id/password-reset': 'admin',
+  'POST v1/password-resets/:token': 'public',
   'POST v1/invites': 'admin',
   'POST v1/invites/:token/accept': 'public',
   'POST v1/ingestion/logs': 'credential',

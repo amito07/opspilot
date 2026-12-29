@@ -6,7 +6,12 @@ const APP_ROLES = ['opspilot_api', 'opspilot_worker']
  * Tables that belong to no organization, so they may lack `organization_id`. They still need forced row-level
  * security, and app roles get no privilege on them or their schema.
  */
-export const GLOBAL_TABLES = ['identity.users', 'identity.sessions', 'identity.login_attempts']
+export const GLOBAL_TABLES = [
+  'identity.users',
+  'identity.sessions',
+  'identity.login_attempts',
+  'identity.password_resets',
+]
 
 /**
  * Policies and SECURITY DEFINER functions that were reviewed and are safe despite breaking a rule.
@@ -27,7 +32,7 @@ const ALLOWED_EXCEPTIONS = new Set<string>([
   // Accounts, sessions and login attempts belong to no organization. The policies are only for the owner, as
   // above, and the functions below are the only way for an app role to reach these tables.
   'identity.users: policy account_lookup does not limit rows to the current organization',
-  // Only for locking an account. Its `with check (false)` refuses every change.
+  // Only for locking an account. Its `with check (false)` allows no change by itself.
   'identity.users: policy account_locking does not limit rows to the current organization',
   'identity.sessions: policy session_access does not limit rows to the current organization',
   'identity.login_attempts: policy attempt_access does not limit rows to the current organization',
@@ -58,6 +63,16 @@ const ALLOWED_EXCEPTIONS = new Set<string>([
   'opspilot_api can execute security definer function app.find_invite(bytea)',
   'opspilot_api can execute security definer function app.accept_invite_as_new_user(bytea,text,text,bytea)',
   'opspilot_api can execute security definer function app.accept_invite_as_user(bytea,bytea)',
+  // A password reset changes the account's password. Only for the owner, whose rights are limited to that one column.
+  'identity.users: policy password_change does not limit rows to the current organization',
+  // Reset links belong to an account, not to an organization. Only for the owner, like the sessions.
+  'identity.password_resets: policy reset_access does not limit rows to the current organization',
+  // Makes a link only for a member of the current organization who is in no other. It filters by itself.
+  'opspilot_api can execute security definer function app.issue_password_reset(uuid,uuid,bytea)',
+  // These need the token hash of a link, and return only whether it works. The second changes the password of the
+  // link's own account, after it has checked the rule for the link again.
+  'opspilot_api can execute security definer function app.check_password_reset(bytea)',
+  'opspilot_api can execute security definer function app.use_password_reset(bytea,text)',
 ])
 
 const NOT_SYSTEM_SCHEMA = `n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'`

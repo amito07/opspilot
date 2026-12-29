@@ -345,6 +345,33 @@ describe('the operator command', () => {
     }
   })
 
+  test('reset-password gives a token that works for an account in any organization', async () => {
+    const email = `${randomName()}@example.com`
+    await admin.query(`insert into identity.users (email, name, password_hash) values ($1, 'Ada', 'old')`, [email])
+    const token = await main(['reset-password', '--email', ` ${email.toUpperCase()} `], env)
+    expect(token).toMatch(/^[\w-]{43}$/)
+
+    const { rows } = await api.query(`select app.use_password_reset($1, 'new') as used`, [hashToken(token)])
+    expect(rows).toEqual([{ used: true }])
+    const accounts = await admin.query('select password_hash from identity.users where email = $1', [email])
+    expect(accounts.rows).toEqual([{ password_hash: 'new' }])
+  })
+
+  test('reset-password refuses an unknown email, and never repeats an argument', async () => {
+    const wrong: [string[], NodeJS.ProcessEnv, string][] = [
+      [['--email', 'planted@example.com'], env, 'No account has that email'],
+      [['--email', 'planted'], unreachable, 'email must be an email address'],
+      [[], unreachable, '--email is required'],
+      [['--email', 'ada@example.com', 'planted'], unreachable, 'Unexpected argument'],
+      [['--email', 'ada@example.com', '--planted'], unreachable, 'reset-password accepts --email'],
+    ]
+    for (const [args, database, message] of wrong) {
+      const error: unknown = await main(['reset-password', ...args], database).catch((reason: unknown) => reason)
+      expect(describeFailure(error)).toContain(message)
+      expect(describeFailure(error)).not.toContain('planted')
+    }
+  })
+
   test('does not repeat a bad name back', async () => {
     await expect(main(credential({ service: 'Planted' }), env)).rejects.not.toThrow('Planted')
   })

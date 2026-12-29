@@ -7,11 +7,13 @@ import { createIncident, SEVERITIES, type Severity, startInvestigation } from '.
 import { formatReport, loadInvestigation } from '../incidents/report.js'
 import { toMilliseconds } from '../ingestion/records.js'
 import { createInvite } from '../members/invites.service.js'
+import { createOperatorReset } from '../members/password-resets.service.js'
 import { CAPABILITIES, type Capability, createCredential, createOrganization } from './operator.js'
 
 const COMMANDS = {
   'create-organization': ['name'],
   'invite-admin': ['organization', 'email'],
+  'reset-password': ['email'],
   'create-credential': ['organization', 'service', 'environment', 'capabilities', 'expires-in-days'],
   'create-incident': ['organization', 'service', 'environment', 'title', 'severity', 'from', 'to'],
   'start-investigation': ['organization', 'incident'],
@@ -32,7 +34,7 @@ interface Waiting {
   limitMs: number
 }
 
-/** Runs one command and returns the only thing to print: the new ID, key or invite token, or the report. */
+/** Runs one command and returns the only thing to print: the new ID, key or link token, or the report. */
 export async function main(
   args: string[],
   env: NodeJS.ProcessEnv,
@@ -44,7 +46,7 @@ export async function main(
 
   const pool = new Pool({ connectionString })
   try {
-    return await run(new TenantDatabase(pool))
+    return await run(new TenantDatabase(pool), pool)
   } finally {
     await pool.end()
   }
@@ -54,7 +56,7 @@ export async function main(
 function readCommand(
   [command, ...rest]: string[],
   waiting: Waiting,
-): (tenants: TenantDatabase) => Promise<string> {
+): (tenants: TenantDatabase, pool: Pool) => Promise<string> {
   if (!isCommand(command)) {
     throw new Error(`Unknown command. Use ${Object.keys(COMMANDS).join(' or ')}`)
   }
@@ -71,6 +73,11 @@ function readCommand(
   if (command === 'create-organization') {
     const name = required('name')
     return (tenants) => createOrganization(tenants, name)
+  }
+
+  if (command === 'reset-password') {
+    const email = readEmail(required('email'))
+    return (_tenants, pool) => createOperatorReset(pool, email)
   }
 
   const organizationId = required('organization')

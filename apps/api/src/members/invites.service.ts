@@ -14,7 +14,8 @@ import { lockOrganization } from './members.service.js'
 const MAX_NAME_LENGTH = 80
 
 const ALREADY_MEMBER = new ApiError(409, 'already_member', 'That email already belongs to a member')
-const INVALID_LINK = new ApiError(404, 'invalid_link', 'This link is not valid, or no longer works')
+/** The one answer for every link that does not work, whatever the reason. */
+export const INVALID_LINK = new ApiError(404, 'invalid_link', 'This link is not valid, or no longer works')
 
 /** What the functions in 0007_invites.sql return instead of 'ok'. */
 const REFUSALS = new Map([

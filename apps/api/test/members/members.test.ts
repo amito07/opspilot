@@ -61,6 +61,7 @@ const ROUTES: [Method, string][] = [
   ['patch', 'organization'],
   ['get', 'members'],
   ['patch', 'members/:id'],
+  ['post', 'members/:id/password-reset'],
   ['delete', 'members/:id'],
   ['post', 'invites'],
 ]
@@ -76,7 +77,7 @@ test.each(ROUTES)('%s %s: only an admin may', async (method, path) => {
   }
   expect((await send(method, url, '', {}).expect(401)).body).toEqual(errorBody('not_signed_in'))
   const { cookie } = await join(id, 'admin')
-  expect([200, 204, 400]).toContain((await send(method, url, cookie, {})).status)
+  expect([200, 201, 204, 400]).toContain((await send(method, url, cookie, {})).status)
 })
 
 test('every role reads the organization, only an admin renames it', async () => {

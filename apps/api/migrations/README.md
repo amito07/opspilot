@@ -39,7 +39,7 @@ A reviewed exception for a policy or a function goes in `ALLOWED_EXCEPTIONS` in 
 
 ## Data that spans organizations
 
-Accounts, sessions and login attempts belong to no organization. They live in the `identity` schema, and `GLOBAL_TABLES` in [protection-rules.ts](../test/isolation/protection-rules.ts) lists them. Such a table:
+Accounts, sessions, login attempts and password resets belong to no organization. They live in the `identity` schema, and `GLOBAL_TABLES` in [protection-rules.ts](../test/isolation/protection-rules.ts) lists them. Such a table:
 
 - may lack `organization_id`, but still has row-level security enabled and forced
 - gives app roles no privilege at all, not even `usage` on its schema
@@ -52,6 +52,8 @@ Three tenant tables, `organizations`, `organization_members` and `invites`, have
 
 - Every query that runs as the owner must filter by organization itself. This covers `security definer` functions, migrations and the operator command.
 - Writes keep the tenant policy. A function that writes to a tenant table first sets `app.org_id`, from a row it found and never from an argument it has not checked.
+
+The owner may change only `password_hash` in `identity.users`. A migration that changes another column must grant `update` on it to `opspilot_migrator` first, and revoke it at the end.
 
 A tenant table may point to `identity.users` with a simple foreign key.
 
