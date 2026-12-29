@@ -142,6 +142,15 @@ test('stores one account for an email in any capitals', async () => {
   await expect(createUser(` ${user.email}`)).rejects.toMatchObject({ code: '23514' })
 })
 
+test.each([
+  ['a no-break space at the end', 'ada@example.com\u00a0'],
+  ['a space inside', 'ada love@example.com'],
+  ['an ideographic space inside', 'ada\u3000love@example.com'],
+  ['a line separator inside', 'ada\u2028@example.com'],
+])('refuses an email with %s', async (_, email) => {
+  await expect(createUser(email)).rejects.toMatchObject({ code: '23514' })
+})
+
 test('finds no login for an unknown email', async () => {
   expect((await api.query('select * from app.find_login($1)', [randomEmail()])).rows).toEqual([])
 })

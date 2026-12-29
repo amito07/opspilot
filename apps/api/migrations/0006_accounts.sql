@@ -16,7 +16,9 @@ revoke execute on function identity.email_hash(text) from public;
 create table identity.users (
   id uuid primary key default uuidv7(),
   email text not null unique
-    check (email = identity.normal_email(email) and length(email) <= 254 and email like '%_@_%'),
+    check (email = identity.normal_email(email) and length(email) <= 254 and email like '%_@_%'
+      -- Every kind of space, because a second account could look the same. The API also refuses invisible characters.
+      and email collate pg_catalog.pg_c_utf8 !~ '[[:space:]]'),
   name text not null check (length(name) <= 80 and trim(name) <> ''),
   password_hash text not null check (password_hash <> ''),
   created_at timestamptz not null default now()
