@@ -23,3 +23,34 @@ def test_secrets_are_not_in_repr():
     assert settings.gemini_api_key == "key-123"
     assert "key-123" not in repr(settings)
     assert URL not in repr(settings)
+
+
+def test_the_mode_defaults_to_production():
+    assert load_settings({"DATABASE_URL": URL}).app_mode == "production"
+    assert load_settings({"DATABASE_URL": URL, "APP_MODE": " "}).app_mode == "production"
+
+
+def test_the_fake_model_is_allowed_in_development_mode():
+    settings = load_settings(
+        {"DATABASE_URL": URL, "LLM_PROVIDER": "fake", "APP_MODE": "development"}
+    )
+    assert (settings.llm_provider, settings.app_mode) == ("fake", "development")
+
+
+@pytest.mark.parametrize("mode", [{}, {"APP_MODE": "production"}])
+def test_the_fake_model_is_refused_in_production_mode(mode):
+    with pytest.raises(ValueError, match="LLM_PROVIDER=fake is not allowed in production mode"):
+        load_settings({"DATABASE_URL": URL, "LLM_PROVIDER": "fake", **mode})
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("LLM_PROVIDER", "LLM_PROVIDER must be gemini or fake"),
+        ("APP_MODE", "APP_MODE must be development or production"),
+    ],
+)
+def test_an_unknown_provider_or_mode_is_refused(name, message):
+    with pytest.raises(ValueError) as error:
+        load_settings({"DATABASE_URL": URL, name: "secret-123"})
+    assert str(error.value) == message
