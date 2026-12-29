@@ -112,7 +112,7 @@ function parse<T>(
   try {
     if (!isObject(input)) throw new Rejection('invalid_record')
     // Before anything else, so that the later checks only handle small input.
-    if (Buffer.byteLength(JSON.stringify(input)) > MAX_BYTES) throw new Rejection('record_too_large')
+    if (isTooLarge(input)) throw new Rejection('record_too_large')
     if (!Object.keys(input).every((name) => known.has(name))) throw new Rejection('unknown_field')
     return { record: read(input) }
   } catch (error) {
@@ -123,6 +123,15 @@ function parse<T>(
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isTooLarge(input: object): boolean {
+  try {
+    return Buffer.byteLength(JSON.stringify(input)) > MAX_BYTES
+  } catch {
+    // `JSON.stringify` overflows the stack on deeply nested objects, even some within the limit.
+    return true
+  }
 }
 
 function readTimestamp(value: unknown, now: Date): Date {

@@ -16,6 +16,12 @@ const withField = (record: object, name: string) =>
 const manyAttributes = (count: number) =>
   Object.fromEntries(Array.from({ length: count }, (_, i) => [`custom${i}`, i]))
 
+// Objects, unlike arrays, can overflow the stack of `JSON.stringify` within the size limit.
+function withNestedAttributes(record: object, level: string, depth: number) {
+  const nested = level.repeat(depth) + '1' + '}'.repeat(depth)
+  return JSON.parse(`${JSON.stringify(record).slice(0, -1)},"attributes":${nested}}`) as unknown
+}
+
 /** A log of exactly `bytes` bytes as JSON, mostly of characters that take two bytes each. */
 function logOfSize(bytes: number) {
   const room = bytes - Buffer.byteLength(JSON.stringify({ ...LOG, message: '' }))
@@ -109,6 +115,19 @@ describe.each([
   test('does not throw on deeply nested input', () => {
     const nested = JSON.parse('['.repeat(100_000) + ']'.repeat(100_000)) as unknown
     expect(parse({ ...valid, attributes: nested }, NOW)).toEqual({ reason: 'record_too_large' })
+  })
+
+  // Whether such input can be measured depends on the size of the stack, so both outcomes are right.
+  test.each([
+    ['{"0":', 2000],
+    ['{"toJSON":1,"a":', 900],
+  ])('accepts or refuses %s nested %i deep, under the size limit', (level, depth) => {
+    const result = parse(withNestedAttributes(valid, level, depth), NOW)
+    expect(['accepted', 'record_too_large']).toContain('reason' in result ? result.reason : 'accepted')
+  })
+
+  test.each(['{"0":', '{"toJSON":1,"a":'])('refuses %s nested 100,000 deep', (level) => {
+    expect(parse(withNestedAttributes(valid, level, 100_000), NOW)).toEqual({ reason: 'record_too_large' })
   })
 
   test.each([
