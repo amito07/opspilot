@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Client, Pool } from 'pg'
 import type { Insertable, Selectable } from 'kysely'
-import { afterAll, beforeAll, describe, expect, expectTypeOf, test } from 'vitest'
+import { afterAll, beforeAll, describe, expect, expectTypeOf, test, vi } from 'vitest'
 import { createKey, parseKey } from '../../src/credentials/credential-key.js'
 import type { IntegrationCredentialsTable } from '../../src/database/schema.js'
 import { TenantDatabase } from '../../src/database/tenant-database.js'
@@ -174,7 +174,11 @@ describe('the operator command', () => {
     ['an unknown command', ['delete-everything'], 'Unknown command'],
     ['a missing name', ['create-organization'], '--name is required'],
     ['a missing service', ['create-credential', '--organization', randomUUID()], '--service is required'],
-    ['an unknown option', ['create-organization', '--nmae', 'Acme'], "Unknown option '--nmae'"],
+    [
+      'an unknown option',
+      ['create-organization', '--nmae', 'Acme'],
+      'Unknown option. create-organization accepts --name',
+    ],
     ['a stray argument', ['create-organization', '--name', 'Acme', 'Ltd'], 'Unexpected argument'],
     ['a service name with capitals', credential({ service: 'Payments' }), '--service must be'],
     ['a service name that is too long', credential({ service: 'a'.repeat(64) }), '--service must be'],
@@ -225,6 +229,13 @@ describe('the operator command', () => {
       ['show-report', '--organization', randomUUID(), '--investigation', 'planted'],
       '--investigation must be a valid ID',
     ],
+    [
+      'an unknown option',
+      ['show-report', '--planted'],
+      'Unknown option. show-report accepts --organization, --investigation, --wait',
+    ],
+    ['an unknown option with a value', ['create-organization', '--planted=planted'], 'Unknown option'],
+    ['an unknown short option', ['create-organization', '-planted'], 'Unknown option'],
   ])('refuses %s before it connects, without repeating it', async (_name, args, message) => {
     const error: unknown = await main(args, unreachable).catch((reason: unknown) => reason)
     expect(describeFailure(error)).toContain(message)
@@ -256,10 +267,16 @@ describe('the operator command', () => {
 
   test('--wait returns once the investigation has finished', async () => {
     const { id, show } = await newInvestigation()
-    const shown = main([...show, '--wait'], env, { intervalMs: 5, limitMs: 30_000 })
-    await setStatus(id, 'running')
-    await setStatus(id, 'cancelled')
-    expect(await shown).toContain('The investigation was cancelled.')
+    const read = vi.spyOn(TenantDatabase.prototype, 'run')
+    try {
+      const shown = main([...show, '--wait'], env, { intervalMs: 5, limitMs: 4000 })
+      // Changed only after the first read, which therefore saw a queued investigation.
+      await vi.waitFor(() => expect(read).toHaveResolved(), { interval: 5, timeout: 4000 })
+      await setStatus(id, 'cancelled')
+      expect(await shown).toContain('The investigation was cancelled.')
+    } finally {
+      read.mockRestore()
+    }
   })
 
   test.each(['queued', 'running'])('--wait gives up on an investigation that stays %s', async (status) => {

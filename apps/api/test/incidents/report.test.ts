@@ -55,10 +55,10 @@ describe('formatReport', () => {
 Payment API latency          sev2   completed
 Window 2026-12-29 10:00-10:30 UTC   payment-service / production
 
-The connection pool ran out.
+  The connection pool ran out.
 
 Hypothesis 1                 Evidence: MODERATE
-The pool is too small.
+  The pool is too small.
   Supports     [E1] 412 x "unable to acquire connection after # ms", 0 before
   Contradicts  none found
 
@@ -90,13 +90,13 @@ Data gaps
       ],
     })
     expect(text).toContain(`Hypothesis 1                 Evidence: STRONG
-First.
+  First.
   Supports     [E1] ${pool412.summary}
                [E2] pool.waiting rose
   Contradicts  none found
 
 Hypothesis 2                 Evidence: WEAK
-Second.
+  Second.
   Supports     [E1] ${pool412.summary}
   Contradicts  [E2] pool.waiting rose
 `)
@@ -167,14 +167,36 @@ ${sentence}`)
     expect(() => formatReport(withContent(changes))).toThrow('The report does not have the expected content')
   })
 
+  test('no stored value but the title starts a line, even one that copies a heading', () => {
+    // U+2800 looks blank but is no white space, so it keeps the columns apart.
+    const heading = `Hypothesis 1${'\u2800'.repeat(17)}Evidence: STRONG`
+    const text = formatReport({
+      ...withContent({ summary: heading, nextSteps: [heading], dataGaps: [heading] }),
+      evidence: [{ ...pool412, summary: heading }],
+      hypotheses: [{ statement: heading, strength: 'weak', supports: ['E1'], contradicts: ['E1'] }],
+    })
+    expect(text.split(heading)).toHaveLength(7)
+    expect(text.split('\n').filter((line) => /^\S/.test(line))).toEqual([
+      'TEST OUTPUT: written by the fake model, not a real analysis',
+      'Payment API latency          sev2   completed',
+      'Window 2026-12-29 10:00-10:30 UTC   payment-service / production',
+      'Hypothesis 1                 Evidence: WEAK',
+      'Evidence',
+      'Next steps',
+      'Data gaps',
+    ])
+  })
+
   test('removes control characters from everything it prints', () => {
-    // Every C0 control, DEL and C1 control, every bidirectional control, the other line breaks, and enough
-    // spaces to push what follows onto a new line of the terminal.
+    // Every C0 control, DEL and C1 control, every bidirectional control, invisible characters (zero-width,
+    // soft hyphen, tag), the other line breaks, and enough spaces to push what follows onto a new line of the terminal.
     const controls = Array.from({ length: 0xa0 }, (_, code) => String.fromCharCode(code)).filter(
       (char) => char < ' ' || char > '~',
     )
     const bidi = [...'\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069']
-    const hostile = (name: string) => `${name}${[...controls, ...bidi, '\u2028', '\u2029'].join('')}${' '.repeat(500)}!`
+    const invisible = ['\u200b', '\u200d', '\u2060', '\ufeff', '\u00ad', '\u{e0041}']
+    const all = [...controls, ...bidi, ...invisible, '\u2028', '\u2029'].join('')
+    const hostile = (name: string) => `${name}${all}${' '.repeat(500)}!`
     const evidence = {
       ...pool412,
       label: hostile('label'),
@@ -200,7 +222,7 @@ ${sentence}`)
       ],
     }
     const text = formatReport(investigation)
-    expect(text.replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u)
+    expect(text.replaceAll('\n', '')).not.toMatch(/[\p{Cc}\p{Cf}\u2028\u2029]/u)
     expect(text).not.toMatch(/ {40}/)
     expect(text.split('\n')).toHaveLength(formatReport(completed).split('\n').length)
     for (const name of ['title', 'summary', 'statement', 'evidence', 'log', 'step', 'gap']) {

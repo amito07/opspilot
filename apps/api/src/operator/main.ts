@@ -55,13 +55,7 @@ function readCommand(
   if (!isCommand(command)) {
     throw new Error(`Unknown command. Use ${Object.keys(COMMANDS).join(' or ')}`)
   }
-  const { values, positionals } = parseArgs({
-    args: rest,
-    options: Object.fromEntries(
-      COMMANDS[command].map((name) => [name, { type: FLAGS.includes(name) ? 'boolean' : 'string' } as const]),
-    ),
-    allowPositionals: true,
-  })
+  const { values, positionals } = readOptions(command, rest)
   // Not repeated back, in case it is a secret pasted in the wrong place.
   if (positionals.length > 0) throw new Error('Unexpected argument. Put quotes around a value with spaces')
 
@@ -106,6 +100,24 @@ function readCommand(
     expiresAt: values['expires-in-days'] === undefined ? undefined : readExpiry(required('expires-in-days')),
   }
   return (tenants) => createCredential(tenants, input)
+}
+
+function readOptions(command: Command, args: string[]) {
+  const names = COMMANDS[command]
+  try {
+    return parseArgs({
+      args,
+      options: Object.fromEntries(
+        names.map((name) => [name, { type: FLAGS.includes(name) ? 'boolean' : 'string' } as const]),
+      ),
+      allowPositionals: true,
+    })
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION')) throw error
+    // Node's error repeats the option, which may be a secret pasted in the wrong place, so it is not the cause.
+    // eslint-disable-next-line preserve-caught-error
+    throw new Error(`Unknown option. ${command} accepts ${names.map((name) => `--${name}`).join(', ')}`)
+  }
 }
 
 function isCommand(command: string | undefined): command is Command {

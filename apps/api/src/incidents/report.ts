@@ -1,5 +1,6 @@
 import { sql } from 'kysely'
 import type { TenantDatabase } from '../database/tenant-database.js'
+import { removeInvisible } from '../redaction/invisible.js'
 
 export interface Investigation {
   title: string
@@ -132,7 +133,10 @@ export async function loadInvestigation(
   })
 }
 
-/** The investigation as text for a terminal. Every value in it is untrusted, so each goes through `clean`. */
+/**
+ * The investigation as text for a terminal. Every value in it is untrusted, so each goes through `clean`, and
+ * only the title starts a line. The others could pass for a heading there.
+ */
 export function formatReport(investigation: Investigation): string {
   const { status, errorCode, report } = investigation
   const heading = formatHeading(investigation)
@@ -146,7 +150,7 @@ export function formatReport(investigation: Investigation): string {
   const content = readContent(report)
   const blocks = [
     heading,
-    clean(content.summary),
+    `  ${clean(content.summary)}`,
     ...formatHypotheses(investigation),
     section('Evidence', investigation.evidence.map(formatEvidence)),
     `${section('Next steps', content.nextSteps.map(bullet))}\n${section('Data gaps', content.dataGaps.map(bullet))}`,
@@ -180,7 +184,7 @@ function formatHypotheses({ hypotheses, evidence }: Investigation): string[] {
   return hypotheses.map(({ statement, strength, supports, contradicts }, index) =>
     [
       `${column(`Hypothesis ${index + 1}`)}Evidence: ${clean(strength).toUpperCase()}`,
-      clean(statement),
+      `  ${clean(statement)}`,
       `  Supports     ${cited(supports)}`,
       `  Contradicts  ${cited(contradicts)}`,
     ].join('\n'),
@@ -211,7 +215,7 @@ function column(text: string): string {
  * spaces would also push the rest of the value onto a new line of the terminal.
  */
 function clean(text: string): string {
-  return text.replace(/(?!\s)[\p{Cc}\p{Bidi_Control}]/gu, '').replace(/\s+/g, ' ')
+  return removeInvisible(text).replace(/\s+/g, ' ')
 }
 
 /** Refuses anything unexpected, so that a report can never lose its test label unnoticed. */
