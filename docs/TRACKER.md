@@ -1,7 +1,7 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 4, plan written and waiting for approval
-**Progress:** 3 of 15 phases done
+**Now:** Phase 5, plan not written yet
+**Progress:** 4 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
 
@@ -12,7 +12,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 1 | Project skeleton | API, AI worker and database run together | One command starts all three in Docker and the smoke test passes | 🟢 |
 | 2 | Tenant isolation | One organization can never see another's data | Cross-tenant tests pass using the real app database roles | 🟢 |
 | 3 | First ingestion | Accept logs and metrics safely | A batch sent with a credential is stored under the right organization, and planted secrets are nowhere in the database or app logs | 🟢 |
-| 4 | First investigation | Prove the full path with a fake AI model | One command sends telemetry, creates an incident, runs an investigation and prints a report with evidence links | ⬜ |
+| 4 | First investigation | Prove the full path with a fake AI model | One command sends telemetry, creates an incident, runs an investigation and prints a report with evidence links | 🟢 |
 | 5 | Login and roles | People sign in with the right permissions | Admin, engineer and viewer tests pass, including invites and safe password resets | ⬜ |
 | 6 | Services and incidents | Manage services, credentials and incidents by API | Full create-to-close incident flow passes, with an audit entry for each change | ⬜ |
 | 7 | Full ingestion | Handle deployments, limits, duplicates and old data | Tests pass for bad records, repeats, quotas and 14-day cleanup | ⬜ |
@@ -41,6 +41,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 2026-12-27 | 1 | 🟢 Smoke test 4 of 4. Both apps survive a database stop and recover without a restart. 28 tests, lint, types and formatting pass. Independent review done and its 3 important findings fixed. CI is written but has not run, because the repo is not on GitHub yet. |
 | 2026-12-28 | 2 | 🟢 Cross-tenant tests pass as the real API and worker roles, and 9 of them fail when protection is switched off on purpose. 180 tests, lint, types and formatting pass. The Phase 1 database was upgraded in place with its data kept, and both running apps use restricted roles. Each task and the whole branch were reviewed independently; every critical and important finding is fixed. CI has still not run. |
 | 2026-12-29 | 3 | 🟢 On the running stack, a batch sent with a credential landed under the right organization, and none of 19 planted secrets was in the database, the answers or the container logs (16 of 16 checks). The leak checks fail when a secret is let through on purpose. 774 tests, lint and types pass. A flood of large batches from one organization no longer fails or blocks another's requests. Each task and the whole branch were reviewed independently; every critical and important finding is fixed. CI has still not run. |
+| 2026-12-29 | 4 | 🟢 `pnpm demo` on the running stack sends telemetry, creates an incident, investigates it with the fake model and prints a report whose evidence links to stored records (9 of 9 checks, 23 seconds, nothing left behind). It also passes after a database restart without restarting the AI engine, and its checks fail when something is broken on purpose. 1,159 tests, lint and types pass. Each task and the whole branch were reviewed independently; every critical and important finding is fixed. CI has still not run. |
 
 ## Phase 1 leftovers (minor)
 
@@ -52,7 +53,6 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 
 None of these exposes another organization's data today.
 
-- Phase 4: the worker's connection pool must discard a connection that is closed or not idle. Document that `pipeline()` cannot be opened around `tenant_transaction`.
 - Isolation tests: handle a `delete` grant on a table with child rows. Also report `CREATE` on a schema, unenforced foreign keys, `*_id` columns without a foreign key, and every kind of role membership.
 - Setup: print a reason when the database host is unreachable, reset role memberships, and stop app roles from being able to hold the setup lock. Test a password change and the failed-migration message.
 - When a rollback fails, the API reports that error instead of the original one.
@@ -69,8 +69,24 @@ None of these exposes another organization's data today.
 - Before outside customers: the API reads up to 1 MB before it checks the credential, so requests without one need their own limit.
 - A slow or unreachable database answers 500. A 503 would tell senders more clearly to try again.
 - Add the newest token prefixes to the generated slow-input test. That test measures time and has not run on a CI machine yet.
-- `smoke:ingest`: after Ctrl+C, a cleanup failure is reported as "interrupted" instead of its real reason.
 - The operator command has no test that runs it as a separate program.
+
+## Phase 4 leftovers (minor)
+
+The plan's own list of later work is in its last section. These came up while building.
+
+- Phase 6: endpoints must check that an ID is a UUID before using it, because a Postgres error repeats it. Answer `503 llm_not_configured` when an investigation is started without a model; today it is queued and then fails.
+- Phase 6: the isolation tests do not compare which columns a role may update.
+- Phase 6: hypothesis reviews. The report also has no timeline yet, and there are no follow-up investigations.
+- Phase 9: an investigation stays `running` if its worker is killed, if the database is down when a failure is saved, or if shutdown takes over 8 seconds. A connection that goes silent during a job is noticed only at the 8-minute limit; consider `idle_in_transaction_session_timeout`.
+- Phase 10: rank evidence by severity and change, not only by count. Today a rare fatal error can be cut, and a new metric is cut first. The report says when something was cut.
+- Phase 10, before a real model reads the evidence: show the severity, escape quotes in log summaries, and say when a service went silent during the window.
+- Phase 10 or 15: the evidence queries have a 10-second limit. It could be reached at roughly 1.5 million error logs, or 30,000 very long ones, in the window and the period before it.
+- Phase 11: `LLM_DATA_TERMS_ACKNOWLEDGED` and the AI setting per organization must exist before real telemetry goes to Gemini.
+- Phase 13: check again how a report treats untrusted text when it is shown in a browser.
+- Phase 15: the data purge must also clear telemetry text kept in evidence and reports. Add counters for waiting jobs and model usage.
+- The database owner role, used by the operator command, can see and change every organization's jobs. Its queries on `jobs` must always filter by organization.
+- No test covers a value given to `--wait`, for example `--wait=yes`.
 
 ## Documents
 
