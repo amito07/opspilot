@@ -3,6 +3,7 @@ import { Body, Controller, Get, HttpCode, NotFoundException, Post, Req, Res } fr
 import { ApiError } from '../http/api-error.js'
 import { readBody, readEmail, readId } from '../http/input.js'
 import { Access, type PublicRequest, type SessionRequest } from './access.guard.js'
+import { withHashingPlace } from './hashing-limit.js'
 import { LoginService } from './login.service.js'
 import { clearSessionCookie, SessionStore, setSessionCookie } from './session.js'
 
@@ -24,12 +25,16 @@ export class AuthController {
     const fields = readBody(body, ['email', 'password'])
     const email = readEmail(fields.email)
 
-    const wait = await this.logins.countAttempt(email)
-    if (wait > 0) {
-      response.setHeader('Retry-After', wait)
-      throw new ApiError(429, 'too_many_attempts', 'Too many attempts for this email. Try again later')
-    }
-    const token = await this.logins.logIn(email, fields.password)
+    // Around the count as well, so that a refusal for lack of a place uses up no attempt. It also checks no password,
+    // so it cannot be used to guess more often.
+    const token = await withHashingPlace(async () => {
+      const wait = await this.logins.countAttempt(email)
+      if (wait > 0) {
+        const message = 'Too many attempts for this email. Try again later'
+        throw new ApiError(429, 'too_many_attempts', message, undefined, wait)
+      }
+      return this.logins.logIn(email, fields.password)
+    })
     if (!token) throw new ApiError(401, 'invalid_login', 'The email or password is wrong')
     // The browser forgets that session's cookie now, so nobody could end it later.
     if (sessionHash) await this.sessions.end(sessionHash)

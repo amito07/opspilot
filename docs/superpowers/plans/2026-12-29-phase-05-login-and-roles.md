@@ -63,7 +63,7 @@ All under `/v1`. "Origin" means the `Origin` header must equal `WEB_ORIGIN`.
 | `POST /members/:id/password-reset` | admin | `201` `{ token, expiresAt }` | `409 operator_reset_required` |
 | `POST /password-resets/:token` `{ password }` | public, Origin | `204` | `404 invalid_link` |
 
-Shared errors: `401 not_signed_in`, `403 forbidden` (role too low), `403 no_active_organization`, `403 origin_not_allowed`, `400 invalid_request` with the field name and never its value. A malformed ID is `404`, checked before any query. An expired, used, replaced or unknown link always gives the same `invalid_link`. `/members` is not paged: an organization has few members.
+Shared errors: `401 not_signed_in`, `403 forbidden` (role too low), `403 no_active_organization`, `403 origin_not_allowed`, `400 invalid_request` with the field name and never its value, and `503 busy` with `Retry-After` on the three routes that hash a password (login, accepting an invite and using a reset link), when too many are waiting already. A malformed ID is `404`, checked before any query. An expired, used, replaced or unknown link always gives the same `invalid_link`. `/members` is not paged: an organization has few members.
 
 ## Files
 
@@ -72,6 +72,7 @@ Shared errors: `401 not_signed_in`, `403 forbidden` (role too low), `403 no_acti
 | `apps/api/migrations/0006_accounts.sql` | `identity` schema, users, sessions, login attempts, memberships and their functions |
 | `apps/api/migrations/0007_invites.sql`, `0008_password_resets.sql` | Links and their functions |
 | `apps/api/src/auth/password.ts` | Hash and verify, and the password rule |
+| `apps/api/src/auth/hashing-limit.ts` | At most 2 hashes at once, and a short queue |
 | `apps/api/src/auth/token.ts` | Create and hash 256-bit tokens |
 | `apps/api/src/auth/session.ts` | Session store and the cookie |
 | `apps/api/src/auth/access.guard.ts` | `@Access(...)`, origin, session and role checks |

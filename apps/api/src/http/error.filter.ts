@@ -1,3 +1,4 @@
+import type { ServerResponse } from 'node:http'
 import { type ArgumentsHost, Catch, HttpException, Logger } from '@nestjs/common'
 import { BaseExceptionFilter } from '@nestjs/core'
 import { errorCode } from '../database/database.module.js'
@@ -17,7 +18,11 @@ export class ErrorFilter extends BaseExceptionFilter {
   private readonly errors = new Logger(ErrorFilter.name)
 
   override catch(exception: unknown, host: ArgumentsHost): void {
-    super.catch(this.toSafeError(exception, host), host)
+    const error = this.toSafeError(exception, host)
+    if (error instanceof ApiError && error.retryAfter !== undefined) {
+      host.switchToHttp().getResponse<ServerResponse>().setHeader('Retry-After', error.retryAfter)
+    }
+    super.catch(error, host)
   }
 
   private toSafeError(exception: unknown, host: ArgumentsHost): HttpException {

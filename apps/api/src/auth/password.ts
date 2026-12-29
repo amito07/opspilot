@@ -1,6 +1,7 @@
 import { argon2, type Argon2Parameters, randomBytes, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { invalidField } from '../http/input.js'
+import { runHash, withHashingPlace } from './hashing-limit.js'
 
 const MIN_LENGTH = 12
 const MAX_LENGTH = 128
@@ -22,11 +23,13 @@ const deriveKey = promisify(argon2)
 /** Checked when there is no account, so that this takes as long as for a real one. No password matches it. */
 export const UNKNOWN_PASSWORD_HASH = format(COST, randomBytes(SALT_BYTES), randomBytes(HASH_BYTES))
 
+/** Refuses with 503 when too many passwords are being hashed. */
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(SALT_BYTES)
-  return format(COST, salt, await derive(password, salt, COST, HASH_BYTES))
+  return format(COST, salt, await withHashingPlace(() => derive(password, salt, COST, HASH_BYTES)))
 }
 
+/** Call it within `withHashingPlace`, which limits how many wait. */
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [, memory, passes, parallelism, salt, hash] = STORED.exec(stored) ?? []
   if (!salt || !hash) throw new Error('The stored password hash is not valid')
@@ -56,7 +59,7 @@ function normalForm(password: string): string {
 }
 
 function derive(password: string, salt: Buffer, cost: Cost, tagLength: number): Promise<Buffer> {
-  return deriveKey('argon2id', { message: normalForm(password), nonce: salt, tagLength, ...cost })
+  return runHash(() => deriveKey('argon2id', { message: normalForm(password), nonce: salt, tagLength, ...cost }))
 }
 
 function format({ memory, passes, parallelism }: Cost, salt: Buffer, hash: Buffer): string {
