@@ -1,7 +1,9 @@
 import 'reflect-metadata'
 import { NestFactory } from '@nestjs/core'
+import type { NestExpressApplication } from '@nestjs/platform-express'
 import { AppModule } from './app.module.js'
 import { type AppConfig, loadConfig } from './config.js'
+import { configureApp } from './http/configure-app.js'
 
 function readConfig(): AppConfig {
   try {
@@ -13,6 +15,7 @@ function readConfig(): AppConfig {
 }
 
 const config = readConfig()
-const app = await NestFactory.create(AppModule.register(config))
+const app = await NestFactory.create<NestExpressApplication>(AppModule.register(config))
+configureApp(app)
 app.enableShutdownHooks()
 await app.listen(config.port, '0.0.0.0')

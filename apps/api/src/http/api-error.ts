@@ -1,0 +1,8 @@
+import { HttpException } from '@nestjs/common'
+
+/** An error the client gets as written, so its text must never contain input. */
+export class ApiError extends HttpException {
+  constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
+    super({ error: { code, message, details } }, status)
+  }
+}

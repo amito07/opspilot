@@ -17,6 +17,7 @@ export class DatabaseModule implements OnApplicationShutdown {
   static register(databaseUrl: string): DynamicModule {
     return {
       module: DatabaseModule,
+      global: true,
       providers: [
         { provide: PG_POOL, useFactory: () => createPool(databaseUrl) },
         { provide: TenantDatabase, useFactory: (pool: Pool) => new TenantDatabase(pool), inject: [PG_POOL] },
@@ -34,9 +35,10 @@ function createPool(connectionString: string): Pool {
   const logger = new Logger('Database')
   const pool = new Pool({
     connectionString,
-    // Together these keep a readiness check under its 3-second limit.
     connectionTimeoutMillis: 1500,
-    query_timeout: 1000,
+    // Postgres stops the work itself. The longer limit on this side is for when it does not answer at all.
+    statement_timeout: 5000,
+    query_timeout: 6000,
   })
   // Without a listener, losing an idle connection would crash the process.
   pool.on('error', (error) => logger.warn(`Idle connection lost: ${errorCode(error)}`))

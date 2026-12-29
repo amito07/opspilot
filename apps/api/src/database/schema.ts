@@ -1,4 +1,4 @@
-import type { Generated } from 'kysely'
+import type { ColumnType, Generated } from 'kysely'
 
 export interface OrganizationsTable {
   id: Generated<string>
@@ -35,10 +35,37 @@ export interface IntegrationCredentialsTable {
   revoked_at: Date | null | undefined
 }
 
+interface TelemetryTable {
+  id: Generated<string>
+  organization_id: string
+  service_id: string
+  environment_id: string
+  timestamp: Date
+  /** Written as JSON text. */
+  attributes: ColumnType<Record<string, unknown>, string>
+  received_at: Generated<Date>
+}
+
+export interface ApplicationLogsTable extends TelemetryTable {
+  severity: string
+  message: string
+  trace_id: string | null
+  span_id: string | null
+}
+
+export interface MetricSamplesTable extends TelemetryTable {
+  name: string
+  type: string
+  value: number
+  unit: string | null
+}
+
 /** The tables as Kysely sees them. The SQL migrations are the source of truth. */
 export interface Database {
   organizations: OrganizationsTable
   services: ServicesTable
   service_environments: ServiceEnvironmentsTable
   integration_credentials: IntegrationCredentialsTable
+  application_logs: ApplicationLogsTable
+  metric_samples: MetricSamplesTable
 }
