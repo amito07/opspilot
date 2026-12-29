@@ -83,9 +83,12 @@ services:
 
   ai-engine:
     build: apps/ai-engine
+    # The process exits with an error when its worker dies.
+    restart: on-failure:5
     environment:
       DATABASE_URL: postgresql://opspilot_worker:${WORKER_DB_PASSWORD:-worker_dev}@postgres:5432/opspilot
-      LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+      APP_MODE: ${APP_MODE:-development}
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
     ports:

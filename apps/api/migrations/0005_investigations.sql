@@ -143,8 +143,11 @@ create policy tenant_isolation on jobs
 grant select, update (status, finished_at) on jobs to opspilot_worker;
 
 -- A worker looks for work before it knows the organization. Only the owner, which app.claim_job runs
--- as, can look across organizations, and only in this table. The operator command connects as the owner
--- too, so across organizations it may only turn a queued job into a running one.
+-- as, can look across organizations, and only in this table. App roles cannot use these policies.
+-- They do not fully confine the owner, which the operator command connects as too. Postgres combines the
+-- `using` of all policies, and separately their `with check`, so with an organization set the owner could
+-- even move a job from one organization to another. The owner's queries on jobs must therefore filter by
+-- organization themselves.
 create policy job_lookup on jobs for select to opspilot_migrator using (true);
 create policy job_claiming on jobs for update to opspilot_migrator
   using (status = 'queued') with check (status = 'running');

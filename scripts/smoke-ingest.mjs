@@ -1,101 +1,11 @@
 // Proves on the running stack that a batch lands under the right organization and that secrets in it are
 // nowhere in the database or the logs. Start the stack first with `pnpm stack:up`.
 // Prints no secret, and removes what it stored.
-import { spawn } from 'node:child_process'
 import { randomBytes, randomInt } from 'node:crypto'
-import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { check, compose, countRows, createOrganization, KEY, onlyRows, operator, run, send, sql } from './stack.mjs'
 
-const API = 'http://127.0.0.1:3001/v1/ingestion'
-const ROOT = join(import.meta.dirname, '..')
 const LOGGING_SERVICES = ['api', 'ai-engine', 'postgres']
-// Children first, which is the order to delete in.
-const TABLES = [
-  'metric_samples',
-  'application_logs',
-  'integration_credentials',
-  'service_environments',
-  'services',
-  'organizations',
-]
-const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
-const KEY = /^opk_[0-9a-f]{16}_([\w-]{43})$/
-
-/** An error whose message is safe to print. */
-class SafeError extends Error {}
-
-const ctrlC = new AbortController()
-const STOP_SIGNALS = ['SIGINT', 'SIGTERM']
-// Only once, so that a second Ctrl+C stops the script at once, until it starts to clean up.
-for (const name of STOP_SIGNALS) process.once(name, () => ctrlC.abort())
-const working = AbortSignal.any([ctrlC.signal, AbortSignal.timeout(60_000)])
-
-let failures = 0
-function check(name, ok) {
-  if (!ok) failures++
-  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`)
-}
-
-/** Runs `docker compose`. Its output can hold secrets, so it is returned and never printed. */
-function compose(args, { input = '', signal = working, detached = false } = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn('docker', ['compose', ...args], { cwd: ROOT, signal, detached, windowsHide: true })
-    const output = { stdout: [], stderr: [] }
-    for (const name of ['stdout', 'stderr']) child[name].on('data', (chunk) => output[name].push(chunk))
-    child.on('error', reject)
-    child.on('close', (code) => {
-      if (code !== 0) return reject(new SafeError(`docker compose ${args[0]} failed with exit code ${code}`))
-      resolve({ stdout: Buffer.concat(output.stdout).toString(), stderr: Buffer.concat(output.stderr).toString() })
-    })
-    // Without this, a command that stops early would crash the script.
-    child.stdin.on('error', () => {})
-    child.stdin.end(input)
-  })
-}
-
-async function operator(args, expected) {
-  // Finishes even after Ctrl+C, because an organization can only be removed once its ID is known.
-  const options = { signal: AbortSignal.timeout(30_000), detached: true }
-  const { stdout } = await compose(['run', '--rm', '-T', 'operator', ...args], options)
-  const result = stdout.trim()
-  if (!expected.test(result)) throw new SafeError(`The operator command ${args[0]} printed something unexpected`)
-  return result
-}
-
-/** Runs SQL as the database admin, who sees every organization. */
-async function sql(text, options) {
-  const psql = ['psql', '-U', 'opspilot', '-d', 'opspilot', '-qAt', '-v', 'ON_ERROR_STOP=1', '--single-transaction']
-  const { stdout } = await compose(['exec', '-T', 'postgres', ...psql], { ...options, input: text })
-  return stdout.trim()
-}
-
-/** How many rows an organization has in each table. */
-async function countRows(organizationId, options) {
-  const counts = TABLES.map((table) => `'${table}', (select count(*) from ${table} where ${ownedBy(table, organizationId)})`)
-  return JSON.parse(await sql(`select json_build_object(${counts.join(', ')})`, options))
-}
-
-function ownedBy(table, organizationId) {
-  if (!UUID.test(organizationId)) throw new SafeError('Refusing to use an invalid organization ID')
-  return `${table === 'organizations' ? 'id' : 'organization_id'} = '${organizationId}'`
-}
-
-async function send(path, key, body) {
-  const response = await fetch(`${API}/${path}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body,
-    signal: working,
-  })
-  const text = await response.text()
-  let json
-  try {
-    json = JSON.parse(text)
-  } catch {
-    // The parser's message would repeat the text. The checks fail on the missing value.
-  }
-  return { status: response.status, text, json }
-}
 
 const secrets = new Map()
 function secret(name, value = randomBytes(16).toString('hex')) {
@@ -150,18 +60,12 @@ function metricBatch() {
   }
 }
 
-async function main(created) {
+async function main(toRemove) {
   // The containers' own clock, because the one on this computer can differ.
   const startedAt = await sql('select floor(extract(epoch from now()))')
 
-  const createOrganization = async (name) => {
-    const id = await operator(['create-organization', '--name', name], UUID)
-    created.push(id)
-    working.throwIfAborted()
-    return id
-  }
-  const sender = await createOrganization('Ingestion smoke test')
-  const bystander = await createOrganization('Ingestion smoke test, unused')
+  const sender = await createOrganization('Ingestion smoke test', toRemove)
+  const bystander = await createOrganization('Ingestion smoke test, unused', toRemove)
   const scope = ['--organization', sender, '--service', 'smoke-service', '--environment', 'smoke']
   const key = await operator(['create-credential', ...scope, '--capabilities', 'logs,metrics'], KEY)
   const keySecret = secret('the credential', KEY.exec(key)[1])
@@ -185,11 +89,10 @@ async function main(created) {
   const brokenAnswer = await send('logs', key, `{"a":${secret('a malformed body')}}`)
   check('a malformed body is refused', brokenAnswer.status === 400 && brokenAnswer.json?.error?.code === 'invalid_body')
 
-  const one = { integration_credentials: 1, service_environments: 1, services: 1, organizations: 1 }
-  const expected = { metric_samples: 1, application_logs: messages.length, ...one }
+  const one = { integration_credentials: 1, service_environments: 1, services: 1 }
+  const expected = onlyRows({ metric_samples: 1, application_logs: messages.length, ...one })
   check('the sending organization has exactly the expected rows', isDeepStrictEqual(await countRows(sender), expected))
-  const none = { ...Object.fromEntries(TABLES.map((table) => [table, 0])), organizations: 1 }
-  check('the other new organization has no rows', isDeepStrictEqual(await countRows(bystander), none))
+  check('the other new organization has no rows', isDeepStrictEqual(await countRows(bystander), onlyRows()))
   const owners = await sql(
     `select distinct organization_id from application_logs where message like '%${marker}%'
      union select distinct organization_id from metric_samples where attributes::text like '%${marker}%'`,
@@ -215,43 +118,4 @@ async function main(created) {
   }
 }
 
-/** Deletes the organizations this run created, by exact ID, and everything stored under them. */
-async function cleanUp(created) {
-  if (created.length === 0) return
-  // Every Ctrl+C is ignored from here on. The time limits below still end the script.
-  for (const name of STOP_SIGNALS) process.on(name, () => {})
-  const problems = []
-  for (const id of created) {
-    try {
-      await remove(id)
-    } catch (error) {
-      problems.push(`${id}: ${describe(error)}`)
-    }
-  }
-  check(`the test organizations are removed${problems.length ? ` (${problems.join(', ')})` : ''}`, problems.length === 0)
-}
-
-async function remove(id) {
-  // Detached, so that Ctrl+C does not reach docker either.
-  const options = { signal: AbortSignal.timeout(30_000), detached: true }
-  await sql(TABLES.map((table) => `delete from ${table} where ${ownedBy(table, id)};`).join('\n'), options)
-  const left = await countRows(id, options)
-  if (Object.values(left).some((count) => count !== 0)) throw new SafeError('some rows are left')
-}
-
-function describe(error) {
-  if (ctrlC.signal.aborted) return 'interrupted'
-  if (error instanceof SafeError) return error.message
-  return error.cause?.code ?? error.code ?? error.name
-}
-
-const created = []
-try {
-  await main(created)
-} catch (error) {
-  const hint = ctrlC.signal.aborted ? '' : '. Is the stack running? Start it with pnpm stack:up'
-  check(`the run was completed (${describe(error)})${hint}`, false)
-} finally {
-  await cleanUp(created)
-}
-process.exitCode = failures === 0 ? 0 : 1
+await run(main, { limitMs: 60_000 })
