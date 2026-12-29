@@ -1,7 +1,7 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 5, being built
-**Progress:** 4 of 15 phases done
+**Now:** Phase 6, plan not written yet
+**Progress:** 5 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
 
@@ -13,7 +13,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 2 | Tenant isolation | One organization can never see another's data | Cross-tenant tests pass using the real app database roles | 🟢 |
 | 3 | First ingestion | Accept logs and metrics safely | A batch sent with a credential is stored under the right organization, and planted secrets are nowhere in the database or app logs | 🟢 |
 | 4 | First investigation | Prove the full path with a fake AI model | One command sends telemetry, creates an incident, runs an investigation and prints a report with evidence links | 🟢 |
-| 5 | Login and roles | People sign in with the right permissions | Admin, engineer and viewer tests pass, including invites and safe password resets | 🟡 |
+| 5 | Login and roles | People sign in with the right permissions | Admin, engineer and viewer tests pass, including invites and safe password resets | 🟢 |
 | 6 | Services and incidents | Manage services, credentials and incidents by API | Full create-to-close incident flow passes, with an audit entry for each change | ⬜ |
 | 7 | Full ingestion | Handle deployments, limits, duplicates and old data | Tests pass for bad records, repeats, quotas and 14-day cleanup | ⬜ |
 | 8 | Simulator | Realistic incidents on demand | All 7 scenarios load through the public API, and no answers leak into the telemetry | ⬜ |
@@ -42,6 +42,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 2026-12-28 | 2 | 🟢 Cross-tenant tests pass as the real API and worker roles, and 9 of them fail when protection is switched off on purpose. 180 tests, lint, types and formatting pass. The Phase 1 database was upgraded in place with its data kept, and both running apps use restricted roles. Each task and the whole branch were reviewed independently; every critical and important finding is fixed. CI has still not run. |
 | 2026-12-29 | 3 | 🟢 On the running stack, a batch sent with a credential landed under the right organization, and none of 19 planted secrets was in the database, the answers or the container logs (16 of 16 checks). The leak checks fail when a secret is let through on purpose. 774 tests, lint and types pass. A flood of large batches from one organization no longer fails or blocks another's requests. Each task and the whole branch were reviewed independently; every critical and important finding is fixed. CI has still not run. |
 | 2026-12-29 | 4 | 🟢 `pnpm demo` on the running stack sends telemetry, creates an incident, investigates it with the fake model and prints a report whose evidence links to stored records (9 of 9 checks, 23 seconds, nothing left behind). It also passes after a database restart without restarting the AI engine, and its checks fail when something is broken on purpose. 1,159 tests, lint and types pass. Each task and the whole branch were reviewed independently; every critical and important finding is fixed. `main` is on GitHub since this day; the CI result has not been checked yet. |
+| 2026-12-29 | 5 | 🟢 `pnpm smoke:login` on the running stack invites and signs in people with all three roles in two organizations, checks what each may do, resets a password and refuses the reset of a person who is in both (35 of 35 checks, about 25 seconds, nothing left behind). 1,420 tests, lint and types pass, and the older smoke tests and the demo still do. Each task and the whole branch were reviewed independently; the final review's two important findings, a demotion that could be undone and logins that could slow ingestion, are fixed. |
 
 ## Phase 1 leftovers (minor)
 
@@ -98,8 +99,9 @@ The plan's own list of later work is in its last section. These came up while bu
 - Phase 6: audit entries. Until then, changes to members, invites and password resets leave none.
 - Phase 12: a list of open invites. Until then, a mistaken invite is cancelled by inviting the same email again, or by waiting 72 hours.
 - Phase 12: check the session cookie in Firefox and Safari. Chrome and Edge store it on `http://localhost` and send it back.
-- Phase 15: a login limit per network address in the reverse proxy. Today there is only the limit per email. The limit on password hashing protects ingestion, but a flood can still block logins.
+- Phase 15: a login limit per network address in the reverse proxy. Today there is only the limit per email. The limit on password hashing protects ingestion, but a flood can still block logins, invites and resets.
 - Phase 15: the reverse proxy must not log the paths of `/v1/invites/*/accept` and `/v1/password-resets/*`, because they contain tokens.
+- An invite that an admin sends at the moment of their demotion can still replace the open one for that email, and it does not work. Nobody gains access; another admin must invite again.
 - The login limit uses fixed windows, so up to 20 guesses fit around the moment when one ends. The rate over a longer time is the same.
 - Raising the cost of password hashing needs a new hash at the next login. Otherwise the time a login takes tells older accounts apart from unknown emails.
 - An invite or reset link that was refused can work again before it expires, if the reason goes away: its admin becomes an admin again, or the user leaves the other organization.
