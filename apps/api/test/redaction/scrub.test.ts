@@ -171,6 +171,11 @@ test.each([
   'create user failed: 409 conflict',
   'create database connection failed: ECONNREFUSED 10.0.0.1:5432',
   'drop database connection: idle timeout',
+  'Upload rejected, select a .csv file from your computer. Request 42 failed with status 422',
+  'Please select a .pem file from the list to continue',
+  'Could not select the .env file from /app',
+  'Unsupported runtime: select one .NET version from 6, 7 or 8',
+  'Failed to update app .env set PORT = 3',
 ])('keeps %j for the investigation', (text) => expect(scrub(text)).toBe(text))
 
 test.each([
@@ -289,11 +294,7 @@ test.each([
   `delete from [users]where name = 'hunter2'`,
   'Cookie: a="hunter2"; b=1',
   'Cookie: a="b"; c=hunter2',
-  "delete from app . users where name = 'hunter2'",
-  "select u .name from users u where name = 'hunter2'",
   '--session_id "session_id": hunter2',
-  '--token-stdin password : hunter2',
-  `--db-password pwd': hunter2`,
   'pass\u000bword=hunter2',
   'opk_abcd\u000cefghhunter2',
 ])('removes the secret behind an unusual name or character in %j', (text) =>
@@ -308,3 +309,36 @@ test('ends a cookie at an escaped closing quote', () => {
     String.raw`{\"m\":\"Cookie: [redacted:authorization]\",\"x\":1}`,
   )
 })
+
+test.each([
+  [
+    'error running "docker login --password hunter2": unauthorized',
+    'error running "docker login --password [redacted:secret]": unauthorized',
+  ],
+  [
+    'failed to run "mysql --password hunter2": "Error: cannot connect to 10.0.0.1"',
+    'failed to run "mysql --password [redacted:secret]": "Error: cannot connect to 10.0.0.1"',
+  ],
+  [
+    'error running "docker login --password hunter2": exit status 1',
+    'error running "docker login --password [redacted:secret]": exit status 1',
+  ],
+  [
+    String.raw`{"level":"error","msg":"run \"vault login --token hunter2\": timeout","code":2}`,
+    String.raw`{"level":"error","msg":"run \"vault login --token [redacted:secret]\": timeout","code":2}`,
+  ],
+  [
+    'cmd "x --token abc": {"code":125,"reason":"no route to host"} attempts=3',
+    'cmd "x --token [redacted:secret]": {"code":125,"reason":"no route to host"} attempts=3',
+  ],
+])('keeps the error after a quoted command in %j', (text, expected) => expect(scrub(text)).toBe(expected))
+
+test.each([
+  ['node server.js --jwt-secret', 'keyboardcat'],
+  ['--oauth-token-secret', 'key-3ax6xnjp29jd6fds4gc373'],
+  ['--access-token-secret', 'Key9f8a7'],
+  ['--token-auth', 'key-3ax6xn'],
+  ['--client-secret', 'keyboardcat'],
+])('removes a value that starts with "key" after %j', (flag, value) =>
+  expect(scrub(`${flag} ${value}`)).toBe(`${flag} [redacted:secret]`),
+)

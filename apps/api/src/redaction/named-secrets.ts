@@ -1,7 +1,10 @@
 import { findValue } from './secret-value.js'
 
 const KEY_KIND = 'api|access|private|secret|account|encryption|signing|master|service|shared|auth'
+// A flag ends at the space, so the next word is its value even if it starts with "key": --jwt-secret keyboardcat
+const AFTER_FLAG = String.raw`(?<=(?<![\w-])--[\w-]*)`
 const NAME = [
+  `secret(?= )${AFTER_FLAG}`, // before "secret key"
   `(?:${KEY_KIND})[ _-]?key`,
   'pass(?:word|wd|phrase|code)',
   'pwd',
@@ -21,7 +24,6 @@ const CLOSERS = String.raw`(?:\\*["'\x60\])]|%22|%27|%5d){0,3}`
 const ASSIGN = String.raw`${CLOSERS}[ \t]*(?:=>|->|:=|={1,3}|:|%3d|%3a)[ \t]*`
 // Our own replacements contain names too: `[redacted:token]`.
 const NOT_REPLACED = String.raw`(?<!\[redacted:[a-z-]{0,20})`
-const NEXT_ASSIGN = new RegExp(ASSIGN, 'iy')
 const LIST_ITEM = String.raw`["'],\s*(?=["'])`
 
 const AUTHORIZATION = new RegExp(
@@ -33,11 +35,11 @@ const AUTHORIZATION = new RegExp(
 const REST = String.raw`(?:[\w.]|-(?!>))*`
 const NAMED = new RegExp(
   // The second part is for a two-word name that starts inside the word: "token-signing key".
-  String.raw`((?:${NAME})${NOT_REPLACED}${REST}(?:(?<=${KEY_KIND}) key${REST})*)(` +
+  String.raw`((?:${NAME})${NOT_REPLACED}${REST}(?:(?<=${KEY_KIND})(?!${AFTER_FLAG}) key${REST})*)(` +
     [
       ASSIGN,
       // --password hunter2
-      String.raw`(?=[ \t])(?<=(?<![\w-])--[\w-]*)[ \t]+(?=[^\s-])`,
+      String.raw`(?=[ \t])${AFTER_FLAG}[ \t]+(?=[^\s-])`,
       // password 'hunter2'. Not for tokens and secrets: "unexpected token '<'", 'secret "payments-db" not found'.
       String.raw`(?<=pass(?:word|wd|phrase))[ \t]+(?:(?:is|was)[ \t]+)?(?=["'])`,
       // ['X-Api-Key', 'abc']
@@ -87,10 +89,6 @@ function redactValues(text: string, names: RegExp, replacement: string): string 
     if (/tokens$/i.test(name) && startsWith(COUNT, text, start)) continue
     const value = findValue(text, start, name)
     if (value.end === value.start) continue
-    // After a space, as in `--verify-token password: x`, the next word can be a name with a value of its own.
-    while (match[2].trim() === '' && startsWith(NEXT_ASSIGN, text, value.end)) {
-      value.end = findValue(text, NEXT_ASSIGN.lastIndex, '').end
-    }
     result += text.slice(copiedTo, value.start) + replacement
     copiedTo = names.lastIndex = value.end
   }

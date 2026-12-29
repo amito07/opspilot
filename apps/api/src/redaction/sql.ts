@@ -10,9 +10,8 @@ const IDENTIFIER = String.raw`(?:[\w$#@:]|[^\0-\x7f\s])+`
 // Our own replacement is not a name, or scrubbing again would also remove the words before it.
 const QUOTED = String.raw`(?!\[redacted:sql\])\\*["\x60\[][^"\x60\[\]\\\n]+\\*["\x60\]]`
 const NAME = `(?:${IDENTIFIER}|${QUOTED})`
-// A space after the dot counts only with one before it. Otherwise "update a. Then set b = 1" would match.
-const DOT = String.raw`(?:\.|${GAP}\.(?:${GAP})?)`
-const TABLE = `${NAME}(?:${DOT}${NAME}){0,3}`
+// No spaces around the dot, although SQL allows them: "select a .csv file from" is a sentence.
+const TABLE = String.raw`${NAME}(?:\.${NAME}){0,3}`
 // A quoted name needs no space after it.
 const AFTER_NAME = String.raw`(?:${GAP}|(?<=["\x60\]]))`
 const ALIAS = `(?:${GAP}(?:as${GAP})?${NAME})?`
@@ -22,7 +21,7 @@ const SELECT_LIST = [
   String.raw`\d`,
   String.raw`\\*["'\x60\[]`,
   // "one. The answer from" is a sentence, "u.name" is not.
-  String.raw`${IDENTIFIER}(?:\(|${DOT}[\w"*\x60\[\\]|(?:${GAP})?,|${GAP}(?:as|from)${WORD_END})`,
+  String.raw`${IDENTIFIER}(?:\(|\.[\w"*\x60\[\\]|(?:${GAP})?,|${GAP}(?:as|from)${WORD_END})`,
 ].join('|')
 const SELECT = pattern(
   String.raw`select${GAP}(?:(?:distinct|all|top${GAP}\(?\d{1,9}\)?)${GAP})?(?:${SELECT_LIST})`,
