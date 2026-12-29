@@ -30,6 +30,9 @@ alter table invites enable row level security;
 alter table invites force row level security;
 create policy tenant_isolation on invites
   using (organization_id = app.current_org_id());
+-- Only the operator command, which connects as the owner, makes invites without a creator.
+create policy creator_required on invites as restrictive for insert to opspilot_api
+  with check (created_by is not null);
 
 -- Without `token_hash` for reading, and without the times that decide whether an invite works for writing.
 grant select (id, organization_id, email, role, created_by, expires_at, accepted_at, replaced_at, created_at),
@@ -73,8 +76,15 @@ create function identity.lock_invite(token_hash bytea) returns public.invites
     perform set_config('app.org_id', i.organization_id::text, true)
     from public.invites i where i.token_hash = lock_invite.token_hash;
     select i.* into invite from public.invites i where i.token_hash = lock_invite.token_hash for update;
-    -- Checked in a new statement, which sees everything that happened while this one waited for the lock.
-    if not found or not identity.invite_is_usable(invite) then return null; end if;
+    if not found then return null; end if;
+
+    -- The creator keeps their rights until this acceptance ends. Nothing here waits for a lock on the organization,
+    -- which a change to a member and a new invite both take first, so none of them can form a deadlock.
+    perform from public.organization_members m
+    where m.organization_id = invite.organization_id and m.user_id = invite.created_by
+    for share;
+    -- Checked in a new statement, which sees everything that happened while the ones above waited.
+    if not identity.invite_is_usable(invite) then return null; end if;
     return invite;
   end $$;
 revoke execute on function identity.lock_invite(bytea) from public;
@@ -94,7 +104,7 @@ create function identity.join_by_invite(invite public.invites, user_id uuid) ret
 revoke execute on function identity.join_by_invite(public.invites, uuid) from public;
 
 -- Both functions return 'ok' or the error code for the client, and then they have changed nothing. They lock the
--- invite first and the account second.
+-- invite, then its creator's membership, then the account.
 create function app.accept_invite_as_new_user(token_hash bytea, name text, password_hash text, session_hash bytea)
   returns text
   language plpgsql volatile security definer set search_path = pg_catalog, pg_temp

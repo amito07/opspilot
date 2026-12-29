@@ -310,7 +310,7 @@ test('checks the link before it hashes a password', async () => {
   expect(await accountsWith(email)).toEqual([])
 })
 
-test('does not tell the admin whether the email has an account', async () => {
+test('creating an invite does not tell whether the email has an account', async () => {
   const workspace = await addWorkspace()
   const elsewhere = await addMember((await addOrganization()).id, 'viewer')
   const bodies: object[] = []
@@ -380,6 +380,21 @@ test('an invite made during an acceptance never stays open for a member', async 
   }
 })
 
+/** Waits until a query that starts like this waits for a lock. */
+async function waitUntilBlocked(start: string): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        queryAsAdmin(
+          `select 1 as found from pg_stat_activity
+           where datname = current_database() and wait_event_type = 'Lock' and starts_with(query, $1)`,
+          [start],
+        ),
+      { timeout: 3000 },
+    )
+    .toEqual([{ found: 1 }])
+}
+
 test('waits for a change to the account, and then checks the session again', async () => {
   const workspace = await addWorkspace()
   const user = await addUser()
@@ -392,18 +407,7 @@ test('waits for a change to the account, and then checks the session again', asy
     await admin.query('begin')
     await admin.query(`update identity.users set password_hash = 'newer' where id = $1`, [user.id])
     const accepting = accept(token, {}, cookie).then((response) => response)
-    await expect
-      .poll(
-        async () =>
-          (
-            await queryAsAdmin(
-              `select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'
-                 and query like '%accept_invite_as_user%' and pid <> pg_backend_pid()`,
-            )
-          ).length,
-        { timeout: 3000 },
-      )
-      .toBe(1)
+    await waitUntilBlocked('select app.accept_invite_as_user')
     await admin.query('delete from identity.sessions where user_id = $1', [user.id])
     await admin.query('commit')
     expect((await accepting).body).toEqual(errorBody('sign_in_required'))
@@ -411,6 +415,89 @@ test('waits for a change to the account, and then checks the session again', asy
     await admin.end()
   }
   expect(await membersOf(workspace.id)).toHaveLength(1)
+})
+
+test.each(['an account', 'a new person'])(
+  'the admin who made the invite cannot be demoted while %s waits to join',
+  async (who) => {
+    const workspace = await addWorkspace()
+    const creator = await addMember(workspace.id, 'admin')
+    const cookie = await signIn(http, creator.email, creator.password)
+    const [creatorRow] = await queryAsAdmin<{ id: string }>(
+      'select id from organization_members where organization_id = $1 and user_id = $2',
+      [workspace.id, creator.id],
+    )
+    const user = who === 'an account' ? await addUser() : undefined
+    const email = user?.email ?? newEmail()
+    const token = await invite({ ...workspace, cookie }, email)
+    const session = user ? await signIn(http, user.email, user.password) : ''
+
+    const admin = new Client({ connectionString: testUrls.admin })
+    await admin.connect()
+    try {
+      await admin.query('begin')
+      // Holds up the acceptance where it locks the account, or where it creates the same one.
+      await admin.query(
+        user
+          ? 'select from identity.users where email = $1 for update'
+          : `insert into identity.users (email, name, password_hash) values ($1, 'Other', 'none')`,
+        [email],
+      )
+      const accepting = accept(token, { name: 'Ada', password: PASSWORD }, session).then((response) => response)
+      await waitUntilBlocked('select app.accept_invite')
+      const demoting = http
+        .patch(`/v1/members/${creatorRow!.id}`)
+        .set('Origin', WEB_ORIGIN)
+        .set('Cookie', workspace.cookie)
+        .send({ role: 'viewer' })
+        .then((response) => response)
+      await waitUntilBlocked('update "organization_members"')
+      await admin.query('rollback')
+      expect((await accepting).status).toBe(200)
+      expect((await demoting).status).toBe(200)
+    } finally {
+      await admin.end()
+    }
+  },
+)
+
+test('refuses an invite when its admin is being demoted at that moment', async () => {
+  const workspace = await addWorkspace()
+  const user = await addUser()
+  const cookie = await signIn(http, user.email, user.password)
+  const token = await invite(workspace, user.email)
+  const admin = new Client({ connectionString: testUrls.admin })
+  await admin.connect()
+  try {
+    await admin.query('begin')
+    await admin.query(`update organization_members set role = 'viewer' where user_id = $1`, [workspace.admin.id])
+    const accepting = accept(token, {}, cookie).then((response) => response)
+    await waitUntilBlocked('select app.accept_invite_as_user')
+    await admin.query('commit')
+    expect((await accepting).body).toEqual(errorBody('invalid_link'))
+  } finally {
+    await admin.end()
+  }
+  expect(await membersOf(workspace.id)).toHaveLength(1)
+})
+
+test('the API role cannot make an invite in the name of the operator', async () => {
+  const { id, admin } = await addWorkspace()
+  const api = new Client({ connectionString: testUrls.api })
+  await api.connect()
+  try {
+    await api.query(`select set_config('app.org_id', $1, false)`, [id])
+    const insert = (createdBy: string | null) =>
+      api.query(
+        `insert into invites (organization_id, email, role, token_hash, created_by)
+         values ($1, $2, 'admin', sha256(uuidv7()::text::bytea), $3)`,
+        [id, newEmail(), createdBy],
+      )
+    await expect(insert(null)).rejects.toMatchObject({ code: '42501' })
+    await insert(admin.id)
+  } finally {
+    await api.end()
+  }
 })
 
 test('stores only the hash, which the API role cannot read', async () => {
