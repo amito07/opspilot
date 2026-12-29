@@ -40,6 +40,7 @@
 - **A new invite for the same email replaces the open one.** That is also how a mistaken invite is cancelled until there is a screen for it.
 - **Links die with their creator's rights.** Accepting an invite or using a reset checks that the admin who issued it is still an admin there.
 - **Emails are not proven.** OpsPilot sends no email, so the first person to use an invite owns the account. Email delivery is already required before outside customers.
+- **An admin can find out whether an email has an account.** Creating an invite does not tell, but the admin holds the link, and opening it asks an existing account to sign in. Only sending the link to the invited address closes this, so it waits for email delivery.
 - **Audit entries arrive in Phase 6**, which must also cover the member, invite, reset and organization changes built here.
 
 ## API
@@ -253,7 +254,7 @@ test('works once, also when used 10 times at the same moment', ...)
 test('refuses an invite that is 72 hours old, replaced, or from someone who is no longer an admin', ...)
 test('two organizations invite the same new email at once: one account, no password overwritten', ...)
 test('checks the link before it hashes a password', ...)
-test('does not tell the admin whether the email has an account', ...)
+test('creating an invite does not tell whether the email has an account', ...)
 
 // operator.test.ts
 test('invite-admin gives a token that makes the first admin', ...)
