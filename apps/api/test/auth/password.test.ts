@@ -14,6 +14,19 @@ test('accepts the right password and refuses any other', async () => {
   }
 })
 
+test('accepts a password however its letters are encoded', async () => {
+  // Keyboards and systems differ: one letter can be one character, or a base letter with marks.
+  for (const typed of ['cr\u00e8me br\u00fbl\u00e9e', '\ud55c'.repeat(128)]) {
+    const [composed, decomposed] = [typed.normalize('NFC'), typed.normalize('NFD')]
+    expect(composed).not.toBe(decomposed)
+    expect(await verifyPassword(decomposed, await hashPassword(composed))).toBe(true)
+    expect(await verifyPassword(composed, await hashPassword(decomposed))).toBe(true)
+    expect(() => readPassword(decomposed)).not.toThrow()
+  }
+  // 11 letters, although they take 22 characters when decomposed.
+  expect(() => readPassword('\u00e9'.repeat(11).normalize('NFD'))).toThrow()
+})
+
 test('gives two different hashes for the same password', async () => {
   expect(await hashPassword(PASSWORD)).not.toBe(await hashPassword(PASSWORD))
 })

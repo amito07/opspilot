@@ -2,7 +2,7 @@ import type { ServerResponse } from 'node:http'
 import { Body, Controller, Get, HttpCode, NotFoundException, Post, Req, Res } from '@nestjs/common'
 import { ApiError } from '../http/api-error.js'
 import { readBody, readEmail, readId } from '../http/input.js'
-import { Access, type SessionRequest } from './access.guard.js'
+import { Access, type PublicRequest, type SessionRequest } from './access.guard.js'
 import { LoginService } from './login.service.js'
 import { clearSessionCookie, SessionStore, setSessionCookie } from './session.js'
 
@@ -16,7 +16,11 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   @Access('public')
-  async login(@Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+  async login(
+    @Req() { sessionHash }: PublicRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: ServerResponse,
+  ) {
     const fields = readBody(body, ['email', 'password'])
     const email = readEmail(fields.email)
 
@@ -27,6 +31,8 @@ export class AuthController {
     }
     const token = await this.logins.logIn(email, fields.password)
     if (!token) throw new ApiError(401, 'invalid_login', 'The email or password is wrong')
+    // The browser forgets that session's cookie now, so nobody could end it later.
+    if (sessionHash) await this.sessions.end(sessionHash)
     setSessionCookie(response, token)
     return {}
   }

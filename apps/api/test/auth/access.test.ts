@@ -1,4 +1,4 @@
-import { type CanActivate, Controller, Get, Post, Req, type Type } from '@nestjs/common'
+import { type CanActivate, Controller, Get, Post, Req, RequestMethod, type Type } from '@nestjs/common'
 import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js'
 import { MetadataScanner, ModulesContainer, Reflector } from '@nestjs/core'
 import type { NestExpressApplication } from '@nestjs/platform-express'
@@ -139,7 +139,7 @@ test('every real route declares its access, and credential routes use Credential
         const targets: [() => unknown, Type<unknown>] = [prototype[name]!, controller]
         const path = Reflect.getMetadata(PATH_METADATA, targets[0]) as string | undefined
         if (path === undefined) continue
-        const method = Reflect.getMetadata(METHOD_METADATA, targets[0]) === 0 ? 'GET' : 'POST'
+        const method = RequestMethod[Reflect.getMetadata(METHOD_METADATA, targets[0]) as RequestMethod]
         const prefix = Reflect.getMetadata(PATH_METADATA, controller) as string
         const route = `${method} ${prefix.replace(/\/$/, '')}/${path}`
         found[route] = reflector.getAllAndOverride(Access, targets)

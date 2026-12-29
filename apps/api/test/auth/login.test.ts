@@ -202,6 +202,20 @@ test('the old cookie is refused after logout', async () => {
   await me(kept).expect(200)
 })
 
+test('a new login ends the session it replaces, a failed one does not', async () => {
+  const [first, second] = [await addUser(), await addUser()]
+  const replaced = await signIn(http, first.email, first.password)
+  const other = await signIn(http, first.email, first.password)
+  await post('login', { email: second.email, password: 'wrong password' }, replaced).expect(401)
+  await me(replaced).expect(200)
+
+  const response = await post('login', { email: second.email, password: second.password }, replaced).expect(200)
+  expect((await me(replaced).expect(401)).body).toEqual(NOT_SIGNED_IN)
+  await me(other).expect(200)
+  const current = await me(response.get('Set-Cookie')![0]!.split(';')[0]!).expect(200)
+  expect(current.body).toMatchObject({ user: publicFields(second) })
+})
+
 test('finds its cookie among others, and refuses malformed ones', async () => {
   const user = await addUser()
   const cookie = await signIn(http, user.email, user.password)
