@@ -1,5 +1,7 @@
 // At least 14 digits, with single spaces or dashes between them.
 const DIGIT_RUN = /\d(?:[ -]?\d){13,}/
+// Payment cards start with 2 to 6. Nanosecond timestamps start with 1.
+const FIRST_DIGIT = /^[2-6]/
 // Decimals such as 0.30000000000000004 are matched first, only to step over them.
 const DECIMAL_OR_RUN = new RegExp(`\\d\\.\\d+|(${DIGIT_RUN.source})`, 'g')
 
@@ -29,7 +31,7 @@ function findCardEnd(groups: RegExpExecArray[], start: number): number {
   for (const group of groups.slice(start, start + 19)) {
     digits += group[0]
     if (digits.length > 19) break
-    if (digits.length >= 14 && passesLuhn(digits)) end = group.index + group[0].length
+    if (digits.length >= 14 && FIRST_DIGIT.test(digits) && passesLuhn(digits)) end = group.index + group[0].length
     // Short groups at the front are separate small numbers, not part of a card number.
     if (group[0].length < 3) break
   }

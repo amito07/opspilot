@@ -35,7 +35,7 @@ const ROOTED = new RegExp(
   String.raw`(?<=^|[\s"'\x60(=[,:>{|])(\\{0,3}\/(?!\\{0,3}\/)(?:[^\s"?#\\]|\\+\/)*)(?:[?#]${QUERY})?`,
   'gi',
 )
-const ANY_QUERY = new RegExp(String.raw`(?:\?|%3f)(?=[^\s"'&=?%]{1,100}(?:=|%3d))${QUERY}`, 'gi')
+const ANY_QUERY = new RegExp(String.raw`(?:\?|%3f)(?=(?:[^\s"'&=?%\\]|\\{1,4}u[0-9a-f]{4}){1,100}(?:=|%3d))${QUERY}`, 'gi')
 
 /** Drops credentials, query and fragment, and replaces IDs in the path with `{id}`. */
 export function redactUrls(text: string): string {
@@ -61,7 +61,8 @@ const FILE_NAME = /\.[a-z]{1,5}$/i
 // The line and column in "index.js:10:5" are not IDs.
 const FILE_POSITION = /\.[a-z]{1,5}:(?:\d+:)?$/i
 
-function replaceIds(path: string, keep?: RegExp): string {
+/** `keep` lists segments that stay even when they look like IDs. */
+export function replaceIds(path: string, keep?: RegExp): string {
   return path.replace(SEGMENT, (segment, offset: number) => {
     if (!ID.test(segment) || keep?.test(segment)) return segment
     return FILE_POSITION.test(path.slice(Math.max(0, offset - 20), offset)) ? segment : '{id}'

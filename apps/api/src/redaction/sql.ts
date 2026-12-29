@@ -1,24 +1,55 @@
+// "select", "update" and "from" are also English, so a statement must have the shape of SQL, not only its words.
+
 // In JSON or a URL, the character before a word can belong to an escaped line break or space.
-const WORD_START = String.raw`(?:(?<![a-z0-9_])|(?<=\\[nrt]|%20|%0a|%09))`
+const WORD_START = String.raw`(?:(?<![A-Za-z0-9_])|(?<=\\[nrt]|%20|%0[aA]|%09))`
+const WORD_END = '(?![A-Za-z0-9_])'
 const GAP = String.raw`(?:\s|\+|\\[nrt]|%20|%0a|%09|/\*[^*]{0,100}\*/)+`
 
-const SELECT = pattern(String.raw`select(?![a-z0-9_])`)
-const FROM = pattern(String.raw`from(?![a-z0-9_])`)
-const UPDATE = pattern(String.raw`update(?![a-z0-9_])`)
-const SET = pattern(String.raw`set(?![a-z0-9_])`)
-// These say enough on their own.
-const OTHER = pattern(
-  [
-    `(?:insert|replace|merge)${GAP}into`,
-    `delete${GAP}from`,
-    `(?:create|alter|drop|truncate)${GAP}(?:table|user|role|database)`,
-    `select${GAP}(?:\\*|\\d|'|[\\w.]{1,100}\\()`,
-  ].join('|'),
+const IDENTIFIER = String.raw`[\w$#@:\u0080-\uffff]{1,128}`
+// Our own replacement is not a name, or scrubbing again would also remove the words before it.
+const QUOTED = String.raw`(?!\[redacted:sql\])\\{0,7}["\x60\[][^"\x60\[\]\\\n]{1,128}\\{0,7}["\x60\]]`
+const NAME = `(?:${IDENTIFIER}|${QUOTED})`
+const TABLE = String.raw`${NAME}(?:\.${NAME}){0,3}`
+const ALIAS = `(?:${GAP}(?:as${GAP})?${NAME})?`
+
+const SELECT_LIST = [
+  String.raw`\*`,
+  String.raw`\d`,
+  String.raw`\\{0,7}["'\x60\[]`,
+  // "one. The answer from" is a sentence, "u.name" is not.
+  String.raw`${IDENTIFIER}(?:\(|\.[\w"*\x60\[\\]|(?:${GAP})?,|${GAP}(?:as|from)${WORD_END})`,
+].join('|')
+const SELECT = pattern(
+  String.raw`select${GAP}(?:(?:distinct|all|top${GAP}\(?\d{1,9}\)?)${GAP})?(?:${SELECT_LIST})`,
 )
+const FROM = pattern(`from${WORD_END}`)
+const UPPER_SELECT = new RegExp(`${WORD_START}SELECT${WORD_END}`)
+const UPPER_FROM = new RegExp(`${WORD_START}FROM${WORD_END}`)
+
+const OTHER = [
+  pattern(
+    `update${GAP}(?:(?:only|ignore|low_priority)${GAP}){0,2}${TABLE}${ALIAS}${GAP}set${GAP}${TABLE}(?:${GAP})?(?:=|%3d)`,
+  ),
+  pattern(
+    `(?:insert|replace)${GAP}(?:(?:or${GAP}[a-z]{1,10}|ignore|low_priority|high_priority|delayed)${GAP}){0,2}into${GAP}` +
+      String.raw`${TABLE}(?:${GAP}as${GAP}${NAME})?(?:(?:${GAP})?\(|${GAP}(?:values|select|default|set)${WORD_END})`,
+  ),
+  pattern(
+    `delete${GAP}from${GAP}(?:only${GAP})?${TABLE}${ALIAS}` +
+      String.raw`(?:${GAP}(?:where|using|returning)${WORD_END}|\s*(?:;|$))`,
+  ),
+  pattern(String.raw`merge${GAP}into${GAP}${TABLE}${ALIAS}${GAP}using(?:${GAP})?\(`),
+  // A call needs no FROM: SELECT set_config('app.user', 'x').
+  new RegExp(String.raw`${WORD_START}SELECT\s+(?:'|[\w.]{1,128}\()`),
+]
 
 /** Removes everything from the first statement on, because its end cannot be found reliably. */
 export function redactSql(text: string): string {
-  const starts = [pairStart(text, SELECT, FROM), pairStart(text, UPDATE, SET), text.search(OTHER)]
+  const starts = [
+    pairStart(text, UPPER_SELECT, UPPER_FROM),
+    pairStart(text, SELECT, FROM),
+    ...OTHER.map((statement) => text.search(statement)),
+  ]
   const found = starts.filter((start) => start >= 0)
   return found.length > 0 ? `${text.slice(0, Math.min(...found))}[redacted:sql]` : text
 }

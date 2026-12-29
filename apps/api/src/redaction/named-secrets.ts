@@ -10,6 +10,8 @@ const NAME = [
   '(?:api|access|private|secret|account|encryption|signing|master|service|shared|auth)[ _-]?key',
   '(?:j|php)?sess(?:ion)?[_-]?id',
   '(?<![a-z])(?:db_?)?pass(?![a-z])',
+  // smtpPass, but not bypass
+  '(?-i:(?<=[a-z0-9])Pass(?![a-z]))',
   '(?<![a-z])(?:otp|cvv2?|cvc|ssn|pin)(?![a-z])',
 ].join('|')
 
@@ -25,13 +27,13 @@ const AUTHORIZATION = new RegExp(
   'gi',
 )
 const NAMED = new RegExp(
-  String.raw`((?:${NAME})${NOT_REPLACED}[\w.-]{0,64})(?:` +
+  String.raw`((?:${NAME})${NOT_REPLACED}[\w.-]{0,64})(?![\w.]|-(?!>))(?:` +
     [
       ASSIGN,
       // --password hunter2
       String.raw`(?=[ \t])(?<=(?<![\w-])--[\w-]{0,99})[ \t]{1,20}(?=[^\s-])`,
-      // password 'hunter2'. Not for tokens: parsers complain about an "unexpected token '<'".
-      String.raw`(?<=pass(?:word|wd|phrase)|secret)[ \t]{1,5}(?:(?:is|was)[ \t]{1,5})?(?=["'])`,
+      // password 'hunter2'. Not for tokens and secrets: "unexpected token '<'", 'secret "payments-db" not found'.
+      String.raw`(?<=pass(?:word|wd|phrase))[ \t]{1,5}(?:(?:is|was)[ \t]{1,5})?(?=["'])`,
       // ['X-Api-Key', 'abc']
       String.raw`(?<=["']x-[\w-]{0,99})${LIST_ITEM}`,
     ].join('|') +
@@ -46,8 +48,8 @@ const XML = new RegExp(
 
 // `Bearer x` without a header name. The words are those that follow in plain sentences and in challenges.
 const BEARER =
-  /(?<![a-z])(bearer(?:[ \t]|%20|\+){1,5})(?!(?:tokens?|auth\w{0,20}|scheme|realm|header|credentials?|format|error|scope|is|was|not|or|and|in|for|from|missing|invalid|expired|required)(?![\w.~+/-]))[\w.~+/=-]+/gi
-const BASIC = /(?<![A-Za-z])([Bb]asic(?:[ \t]|%20|\+){1,5})(?![A-Z]?[a-z]+(?![\w~+/=]))[\w~+/=-]+/g
+  /(?<![a-z])(bearer(?:[ \t]|%20|\+)+)(?!(?:tokens?|auth\w{0,20}|scheme|realm|header|credentials?|format|error|scope|is|was|not|or|and|in|for|from|missing|invalid|expired|required)(?![\w.~+/-]))[\w.~/=-][\w.~+/=-]*/gi
+const BASIC = /(?<![A-Za-z])([Bb]asic(?:[ \t]|%20|\+)+)(?![A-Z]?[a-z]+(?![\w~+/=]))[\w~/=-][\w~+/=-]*/g
 
 export function redactAuthorization(text: string): string {
   return redactValues(text, AUTHORIZATION, '[redacted:authorization]')
@@ -78,7 +80,7 @@ function redactValues(text: string, names: RegExp, replacement: string): string 
     const name = match[1] ?? ''
     if (HARMLESS_NAME.test(name) || startsWith(HARMLESS_VALUE, text, start)) continue
     if (/tokens$/i.test(name) && startsWith(COUNT, text, start)) continue
-    const value = findValue(text, start, /cookie$/i.test(name))
+    const value = findValue(text, start, name)
     if (value.end === value.start) continue
     result += text.slice(copiedTo, value.start) + replacement
     copiedTo = names.lastIndex = value.end

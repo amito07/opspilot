@@ -26,6 +26,12 @@ test('replaces IDs and drops the query in url.path', () => {
   expect(filterAttributes({ 'url.path': '/users/8412?t=x' })).toEqual({ 'url.path': '/users/{id}' })
 })
 
+test('replaces IDs that look like a file name in url.path', () => {
+  expect(filterAttributes({ 'url.path': '/invite/0123456789abcdefplanted.json' })).toEqual({
+    'url.path': '/invite/{id}',
+  })
+})
+
 test('drops listed attributes holding an object, array or null', () => {
   expect(filterAttributes({ 'http.route': { a: 1 }, 'error.type': ['x'], 'host.name': null })).toEqual({})
 })

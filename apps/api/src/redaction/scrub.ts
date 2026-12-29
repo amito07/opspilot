@@ -1,4 +1,5 @@
 import { redactCardNumbers } from './card-numbers.js'
+import { removeInvisible } from './invisible.js'
 import { redactAuthorization, redactNamedSecrets } from './named-secrets.js'
 import { redactSql } from './sql.js'
 import { redactConnectionStrings, redactUrls } from './urls.js'
@@ -16,12 +17,13 @@ export function scrub(text: string): string {
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     const before = result
     for (const step of STEPS) result = step(result)
-    if (result === before) break
+    if (result === before) return result
   }
-  return result
+  return '[redacted:unstable]'
 }
 
-// Two are usual: one that changes the text, and one that finds nothing more.
+// Two are usual: one that changes the text, and one that finds nothing more. Only a text built to hide
+// something needs more than this, so none of it is kept.
 const MAX_PASSES = 4
 
 // The order matters. Later patterns would cut the earlier ones into pieces they no longer recognize.
@@ -38,16 +40,6 @@ const STEPS = [
   redactCardNumbers,
   redactSql,
 ]
-
-// Terminal colors, as raw characters or as JSON escapes: "password\u001b[0m=x".
-// eslint-disable-next-line no-control-regex
-const COLOR = /(?:\u001b|\\u001b|\\x1b)\[[\d;]{0,20}[a-z]/gi
-const INVISIBLE = /(?![\t\n])[\p{Cc}\p{Cf}]/gu
-
-/** Also makes the text storable: Postgres refuses NUL and half of a surrogate pair. */
-function removeInvisible(text: string): string {
-  return text.toWellFormed().replace(COLOR, '').replace(INVISIBLE, '')
-}
 
 // A key that was cut off has no END line. Then everything after BEGIN goes.
 const PRIVATE_KEY =

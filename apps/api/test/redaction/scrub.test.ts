@@ -64,6 +64,17 @@ const SHAPES = [
   'Host: x\nCookie: a=planted; b=planted\nAccept: */*',
   'AUTHORIZATION: bEaReR planted',
   'Authorization: Digest username="planted", response="planted"\nHost: x',
+  'Authorization: SSWS 00planted',
+  'Authorization: Splunk 8a7b6c5d-planted',
+  'Authorization: Bot MTk4planted.Cl2F',
+  'Authorization: GenieKey planted-1',
+  'Authorization: SharedKey acct:planted=',
+  'Authorization: Bearer "planted"',
+  'Authorization: Custom id="a b", mac="planted"',
+  'headers={Authorization=SSWS 00planted, Accept=*/*}',
+  // Passwords in camelCase names
+  '{"smtpPass":"planted"}',
+  'userPass: planted',
   // URLs
   'user=bob&password=planted&action=login',
   'user%5Bpassword%5D%3Dplanted',
@@ -84,12 +95,28 @@ const SHAPES = [
   String.raw`{"query":"SELECT\n  id\nFROM users WHERE name = 'planted'"}`,
   "select+*+from+users+where+name='planted'",
   "SELECT set_config('app.user', 'planted')",
+  "select distinct name from users where name = 'planted'",
+  "select top 5 u.name from users u where name = 'planted'",
+  "select count(*) as total from users where name = 'planted'",
+  "Select id as key from users where name = 'planted'",
+  String.raw`{"query":"select \"name\" from \"users\" where \"name\" = 'planted'"}`,
+  "SELECT CASE WHEN name = 'planted' THEN 1 END FROM users",
+  "update only app.users as u set name = 'planted'",
+  'update "app"."users" set "name" = \'planted\'',
+  String.raw`{"query":"update users\nset name='planted'"}`,
+  "insert ignore into users (name) values ('planted')",
+  "insert or replace into users values ('planted')",
+  "INSERT/* x */INTO `users` SET name = 'planted'",
+  "insert into users select 'planted'",
+  "delete from app.users u where u.name = 'planted'",
+  "delete from users using teams where name = 'planted'",
 ]
 
 test.each(SHAPES)('removes the secret from %j', (text) => expect(scrub(text)).not.toContain('planted'))
 
 test('removes every secret when two shapes share one text', () => {
   for (const first of SHAPES) {
+    if (first.includes('cut off')) continue // its open quote may end inside the second text
     for (const second of SHAPES) {
       const text = `${first}\n${second}`
       const scrubbed = scrub(text)
@@ -129,6 +156,20 @@ test.each([
   'took 0.30000000000000004 ms at 2026-12-29T10:11:12.123Z',
   '1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16',
   'trace 0193f0c2-7f4e-7c1a-9d55-0a1b2c3d4e5f',
+  'ts=1767000000123456785',
+  'bypass: true, compass=north',
+  'MountVolume.SetUp failed for volume "x" : secret "payments-db" not found',
+  `couldn't find key DB_URL in Secret "prod/payments-db"`,
+  'Error: failed to update order 42: connect ETIMEDOUT 10.0.0.5:5432\n    at Map.set (/app/cache.js:10:5)\n    at OrderService.save (/app/orders.js:20:3)',
+  'Deployment update started: image set to v2.3.1, rollout failed on pod api-7f9',
+  'update-service: replica set scaled to 0',
+  'Error: could not select a healthy backend\nCaused by: ECONNRESET from 10.0.0.7:8080',
+  'please select a plan from the list',
+  'please select one. The answer from the server was empty',
+  'failed to insert into queue: full',
+  'create user failed: 409 conflict',
+  'create database connection failed: ECONNREFUSED 10.0.0.1:5432',
+  'drop database connection: idle timeout',
 ])('keeps %j for the investigation', (text) => expect(scrub(text)).toBe(text))
 
 test.each([
@@ -144,9 +185,45 @@ test.each([
   ['cookie: ', 'a=b;'],
   ['insert ', '/* '],
   ['a@', 'b.'],
+  ['', 'cookie:[a= '],
+  ['', '{cookie: (1[=4111 '],
 ])('stays fast on %j followed by many %j', (start, piece) => {
   const text = (start + piece.repeat(16_000)).slice(0, 16_000)
   const started = performance.now()
   for (let i = 0; i < 64; i++) scrub(text)
   expect(performance.now() - started).toBeLessThan(1000)
+})
+
+test.each(['cookie:[a= ', '{cookie: (1[=4111 ', 'authorization: (a ', 'password=[', 'select a, ', 'delete from a '])(
+  'takes time in proportion to the length of many %j',
+  (piece) => {
+    const fastest = (length: number) => {
+      const text = piece.repeat(length).slice(0, length)
+      const times = Array.from({ length: 15 }, () => {
+        const started = performance.now()
+        scrub(text)
+        return performance.now() - started
+      })
+      return Math.min(...times)
+    }
+    // Four times the length takes 4 times as long when linear, and 16 times when quadratic.
+    expect(fastest(64_000)).toBeLessThan(fastest(16_000) * 8 + 30)
+  },
+)
+
+test('reaches a stable result however deep a text is nested', () => {
+  const nestings = [
+    `pass${String.raw`\u001b[`.repeat(7)}${'0m'.repeat(7)}word=hunter2`,
+    `pass${String.raw`\u001b[`.repeat(500)}${'0m'.repeat(500)}word=hunter2`,
+    String.raw`${'?'.repeat(50)}a\b=x`,
+    `Bearer ${'+'.repeat(50)}hunter2`,
+    `${'delete from "'.repeat(20)}insert into a values (hunter2)`,
+    String.raw`${'?a'.repeat(50)}\b=x`,
+  ]
+  for (const text of nestings) {
+    expect(scrub(scrub(text))).toBe(scrub(text))
+    expect(scrub(text)).not.toContain('hunter2')
+  }
+  expect(scrub(nestings[0] ?? '')).toBe('password=[redacted:secret]')
+  expect(scrub(nestings[1] ?? '')).toBe('password=[redacted:secret]')
 })
