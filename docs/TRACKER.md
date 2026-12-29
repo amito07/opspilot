@@ -1,6 +1,6 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 3, plan not written yet
+**Now:** Phase 3, plan written and waiting for approval
 **Progress:** 2 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
@@ -51,7 +51,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 
 None of these exposes another organization's data today.
 
-- Phase 3: add the `no-floating-promises` lint rule before feature code uses `TenantDatabase.run`, and revisit the 1-second query timeout for batch inserts.
+- Phase 3: revisit the 1-second query timeout for batch inserts (in the Phase 3 plan). The `no-floating-promises` lint rule turned out to be on already.
 - Phase 4: the worker's connection pool must discard a connection that is closed or not idle. Document that `pipeline()` cannot be opened around `tenant_transaction`.
 - Isolation tests: handle a `delete` grant on a table with child rows. Also report `CREATE` on a schema, unenforced foreign keys, `*_id` columns without a foreign key, and every kind of role membership.
 - Setup: print a reason when the database host is unreachable, reset role memberships, and stop app roles from being able to hold the setup lock. Test a password change and the failed-migration message.
@@ -64,5 +64,6 @@ None of these exposes another organization's data today.
 - Design: `docs/superpowers/specs/2026-12-27-opspilot-mvp-design.md`
 - Phase 1 plan: `docs/superpowers/plans/2026-12-27-phase-01-project-skeleton.md`
 - Phase 2 plan: `docs/superpowers/plans/2026-12-28-phase-02-tenant-isolation.md`
+- Phase 3 plan: `docs/superpowers/plans/2026-12-29-phase-03-first-ingestion.md`
 
 Each later phase gets its own detailed plan when the one before it is 🟢.
