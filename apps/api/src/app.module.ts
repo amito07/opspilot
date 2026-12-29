@@ -6,13 +6,19 @@ import { DatabaseModule } from './database/database.module.js'
 import { HealthController } from './health/health.controller.js'
 import { ErrorFilter } from './http/error.filter.js'
 import { IngestionModule } from './ingestion/ingestion.module.js'
+import { MembersModule } from './members/members.module.js'
 
 @Module({})
 export class AppModule {
   static register(config: AppConfig): DynamicModule {
     return {
       module: AppModule,
-      imports: [DatabaseModule.register(config.databaseUrl), AuthModule.register(config.webOrigin), IngestionModule],
+      imports: [
+        DatabaseModule.register(config.databaseUrl),
+        AuthModule.register(config.webOrigin),
+        MembersModule,
+        IngestionModule,
+      ],
       controllers: [HealthController],
       providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],
     }

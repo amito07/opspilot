@@ -1,7 +1,7 @@
 import { NotFoundException } from '@nestjs/common'
 import { expect, test } from 'vitest'
 import { ApiError } from '../../src/http/api-error.js'
-import { readBody, readEmail, readId } from '../../src/http/input.js'
+import { readBody, readEmail, readId, readName } from '../../src/http/input.js'
 
 function errorOf(read: () => unknown): unknown {
   try {
@@ -66,4 +66,27 @@ test('answers an ID that cannot exist as not found, and one that is no text as i
   expect(readId(id, 'memberId')).toBe(id)
   expect(() => readId(`${id}0`, 'memberId')).toThrow(NotFoundException)
   expect(errorOf(() => readId(undefined, 'memberId'))).toMatchObject({ error: { details: { field: 'memberId' } } })
+})
+
+test('reads a name, without the spaces around it', () => {
+  expect(readName(' \u00a0Zoe\u0308 O\u2019Neil \n', 'name', 80)).toBe('Zo\u00eb O\u2019Neil')
+  // One character to the person who types it, but two units.
+  expect(readName('😀'.repeat(80), 'name', 80)).toBe('😀'.repeat(80))
+})
+
+test.each([
+  undefined,
+  ['planted'],
+  '',
+  ' \u00a0 ',
+  '\u200b\u2800',
+  'x'.repeat(81),
+  'planted\0',
+  'planted\nname',
+  'planted\u202ename',
+  'planted\ud800',
+])('refuses a name that is empty, too long or not plain text (%#)', (value) => {
+  const error = errorOf(() => readName(value, 'name', 80))
+  expect(error).toMatchObject({ error: { code: 'invalid_request', details: { field: 'name' } } })
+  expect(JSON.stringify(error)).not.toContain('planted')
 })

@@ -48,7 +48,7 @@ Accounts, sessions and login attempts belong to no organization. They live in th
 
 The API reaches this data only through `security definer` functions in `app`. Copy one from [0006_accounts.sql](0006_accounts.sql). Each has a fixed `search_path`, is revoked from `public`, returns only what its caller needs, and is a reviewed exception like each policy.
 
-Two tenant tables, `organizations` and `organization_members`, have an extra `select` policy that lets the owner read every organization. For them:
+Three tenant tables, `organizations`, `organization_members` and `invites`, have an extra `select` policy that lets the owner read every organization. For them:
 
 - Every query that runs as the owner must filter by organization itself. This covers `security definer` functions, migrations and the operator command.
 - Writes keep the tenant policy. A function that writes to a tenant table first sets `app.org_id`, from a row it found and never from an argument it has not checked.

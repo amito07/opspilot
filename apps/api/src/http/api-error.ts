@@ -4,5 +4,7 @@ import { HttpException } from '@nestjs/common'
 export class ApiError extends HttpException {
   constructor(status: number, code: string, message: string, details?: Record<string, unknown>) {
     super({ error: { code, message, details } }, status)
+    // Otherwise it is only the name of the class. The operator command prints it.
+    this.message = message
   }
 }

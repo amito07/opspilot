@@ -7,6 +7,11 @@ const MAX_EMAIL_LENGTH = 254
 // different emails would look the same.
 const EMAIL = /^[^@\s\p{C}\p{DI}\u2800]+@[^@\s\p{C}\p{DI}\u2800]+$/u
 
+const VISIBLE = /[^\s\p{C}\p{DI}\u2800]/u
+// Control characters, line breaks, half of a pair, and the characters that change the text direction, which could
+// make a name look like another. Other undrawn characters stay, because some languages and emoji need them.
+const NOT_IN_A_NAME = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u
+
 /** The error for one field. `rule` completes the sentence, and must not contain input. */
 export function invalidField(field: string, rule: string): ApiError {
   return new ApiError(400, 'invalid_request', `${field} ${rule}`, { field })
@@ -33,6 +38,16 @@ export function readEmail(value: unknown): string {
     if (email.length <= MAX_EMAIL_LENGTH && EMAIL.test(email)) return email
   }
   throw invalidField('email', 'must be an email address')
+}
+
+/** A name of 1 to `maxLength` characters, without the spaces around it. */
+export function readName(value: unknown, field: string, maxLength: number): string {
+  // The length comes first, so that the other steps only handle small input. A character takes at most four units.
+  if (typeof value === 'string' && value.length <= maxLength * 4) {
+    const name = value.trim().normalize('NFC')
+    if (Array.from(name).length <= maxLength && VISIBLE.test(name) && !NOT_IN_A_NAME.test(name)) return name
+  }
+  throw invalidField(field, `must have 1 to ${maxLength} characters, all on one line`)
 }
 
 /** An ID to look up. A malformed one cannot exist, so it gets the same answer as an unknown one. */

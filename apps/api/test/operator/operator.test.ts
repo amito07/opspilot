@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Client, Pool } from 'pg'
 import type { Insertable, Selectable } from 'kysely'
 import { afterAll, beforeAll, describe, expect, expectTypeOf, test, vi } from 'vitest'
+import { hashToken } from '../../src/auth/token.js'
 import { createKey, parseKey } from '../../src/credentials/credential-key.js'
 import type { IntegrationCredentialsTable } from '../../src/database/schema.js'
 import { TenantDatabase } from '../../src/database/tenant-database.js'
@@ -291,6 +292,56 @@ describe('the operator command', () => {
     await setStatus(id, 'failed', 'timeout')
     for (const args of [show, [...show, '--wait']]) {
       await expect(main(args, env)).rejects.toThrow('The investigation failed because it took too long.')
+    }
+  })
+
+  test('invite-admin gives a token that makes the first admin', async () => {
+    const organizationId = await main(['create-organization', '--name', 'Acme'], env)
+    // Another organization's open invite for the same email must stay as it is.
+    const otherId = await main(['create-organization', '--name', 'Other'], env)
+    const email = `${randomName()}@example.com`
+    const invite = (organization: string) => main(['invite-admin', '--organization', organization, '--email', email], env)
+    const other = await invite(otherId)
+    const replaced = await invite(organizationId)
+    const token = await invite(organizationId)
+    expect(token).toMatch(/^[\w-]{43}$/)
+
+    const accept = async (link: string) => {
+      const { rows } = await api.query<{ result: string }>(
+        `select app.accept_invite_as_new_user($1, 'Ada', 'hash', sha256(uuidv7()::text::bytea)) as result`,
+        [hashToken(link)],
+      )
+      return rows[0]!.result
+    }
+    expect(await accept(replaced)).toBe('invalid_link')
+    expect(await accept(token)).toBe('ok')
+    const { rows } = await admin.query(
+      `select u.email, m.role from organization_members m join identity.users u on u.id = m.user_id
+       where m.organization_id = $1`,
+      [organizationId],
+    )
+    expect(rows).toEqual([{ email, role: 'admin' }])
+    expect(await accept(other)).toBe('sign_in_required')
+
+    const error: unknown = await invite(organizationId).catch((reason: unknown) => reason)
+    expect(describeFailure(error)).toBe('That email already belongs to a member')
+  })
+
+  test('invite-admin refuses an unknown organization, and never repeats a wrong argument', async () => {
+    const invite = (organization: string, email: string, ...rest: string[]) =>
+      ['invite-admin', '--organization', organization, '--email', email, ...rest]
+    await expect(main(invite(randomUUID(), 'ada@example.com'), env)).rejects.toThrow('No organization has that ID')
+
+    const wrong: [string[], string][] = [
+      [invite('planted', 'ada@example.com'), 'A valid organization ID is required'],
+      [invite(randomUUID(), 'planted'), 'email must be an email address'],
+      [invite(randomUUID(), 'ada@example.com', 'planted'), 'Unexpected argument'],
+      [invite(randomUUID(), 'ada@example.com', '--planted'), 'invite-admin accepts --organization, --email'],
+    ]
+    for (const [args, message] of wrong) {
+      const error: unknown = await main(args, unreachable).catch((reason: unknown) => reason)
+      expect(describeFailure(error)).toContain(message)
+      expect(describeFailure(error)).not.toContain('planted')
     }
   })
 

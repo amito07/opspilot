@@ -40,6 +40,20 @@ export const fixtures: Record<string, Fixture> = {
     bulkChange: () => ({ role: 'admin' }),
     grants: { opspilot_api: ['select', 'update', 'delete'], opspilot_worker: [] },
   },
+  invites: {
+    tenantColumn: 'organization_id',
+    parents: [],
+    row: (organizationId, ids) => ({
+      organization_id: organizationId,
+      email: `${randomName()}@example.com`,
+      role: 'viewer',
+      token_hash: randomBytes(32),
+      created_by: ids.user,
+    }),
+    change: () => ({ replaced_at: new Date() }),
+    bulkChange: () => ({ replaced_at: new Date() }),
+    grants: { opspilot_api: ['select', 'insert', 'update'], opspilot_worker: [] },
+  },
   services: {
     tenantColumn: 'organization_id',
     parents: [],

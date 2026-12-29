@@ -2,11 +2,18 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Inject, Injectable } from '@nestjs/common'
 import type { Pool } from 'pg'
 import { PG_POOL } from '../database/database.module.js'
+import { invalidField } from '../http/input.js'
 import { createToken, hashToken } from './token.js'
 
 /** From the lowest to the highest. Each can do everything that the ones before it can. */
 export const ROLES = ['viewer', 'engineer', 'admin'] as const
 export type Role = (typeof ROLES)[number]
+
+export function readRole(value: unknown): Role {
+  const role = ROLES.find((known) => known === value)
+  if (!role) throw invalidField('role', `must be one of ${ROLES.join(', ')}`)
+  return role
+}
 
 /** Who is signed in. The last three are null together, when the user has no active organization. */
 export interface Session {

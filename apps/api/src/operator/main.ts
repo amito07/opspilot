@@ -2,13 +2,16 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { Pool } from 'pg'
 import { TenantDatabase, UUID } from '../database/tenant-database.js'
+import { readEmail } from '../http/input.js'
 import { createIncident, SEVERITIES, type Severity, startInvestigation } from '../incidents/incidents.js'
 import { formatReport, loadInvestigation } from '../incidents/report.js'
 import { toMilliseconds } from '../ingestion/records.js'
+import { createInvite } from '../members/invites.service.js'
 import { CAPABILITIES, type Capability, createCredential, createOrganization } from './operator.js'
 
 const COMMANDS = {
   'create-organization': ['name'],
+  'invite-admin': ['organization', 'email'],
   'create-credential': ['organization', 'service', 'environment', 'capabilities', 'expires-in-days'],
   'create-incident': ['organization', 'service', 'environment', 'title', 'severity', 'from', 'to'],
   'start-investigation': ['organization', 'incident'],
@@ -29,7 +32,7 @@ interface Waiting {
   limitMs: number
 }
 
-/** Runs one command and returns the only thing to print: the new ID or key, or the report. */
+/** Runs one command and returns the only thing to print: the new ID, key or invite token, or the report. */
 export async function main(
   args: string[],
   env: NodeJS.ProcessEnv,
@@ -71,6 +74,13 @@ function readCommand(
   }
 
   const organizationId = required('organization')
+  if (command === 'invite-admin') {
+    const email = readEmail(required('email'))
+    return async (tenants) => {
+      const { token } = await createInvite(tenants, { organizationId, email, role: 'admin', createdBy: null })
+      return token
+    }
+  }
   if (command === 'start-investigation') {
     const incidentId = readId('incident', required('incident'))
     return (tenants) => startInvestigation(tenants, { organizationId, incidentId })

@@ -48,6 +48,16 @@ const ALLOWED_EXCEPTIONS = new Set<string>([
   'opspilot_api can execute security definer function app.end_session(bytea)',
   // Adds emails and names to the members of the current organization, which it filters by itself.
   'opspilot_api can execute security definer function app.list_members()',
+  // An invite link is checked before its organization is known. Only for reading, and only for the owner, whose
+  // queries on invites must therefore filter by organization or by token hash themselves.
+  'invites: policy invite_lookup does not limit rows to the current organization',
+  // Accepting an invite creates the account. Only for the owner, and it allows no change to an existing account.
+  'identity.users: policy account_creation does not limit rows to the current organization',
+  // These need the token hash of an invite that still works. The first returns only its email and whether that has
+  // an account. The others take the organization, role and email from the invite, never from the caller.
+  'opspilot_api can execute security definer function app.find_invite(bytea)',
+  'opspilot_api can execute security definer function app.accept_invite_as_new_user(bytea,text,text,bytea)',
+  'opspilot_api can execute security definer function app.accept_invite_as_user(bytea,bytea)',
 ])
 
 const NOT_SYSTEM_SCHEMA = `n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'`

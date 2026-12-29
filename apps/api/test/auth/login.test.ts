@@ -5,9 +5,9 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { hashPassword, verifyPassword } from '../../src/auth/password.js'
 import { PG_POOL } from '../../src/database/database.module.js'
 import { configureApp } from '../../src/http/configure-app.js'
-import { randomName } from '../isolation/fixtures.js'
 import {
   addMember,
+  addOrganization,
   addUser,
   captureOutput,
   type Http,
@@ -43,11 +43,6 @@ function post(path: string, body?: object, cookie = '') {
 
 function me(cookie: string) {
   return http.get('/v1/auth/me').set('Cookie', cookie)
-}
-
-async function addOrganization(name = randomName()) {
-  const [row] = await queryAsAdmin<{ id: string }>('insert into organizations (name) values ($1) returning id', [name])
-  return { id: row!.id, name }
 }
 
 function publicFields({ id, email, name }: TestUser) {

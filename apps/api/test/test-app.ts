@@ -52,6 +52,12 @@ export interface TestUser {
   password: string
 }
 
+/** An empty organization. */
+export async function addOrganization(name = `test-${randomBytes(8).toString('hex')}`) {
+  const [row] = await queryAsAdmin<{ id: string }>('insert into organizations (name) values ($1) returning id', [name])
+  return { id: row!.id, name }
+}
+
 /** A user without an organization. */
 export async function addUser(): Promise<TestUser> {
   const suffix = randomBytes(8).toString('hex')

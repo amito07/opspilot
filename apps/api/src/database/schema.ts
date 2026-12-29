@@ -17,6 +17,21 @@ export interface OrganizationMembersTable {
   created_at: Generated<Date>
 }
 
+export interface InvitesTable {
+  id: Generated<string>
+  organization_id: string
+  email: string
+  role: string
+  /** The API role may write it but not read it. */
+  token_hash: ColumnType<never, Buffer, never>
+  /** Null for the operator. */
+  created_by: string | null
+  expires_at: Generated<Date>
+  accepted_at: OptionalDate
+  replaced_at: OptionalDate
+  created_at: Generated<Date>
+}
+
 export interface ServicesTable {
   id: Generated<string>
   organization_id: string
@@ -153,11 +168,12 @@ export interface JobsTable {
 
 /**
  * The tables as Kysely sees them. The SQL migrations are the source of truth. The `identity` tables are
- * left out, because only the functions in 0006_accounts.sql may use them.
+ * left out, because only the functions in 0006_accounts.sql and later files may use them.
  */
 export interface Database {
   organizations: OrganizationsTable
   organization_members: OrganizationMembersTable
+  invites: InvitesTable
   services: ServicesTable
   service_environments: ServiceEnvironmentsTable
   integration_credentials: IntegrationCredentialsTable

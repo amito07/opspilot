@@ -123,6 +123,13 @@ const ROUTES = {
   'POST v1/auth/logout': 'signed-in',
   'GET v1/auth/me': 'signed-in',
   'POST v1/auth/active-organization': 'signed-in',
+  'GET v1/organization': 'viewer',
+  'PATCH v1/organization': 'admin',
+  'GET v1/members': 'admin',
+  'PATCH v1/members/:id': 'admin',
+  'DELETE v1/members/:id': 'admin',
+  'POST v1/invites': 'admin',
+  'POST v1/invites/:token/accept': 'public',
   'POST v1/ingestion/logs': 'credential',
   'POST v1/ingestion/metrics': 'credential',
 }
@@ -141,7 +148,7 @@ test('every real route declares its access, and credential routes use Credential
         if (path === undefined) continue
         const method = RequestMethod[Reflect.getMetadata(METHOD_METADATA, targets[0]) as RequestMethod]
         const prefix = Reflect.getMetadata(PATH_METADATA, controller) as string
-        const route = `${method} ${prefix.replace(/\/$/, '')}/${path}`
+        const route = `${method} ${prefix.replace(/\/$/, '')}/${path}`.replace(/\/+$/, '')
         found[route] = reflector.getAllAndOverride(Access, targets)
 
         const guards = targets.flatMap(
