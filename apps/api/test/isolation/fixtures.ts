@@ -129,6 +129,7 @@ export const fixtures: Record<string, Fixture> = {
       summary: randomName(),
       query: {},
       source_ids: [ids.application_logs],
+      record_count: 1,
     }),
     change: () => ({ summary: randomName() }),
     bulkChange: () => ({ summary: randomName() }),

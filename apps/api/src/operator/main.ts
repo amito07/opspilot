@@ -1,21 +1,41 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { Pool } from 'pg'
-import { TenantDatabase } from '../database/tenant-database.js'
+import { TenantDatabase, UUID } from '../database/tenant-database.js'
+import { createIncident, SEVERITIES, type Severity, startInvestigation } from '../incidents/incidents.js'
+import { formatReport, loadInvestigation } from '../incidents/report.js'
+import { toMilliseconds } from '../ingestion/records.js'
 import { CAPABILITIES, type Capability, createCredential, createOrganization } from './operator.js'
 
 const COMMANDS = {
   'create-organization': ['name'],
   'create-credential': ['organization', 'service', 'environment', 'capabilities', 'expires-in-days'],
+  'create-incident': ['organization', 'service', 'environment', 'title', 'severity', 'from', 'to'],
+  'start-investigation': ['organization', 'incident'],
+  'show-report': ['organization', 'investigation', 'wait'],
 }
+type Command = keyof typeof COMMANDS
+
+// The options that take no value.
+const FLAGS = ['wait']
 
 // The same rule as in 0002_services.sql.
 const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-/** Runs one command and returns the only thing to print: the new ID or key. */
-export async function main(args: string[], env: NodeJS.ProcessEnv): Promise<string> {
-  const run = readCommand(args)
+interface Waiting {
+  intervalMs: number
+  limitMs: number
+}
+
+/** Runs one command and returns the only thing to print: the new ID or key, or the report. */
+export async function main(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  waiting: Waiting = { intervalMs: 1000, limitMs: 60_000 },
+): Promise<string> {
+  const run = readCommand(args, waiting)
   const connectionString = env.MIGRATOR_DATABASE_URL?.trim()
   if (!connectionString) throw new Error('MIGRATOR_DATABASE_URL is required')
 
@@ -28,13 +48,18 @@ export async function main(args: string[], env: NodeJS.ProcessEnv): Promise<stri
 }
 
 /** Checks the arguments, so that a mistake is reported before anything connects. */
-function readCommand([command, ...rest]: string[]): (tenants: TenantDatabase) => Promise<string> {
-  if (command !== 'create-organization' && command !== 'create-credential') {
+function readCommand(
+  [command, ...rest]: string[],
+  waiting: Waiting,
+): (tenants: TenantDatabase) => Promise<string> {
+  if (!isCommand(command)) {
     throw new Error(`Unknown command. Use ${Object.keys(COMMANDS).join(' or ')}`)
   }
   const { values, positionals } = parseArgs({
     args: rest,
-    options: Object.fromEntries(COMMANDS[command].map((name) => [name, { type: 'string' as const }])),
+    options: Object.fromEntries(
+      COMMANDS[command].map((name) => [name, { type: FLAGS.includes(name) ? 'boolean' : 'string' } as const]),
+    ),
     allowPositionals: true,
   })
   // Not repeated back, in case it is a secret pasted in the wrong place.
@@ -51,14 +76,57 @@ function readCommand([command, ...rest]: string[]): (tenants: TenantDatabase) =>
     return (tenants) => createOrganization(tenants, name)
   }
 
+  const organizationId = required('organization')
+  if (command === 'start-investigation') {
+    const incidentId = readId('incident', required('incident'))
+    return (tenants) => startInvestigation(tenants, { organizationId, incidentId })
+  }
+  if (command === 'show-report') {
+    const investigationId = readId('investigation', required('investigation'))
+    return (tenants) => showReport(tenants, { organizationId, investigationId }, values.wait ? waiting : undefined)
+  }
+  if (command === 'create-incident') {
+    const input = {
+      organizationId,
+      service: readName('service', required('service')),
+      environment: readName('environment', required('environment')),
+      title: required('title'),
+      severity: readSeverity(required('severity')),
+      from: readTime('from', required('from')),
+      to: readTime('to', required('to')),
+    }
+    return (tenants) => createIncident(tenants, input)
+  }
+
   const input = {
-    organizationId: required('organization'),
+    organizationId,
     service: readName('service', required('service')),
     environment: readName('environment', required('environment')),
     capabilities: readCapabilities(required('capabilities')),
     expiresAt: values['expires-in-days'] === undefined ? undefined : readExpiry(required('expires-in-days')),
   }
   return (tenants) => createCredential(tenants, input)
+}
+
+function isCommand(command: string | undefined): command is Command {
+  return command !== undefined && Object.hasOwn(COMMANDS, command)
+}
+
+async function showReport(
+  tenants: TenantDatabase,
+  input: { organizationId: string; investigationId: string },
+  waiting: Waiting | undefined,
+): Promise<string> {
+  const deadline = Date.now() + (waiting?.limitMs ?? 0)
+  let investigation = await loadInvestigation(tenants, input)
+  while (waiting && ['queued', 'running'].includes(investigation.status)) {
+    if (Date.now() >= deadline) throw new Error(`The investigation is still ${investigation.status}`)
+    await sleep(waiting.intervalMs)
+    investigation = await loadInvestigation(tenants, input)
+  }
+  const text = formatReport(investigation)
+  if (investigation.status === 'failed') throw new Error(text)
+  return text
 }
 
 function readName(option: string, name: string): string {
@@ -68,6 +136,26 @@ function readName(option: string, name: string): string {
     )
   }
   return name
+}
+
+// Checked here, because Postgres repeats a malformed ID in its error.
+function readId(option: string, id: string): string {
+  if (!UUID.test(id)) throw new Error(`--${option} must be a valid ID`)
+  return id
+}
+
+function readSeverity(name: string): Severity {
+  const severity = SEVERITIES.find((known) => known === name)
+  if (!severity) throw new Error(`--severity must be one of ${SEVERITIES.join(', ')}`)
+  return severity
+}
+
+function readTime(option: string, text: string): Date {
+  const time = toMilliseconds(text)
+  if (time === null) {
+    throw new Error(`--${option} must be a time with a zone, such as 2026-12-29T10:00:00Z or 2026-12-29T12:00:00+02:00`)
+  }
+  return new Date(time)
 }
 
 function readCapabilities(list: string): Capability[] {

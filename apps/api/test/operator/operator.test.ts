@@ -188,6 +188,95 @@ describe('the operator command', () => {
     await expect(main(args, env)).rejects.toThrow(message)
   })
 
+  const incident = (changes: Record<string, string> = {}) => [
+    'create-incident',
+    ...Object.entries({
+      organization: randomUUID(),
+      service: 'payment-service',
+      environment: 'production',
+      title: 'Payment API latency',
+      severity: 'sev2',
+      from: '2026-12-29T10:00:00Z',
+      to: '2026-12-29T10:30:00Z',
+      ...changes,
+    }).flatMap(([name, value]) => [`--${name}`, value]),
+  ]
+
+  // Nothing listens there, so a command that tried to connect would report that instead.
+  const unreachable = { MIGRATOR_DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/none' }
+
+  test.each([
+    ['a service name with capitals', incident({ service: 'Planted' }), '--service must be'],
+    ['an unknown severity', incident({ severity: 'planted' }), '--severity must be one of sev1, sev2, sev3, sev4'],
+    ['a time without a zone', incident({ from: '2026-12-29T10:00:00' }), '--from must be a time with a zone'],
+    ['a day that does not exist', incident({ to: '2026-02-30T10:00:00Z' }), '--to must be a time'],
+    ['a time in words', incident({ to: 'planted' }), '--to must be a time'],
+    ['a window over 6 hours', incident({ to: '2026-12-29T16:00:01Z' }), 'at most 6 hours'],
+    ['a blank title', incident({ title: ' ' }), 'The title must be 1 to 200 characters'],
+    ['a long title', incident({ title: 'planted'.repeat(30) }), 'The title must be 1 to 200 characters'],
+    ['a bad organization ID', incident({ organization: 'planted' }), 'A valid organization ID is required'],
+    [
+      'a bad incident ID',
+      ['start-investigation', '--organization', randomUUID(), '--incident', 'planted'],
+      '--incident must be a valid ID',
+    ],
+    [
+      'a bad investigation ID',
+      ['show-report', '--organization', randomUUID(), '--investigation', 'planted'],
+      '--investigation must be a valid ID',
+    ],
+  ])('refuses %s before it connects, without repeating it', async (_name, args, message) => {
+    const error: unknown = await main(args, unreachable).catch((reason: unknown) => reason)
+    expect(describeFailure(error)).toContain(message)
+    expect(describeFailure(error)).not.toMatch(/planted/i)
+  })
+
+  /** An incident and its investigation, made with the commands themselves. */
+  async function newInvestigation() {
+    const { organizationId } = await newCredential()
+    // Any age is allowed, and an offset counts.
+    const incidentId = await main(
+      incident({ organization: organizationId, from: '2020-01-01T12:00:00+02:00', to: '2020-01-01T10:30:00Z' }),
+      env,
+    )
+    const id = await main(['start-investigation', '--organization', organizationId, '--incident', incidentId], env)
+    return { id, show: ['show-report', '--organization', organizationId, '--investigation', id] }
+  }
+
+  async function setStatus(id: string, status: string, errorCode: string | null = null) {
+    await admin.query('update investigations set status = $1, error_code = $2 where id = $3', [status, errorCode, id])
+  }
+
+  test('creates an incident, starts its investigation and shows it', async () => {
+    const { show } = await newInvestigation()
+    const text = await main(show, env)
+    expect(text).toContain('Window 2020-01-01 10:00-10:30 UTC   payment-service / production')
+    expect(text).toContain('The investigation is waiting to start.')
+  })
+
+  test('--wait returns once the investigation has finished', async () => {
+    const { id, show } = await newInvestigation()
+    const shown = main([...show, '--wait'], env, { intervalMs: 5, limitMs: 30_000 })
+    await setStatus(id, 'running')
+    await setStatus(id, 'cancelled')
+    expect(await shown).toContain('The investigation was cancelled.')
+  })
+
+  test.each(['queued', 'running'])('--wait gives up on an investigation that stays %s', async (status) => {
+    const { id, show } = await newInvestigation()
+    await setStatus(id, status)
+    const shown = main([...show, '--wait'], env, { intervalMs: 5, limitMs: 20 })
+    await expect(shown).rejects.toThrow(`The investigation is still ${status}`)
+  })
+
+  test('a failed investigation is a failure of the command', async () => {
+    const { id, show } = await newInvestigation()
+    await setStatus(id, 'failed', 'timeout')
+    for (const args of [show, [...show, '--wait']]) {
+      await expect(main(args, env)).rejects.toThrow('The investigation failed because it took too long.')
+    }
+  })
+
   test('does not repeat a bad name back', async () => {
     await expect(main(credential({ service: 'Planted' }), env)).rejects.not.toThrow('Planted')
   })

@@ -13,8 +13,9 @@ test('a hypothesis cannot use evidence from another investigation of its organiz
       `with investigation as (
          insert into investigations (organization_id, incident_id) values ($1, $2) returning organization_id, id
        )
-       insert into investigation_evidence (organization_id, investigation_id, label, source, summary, query, source_ids)
-       select organization_id, id, 'E1', 'logs', 'Other', '{}', '{}' from investigation
+       insert into investigation_evidence
+         (organization_id, investigation_id, label, source, summary, query, source_ids, record_count)
+       select organization_id, id, 'E1', 'logs', 'Other', '{}', '{}', 1 from investigation
        returning investigation_id, id as evidence_id`,
       [id, rows.incidents],
     )

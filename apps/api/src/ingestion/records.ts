@@ -143,7 +143,7 @@ function readTimestamp(value: unknown, now: Date): Date {
 }
 
 /** The time that an RFC 3339 timestamp names, or null when it is not one. */
-function toMilliseconds(text: string): number | null {
+export function toMilliseconds(text: string): number | null {
   const match = TIMESTAMP.exec(text)
   if (!match) return null
   const [, dateTime = '', fraction = '', , sign, hours, minutes] = match

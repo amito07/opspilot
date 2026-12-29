@@ -98,6 +98,8 @@ export interface InvestigationEvidenceTable {
   /** Written as JSON text. */
   query: ColumnType<Record<string, unknown>, string>
   source_ids: string[]
+  /** All matching records. `source_ids` names only a few of them. */
+  record_count: number
   created_at: Generated<Date>
 }
 

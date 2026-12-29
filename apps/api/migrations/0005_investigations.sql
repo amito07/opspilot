@@ -51,6 +51,8 @@ create table investigation_evidence (
   excerpt text,
   query jsonb not null,
   source_ids uuid[] not null,
+  -- source_ids names only a few examples.
+  record_count integer not null check (record_count > 0),
   created_at timestamptz not null default now(),
   unique (organization_id, investigation_id, id),
   unique (organization_id, investigation_id, label),
