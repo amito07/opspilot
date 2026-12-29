@@ -108,7 +108,7 @@ describe('against a deliberately changed database', () => {
     create policy reading on ${table} for select using (${SCOPED});
     create policy writing on ${table} ${writePolicy}`
 
-  function withGrant(table: 'service_environments', grant: 'delete'): Record<string, Fixture> {
+  function withGrant(table: 'integration_credentials', grant: 'delete'): Record<string, Fixture> {
     const fixture = fixtures[table]!
     const grants = { ...fixture.grants, opspilot_api: [...fixture.grants.opspilot_api, grant] }
     return { ...fixtures, [table]: { ...fixture, grants } }
@@ -135,10 +135,11 @@ describe('against a deliberately changed database', () => {
     },
     {
       name: 'a delete policy open to all',
-      table: 'service_environments',
-      prepare: 'grant delete on service_environments to opspilot_api',
+      // No table points to this one, so no foreign key can stop the delete first.
+      table: 'integration_credentials',
+      prepare: 'grant delete on integration_credentials to opspilot_api',
       policy: 'for delete using (true)',
-      used: withGrant('service_environments', 'delete'),
+      used: withGrant('integration_credentials', 'delete'),
       check: checks.unfilteredDeleteStaysInside,
       failure: 'expected 2 to be 1',
     },

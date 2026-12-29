@@ -48,4 +48,19 @@ export const fixtures: Record<string, Fixture> = {
     bulkChange: () => ({ name: randomName() }),
     grants: { opspilot_api: ['select', 'insert'], opspilot_worker: ['select'] },
   },
+  integration_credentials: {
+    tenantColumn: 'organization_id',
+    parents: ['service_environments'],
+    row: (organizationId, ids) => ({
+      organization_id: organizationId,
+      service_id: ids.services,
+      environment_id: ids.service_environments,
+      key_id: randomBytes(8).toString('hex'),
+      secret_hash: randomBytes(32),
+      capabilities: ['logs'],
+    }),
+    change: () => ({ revoked_at: new Date() }),
+    bulkChange: () => ({ revoked_at: new Date() }),
+    grants: { opspilot_api: [], opspilot_worker: [] },
+  },
 }

@@ -6,7 +6,12 @@ const APP_ROLES = ['opspilot_api', 'opspilot_worker']
  * Policies and SECURITY DEFINER functions that were reviewed and are safe despite breaking a rule.
  * To add one, copy its reported line here with a comment saying why.
  */
-const ALLOWED_EXCEPTIONS = new Set<string>([])
+const ALLOWED_EXCEPTIONS = new Set<string>([
+  // A key is checked before its organization is known. The policy is only for the owner, which no app role can act as.
+  'integration_credentials: policy credential_lookup does not limit rows to the current organization',
+  // That check. It returns one credential, and only to a caller that already has its secret's hash.
+  'opspilot_api can execute security definer function app.find_credential(text,bytea)',
+])
 
 const NOT_SYSTEM_SCHEMA = `n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'`
 
