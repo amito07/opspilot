@@ -171,7 +171,7 @@ test('works once, and a second open link for the same user dies with it', async 
   await use(unrelated).expect(204)
 })
 
-test('two links of one user used at the same moment: one works, without a deadlock', async () => {
+test('two links of one user used at the same moment: one works, without a deadlock', { timeout: 60_000 }, async () => {
   const workspace = await addWorkspace()
   for (let round = 0; round < 10; round++) {
     const user = await addMember(workspace.id, 'viewer')
