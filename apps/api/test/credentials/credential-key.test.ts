@@ -8,6 +8,13 @@ test('creates a key that parses back to the same ID and hash', () => {
   expect(secretHash).toHaveLength(32)
 })
 
+test('refuses another spelling of the same secret', () => {
+  // The last of 43 characters holds only 4 bits, so "A" and "B" there decode to the same bytes.
+  const start = `opk_0123456789abcdef_${'a'.repeat(42)}`
+  expect(parseKey(`${start}A`)).not.toBeNull()
+  expect(parseKey(`${start}B`)).toBeNull()
+})
+
 test.each(['', 'opk_', 'opk_0123456789abcdef_short', ` ${createKey().key}`, `${createKey().key}x`])(
   'refuses %j',
   (key) => expect(parseKey(key)).toBeNull(),

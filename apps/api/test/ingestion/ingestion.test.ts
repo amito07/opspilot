@@ -275,6 +275,15 @@ describe('the body', () => {
     expect(response.body).toEqual(errorBody('invalid_body'))
   })
 
+  test('answers 400 invalid_body for a form and stores nothing', async () => {
+    const { organizationId, key } = await newSender()
+    const fields = Object.entries(log()).map(([name, value]) => [`records[0][${name}]`, value])
+    const form = new URLSearchParams(fields).toString()
+    const response = await http.post(LOGS).set('Authorization', `Bearer ${key}`).type('form').send(form).expect(400)
+    expect(response.body).toEqual(errorBody('invalid_body'))
+    expect(await stored('application_logs', organizationId)).toEqual([])
+  })
+
   test('accepts 500 records and refuses 501', async () => {
     const { organizationId, key } = await newSender()
     const response = await send(key, { records: Array.from({ length: 501 }, () => log()) }).expect(400)
@@ -332,7 +341,12 @@ test('planted secrets are nowhere', async () => {
   const texts = PLANTED.map(({ text }) =>
     log({ message: text, attributes: { 'exception.message': text, 'user.note': text } }),
   )
-  const misplaced = PLANTED.flatMap(({ secret }) => [log({ traceId: secret }), log({ [secret]: 'x' })])
+  // The card number without separators is also a well-formed span ID.
+  const misplaced = PLANTED.flatMap(({ secret }) => [
+    log({ traceId: secret }),
+    log({ spanId: secret }),
+    log({ [secret]: 'x' }),
+  ])
   const logs = await send(key, { records: [...texts, ...misplaced] }).expect(202)
   responses.push(logs.text)
 
@@ -366,7 +380,11 @@ test('planted secrets are nowhere', async () => {
   }
 
   const places = { database: contents.join('\n'), output: output.text(), responses: responses.join('\n') }
-  const secrets = [...PLANTED, { name: 'the key', secret: key }, { name: 'a wrong key', secret: wrongKey }]
+  const secrets = [
+    ...PLANTED,
+    { name: 'the secret part of the key', secret: key.slice(-43) },
+    { name: 'the secret part of a wrong key', secret: wrongKey.slice(-43) },
+  ]
   // Names only, so that a failure does not print the secrets either.
   const leaks = Object.entries(places).flatMap(([place, text]) =>
     secrets.filter(({ secret }) => text.includes(secret)).map(({ name }) => `${name} in ${place}`),

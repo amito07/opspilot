@@ -4,10 +4,19 @@ import { TenantDatabase } from './tenant-database.js'
 
 export const PG_POOL = Symbol('PG_POOL')
 
+// The errors that `pg` and `pg-pool` create without a code, by their exact messages.
+const TIMEOUT_CODES = new Map([
+  ['timeout expired', 'CONNECTION_TIMEOUT'],
+  ['timeout exceeded when trying to connect', 'CONNECTION_TIMEOUT'],
+  ['Connection terminated due to connection timeout', 'CONNECTION_TIMEOUT'],
+  ['Query read timeout', 'QUERY_TIMEOUT'],
+])
+
 /** A loggable reason. Messages are left out because they can contain connection details. */
 export function errorCode(error: unknown): string {
-  if (error instanceof Error && 'code' in error && typeof error.code === 'string') return error.code
-  return error instanceof Error ? error.name : 'unknown'
+  if (!(error instanceof Error)) return 'unknown'
+  if ('code' in error && typeof error.code === 'string') return error.code
+  return TIMEOUT_CODES.get(error.message) ?? error.name
 }
 
 @Module({})

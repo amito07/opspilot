@@ -1,5 +1,8 @@
 import type { ColumnType, Generated } from 'kysely'
 
+/** May be left out of an insert. */
+type OptionalDate = ColumnType<Date | null, Date | null | undefined>
+
 export interface OrganizationsTable {
   id: Generated<string>
   name: string
@@ -31,8 +34,8 @@ export interface IntegrationCredentialsTable {
   secret_hash: Buffer
   capabilities: string[]
   created_at: Generated<Date>
-  expires_at: Date | null | undefined
-  revoked_at: Date | null | undefined
+  expires_at: OptionalDate
+  revoked_at: OptionalDate
 }
 
 interface TelemetryTable {

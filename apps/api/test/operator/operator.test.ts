@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { Client, Pool } from 'pg'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import type { Insertable, Selectable } from 'kysely'
+import { afterAll, beforeAll, describe, expect, expectTypeOf, test } from 'vitest'
 import { createKey, parseKey } from '../../src/credentials/credential-key.js'
+import type { IntegrationCredentialsTable } from '../../src/database/schema.js'
 import { TenantDatabase } from '../../src/database/tenant-database.js'
-import { main } from '../../src/operator/main.js'
+import { describeFailure, main } from '../../src/operator/main.js'
 import { createCredential, createOrganization } from '../../src/operator/operator.js'
 import { randomName } from '../isolation/fixtures.js'
 import { testUrls } from '../test-database.js'
@@ -104,6 +106,14 @@ test('finds nothing for a wrong secret, an expired or a revoked credential', asy
   expect(await find(revoked.keyId, revoked.secretHash)).toEqual([])
 })
 
+test('the dates of a credential are optional to write and never undefined to read', () => {
+  type Dates = 'expires_at' | 'revoked_at'
+  expectTypeOf<Pick<Selectable<IntegrationCredentialsTable>, Dates>>().toEqualTypeOf<Record<Dates, Date | null>>()
+  expectTypeOf<Pick<Insertable<IntegrationCredentialsTable>, Dates>>().toEqualTypeOf<
+    Partial<Record<Dates, Date | null>>
+  >()
+})
+
 test('neither app role can read the credentials table', async () => {
   for (const client of [api, worker]) {
     await expect(client.query('select * from integration_credentials')).rejects.toMatchObject({ code: '42501' })
@@ -166,6 +176,9 @@ describe('the operator command', () => {
     ['a missing service', ['create-credential', '--organization', randomUUID()], '--service is required'],
     ['an unknown option', ['create-organization', '--nmae', 'Acme'], "Unknown option '--nmae'"],
     ['a stray argument', ['create-organization', '--name', 'Acme', 'Ltd'], 'Unexpected argument'],
+    ['a service name with capitals', credential({ service: 'Payments' }), '--service must be'],
+    ['a service name that is too long', credential({ service: 'a'.repeat(64) }), '--service must be'],
+    ['an environment name with a space', credential({ environment: 'my prod' }), '--environment must be'],
     ['a bad capability', credential({ capabilities: 'logs,traces' }), '--capabilities must be'],
     ['a bad organization ID', credential({ organization: 'acme' }), 'A valid organization ID is required'],
     ['zero days', credential({ 'expires-in-days': '0' }), '--expires-in-days must be'],
@@ -173,6 +186,18 @@ describe('the operator command', () => {
     ['days that are not a number', credential({ 'expires-in-days': 'soon' }), '--expires-in-days must be'],
   ])('refuses %s', async (_name, args, message) => {
     await expect(main(args, env)).rejects.toThrow(message)
+  })
+
+  test('does not repeat a bad name back', async () => {
+    await expect(main(credential({ service: 'Planted' }), env)).rejects.not.toThrow('Planted')
+  })
+
+  test('shows the message of a failure, or its code when there is none', () => {
+    // What Node reports when every address of a host refuses the connection.
+    const unreachable = Object.assign(new AggregateError([new Error('planted')]), { code: 'ECONNREFUSED' })
+    expect(describeFailure(unreachable)).toBe('The command failed (ECONNREFUSED)')
+    expect(describeFailure(new Error('No organization has that ID'))).toBe('No organization has that ID')
+    expect(describeFailure('planted')).toBe('The command failed')
   })
 
   test('needs MIGRATOR_DATABASE_URL', async () => {

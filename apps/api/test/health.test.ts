@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { createServer, type AddressInfo, type Server } from 'node:net'
+import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import { ConsoleLogger, type INestApplication } from '@nestjs/common'
 import { Test } from '@nestjs/testing'
 import { sql, type Transaction } from 'kysely'
@@ -67,16 +67,43 @@ test('is healthy but not ready when the database is down', async () => {
   expect(Date.now() - started).toBeLessThan(3000)
 })
 
-test('answers within 3 seconds when the database accepts but never replies', async () => {
-  captureOutput()
-  const server = createServer()
+/** The URL of a server that handles each connection as told. */
+async function fakeDatabase(onConnection: (socket: Socket) => void): Promise<string> {
+  const server = createServer(onConnection)
   servers.push(server)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   const { port } = server.address() as AddressInfo
-  const { http } = await startApp(withUrl((url) => (url.port = String(port))))
+  return withUrl((url) => (url.port = String(port)))
+}
+
+test('answers within 3 seconds when the database accepts but never replies', async () => {
+  const output = captureOutput()
+  const { http } = await startApp(await fakeDatabase(() => {}))
   const started = Date.now()
   await http.get('/ready').expect(503)
   expect(Date.now() - started).toBeLessThan(3000)
+  expect(output.text()).toContain('Database not reachable: CONNECTION_TIMEOUT')
+})
+
+test('answers within 3 seconds when the database stops replying after the login', async () => {
+  const output = captureOutput()
+  // AuthenticationOk and ReadyForQuery, in the Postgres protocol.
+  const loggedIn = Buffer.from('R\0\0\0\x08\0\0\0\0Z\0\0\0\x05I', 'latin1')
+  const url = await fakeDatabase((socket) => {
+    socket.once('data', () => socket.write(loggedIn))
+    socket.on('error', () => {})
+  })
+  const { http } = await startApp(url)
+  const started = Date.now()
+  await http.get('/ready').expect(503)
+  expect(Date.now() - started).toBeLessThan(3000)
+  expect(output.text()).toContain('Database not reachable: QUERY_TIMEOUT')
+})
+
+test('Postgres stops a statement after 5 seconds', async () => {
+  const { app } = await startApp(goodUrl)
+  const { rows } = await app.get<Pool>(PG_POOL).query('show statement_timeout')
+  expect(rows).toEqual([{ statement_timeout: '5s' }])
 })
 
 test('logs the error code but never the password', async () => {
@@ -137,7 +164,7 @@ test('survives losing a database connection between queries', async () => {
 
 test('survives losing a database connection while a query is running', async () => {
   await loseConnectionInUse(async ({ trx, admin, pid, terminate }) => {
-    // Shorter than the pool's 1-second query timeout, so only the termination can fail it.
+    // Shorter than the pool's 5-second statement timeout, so only the termination can fail it.
     const sleeping = expect(sql`select pg_sleep(0.9)`.execute(trx)).rejects.toMatchObject({ code: '57P01' })
     const asleep = "select 1 from pg_stat_activity where pid = $1 and wait_event = 'PgSleep'"
     await expect.poll(async () => (await admin.query(asleep, [pid])).rowCount, { interval: 10 }).toBe(1)

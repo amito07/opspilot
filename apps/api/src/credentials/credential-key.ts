@@ -14,7 +14,10 @@ export function createKey(): { key: string; keyId: string; secretHash: Buffer } 
 export function parseKey(key: string): { keyId: string; secretHash: Buffer } | null {
   const [, keyId, secret] = KEY.exec(key) ?? []
   if (!keyId || !secret) return null
-  return { keyId, secretHash: hash(Buffer.from(secret, 'base64url')) }
+  const bytes = Buffer.from(secret, 'base64url')
+  // The last character has two bits to spare, so other spellings decode to the same bytes.
+  if (bytes.toString('base64url') !== secret) return null
+  return { keyId, secretHash: hash(bytes) }
 }
 
 // A fast hash is enough: the secret is 256 random bits, so it cannot be guessed from the hash.

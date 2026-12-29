@@ -8,6 +8,9 @@ const COMMANDS = {
   'create-credential': ['organization', 'service', 'environment', 'capabilities', 'expires-in-days'],
 }
 
+// The same rule as in 0002_services.sql.
+const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
+
 const DAY_MS = 24 * 60 * 60 * 1000
 
 /** Runs one command and returns the only thing to print: the new ID or key. */
@@ -50,12 +53,21 @@ function readCommand([command, ...rest]: string[]): (tenants: TenantDatabase) =>
 
   const input = {
     organizationId: required('organization'),
-    service: required('service'),
-    environment: required('environment'),
+    service: readName('service', required('service')),
+    environment: readName('environment', required('environment')),
     capabilities: readCapabilities(required('capabilities')),
     expiresAt: values['expires-in-days'] === undefined ? undefined : readExpiry(required('expires-in-days')),
   }
   return (tenants) => createCredential(tenants, input)
+}
+
+function readName(option: string, name: string): string {
+  if (!NAME.test(name)) {
+    throw new Error(
+      `--${option} must be 1 to 63 lowercase letters, digits and dashes, starting with a letter or digit`,
+    )
+  }
+  return name
 }
 
 function readCapabilities(list: string): Capability[] {
@@ -73,11 +85,18 @@ function readExpiry(days: string): Date {
   return new Date(Date.now() + Number(days) * DAY_MS)
 }
 
+/** What to print about a failure. An unreachable database gives an error with a code and an empty message. */
+export function describeFailure(error: unknown): string {
+  if (!(error instanceof Error)) return 'The command failed'
+  if (error.message) return error.message
+  return 'code' in error ? `The command failed (${String(error.code)})` : 'The command failed'
+}
+
 if (import.meta.main) {
   try {
     console.log(await main(process.argv.slice(2), process.env))
   } catch (error) {
-    console.error(error instanceof Error && error.message ? error.message : 'The command failed')
+    console.error(describeFailure(error))
     process.exitCode = 1
   }
 }

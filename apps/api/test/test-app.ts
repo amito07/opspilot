@@ -16,7 +16,10 @@ export async function startApp(
     imports: [AppModule.register({ port: 0, databaseUrl: testUrls.api })],
     controllers,
   }).compile()
-  const app = module.createNestApplication<NestExpressApplication>({ logger: new ConsoleLogger() })
+  const app = module.createNestApplication<NestExpressApplication>({
+    logger: new ConsoleLogger(),
+    bodyParser: false, // as in main.ts
+  })
   prepare(app)
   await app.init()
   return { app, http: request(app.getHttpServer()) }

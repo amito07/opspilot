@@ -16,8 +16,8 @@ let app: NestExpressApplication
 let http: ReturnType<typeof request>
 
 beforeAll(async () => {
-  // Without configureApp, because the error format must not depend on it.
-  ;({ app, http } = await startApp(() => {}, [BrokenController]))
+  // Without configureApp, because the error format must not depend on it. Only the 415 test needs a parser.
+  ;({ app, http } = await startApp((created) => created.useBodyParser('json'), [BrokenController]))
 })
 
 afterEach(() => {

@@ -15,7 +15,10 @@ function readConfig(): AppConfig {
 }
 
 const config = readConfig()
-const app = await NestFactory.create<NestExpressApplication>(AppModule.register(config))
+const app = await NestFactory.create<NestExpressApplication>(AppModule.register(config), {
+  // configureApp registers the only parser. The default ones also accept forms.
+  bodyParser: false,
+})
 configureApp(app)
 app.enableShutdownHooks()
 await app.listen(config.port, '0.0.0.0')

@@ -218,10 +218,12 @@ test.each([
   ['traceId', 'a'.repeat(33), 'invalid_trace_id'],
   ['traceId', 'g'.repeat(32), 'invalid_trace_id'],
   ['traceId', 5, 'invalid_trace_id'],
+  ['traceId', `${'a'.repeat(16)}4111111111111111`, 'invalid_trace_id'],
   ['spanId', 'a'.repeat(15), 'invalid_span_id'],
   ['spanId', 'a'.repeat(17), 'invalid_span_id'],
   ['spanId', 'g'.repeat(16), 'invalid_span_id'],
   ['spanId', ['a'.repeat(16)], 'invalid_span_id'],
+  ['spanId', '4111111111111111', 'invalid_span_id'],
 ])('rejects a log with %s %j as %s', (field, value, reason) => {
   expect(parseLog({ ...LOG, [field]: value }, NOW)).toEqual({ reason })
 })

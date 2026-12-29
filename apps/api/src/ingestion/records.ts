@@ -178,7 +178,8 @@ function readMessage(value: unknown): string {
 
 function readId(value: unknown, pattern: RegExp, reason: Reason): string | null {
   if (value === undefined || value === null) return null
-  if (typeof value !== 'string' || !pattern.test(value)) throw new Rejection(reason)
+  // A card number can be a well-formed span ID.
+  if (!isPlainName(value, pattern)) throw new Rejection(reason)
   return value.toLowerCase()
 }
 
@@ -203,7 +204,7 @@ function readUnit(value: unknown): string | null {
   return value
 }
 
-// A redacted name is useless, so one that holds a secret is refused instead.
+// A redacted name or ID is useless, so one that holds a secret is refused instead.
 function isPlainName(value: unknown, pattern: RegExp): value is string {
   return typeof value === 'string' && pattern.test(value) && scrub(value) === value
 }
