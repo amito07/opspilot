@@ -53,7 +53,9 @@ Create an [organization](docs/sending-telemetry.md#create-a-credential), then in
 pnpm operator invite-admin --organization <organization ID> --email ada@example.com
 ```
 
-Give the token only to that person: OpsPilot sends no email, so whoever uses it first owns the account. It works once, within 72 hours. A new invite for the same email replaces it. The same command helps an organization that has lost its admins.
+Give the token only to that person: OpsPilot sends no email, so whoever uses it first owns the account. It works once, within 72 hours. A new invite for the same email replaces it.
+
+The same command helps an organization that has lost its admins, but only with an email that is not a member yet. If the new admin should be somebody who is already a member, invite another address first. Whoever joins with it can then [promote that member](#invite-others-and-reset-a-password).
 
 ### Accept an invite and sign in
 
@@ -62,9 +64,17 @@ Give the token only to that person: OpsPilot sends no email, so whoever uses it 
 ```bash
 API=http://127.0.0.1:3001/v1
 ORIGIN=http://localhost:3000
-read -rs TOKEN      # paste the token and press Enter
-read -rs PASSWORD   # 12 to 128 characters, here without " and \
+```
 
+```bash
+read -rs TOKEN   # paste the token and press Enter
+```
+
+```bash
+read -rs PASSWORD   # 12 to 128 characters, here without " and \
+```
+
+```bash
 curl -c cookies.txt "$API/invites/$TOKEN/accept" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
   --data @- <<<"{ \"name\": \"Ada\", \"password\": \"$PASSWORD\" }"
 ```
@@ -77,7 +87,7 @@ curl -c cookies.txt "$API/auth/login" -H "Origin: $ORIGIN" -H "Content-Type: app
 curl -b cookies.txt "$API/auth/me"
 ```
 
-A session ends after 12 hours without use, and after 7 days in any case. After 10 attempts for one email in 15 minutes, the API answers `429` and says in `Retry-After` how many seconds to wait.
+A session ends after 12 hours without use, and after 7 days in any case. After 10 attempts for one email in 15 minutes, the API answers `429` and says in `Retry-After` how many seconds to wait. If too many people sign in at the same moment, it answers `503`, also with `Retry-After`. That uses up no attempt.
 
 ### Invite others and reset a password
 
@@ -89,13 +99,28 @@ curl -b cookies.txt "$API/invites" -H "Origin: $ORIGIN" -H "Content-Type: applic
 curl -b cookies.txt "$API/members"
 ```
 
+To change a member's role, for example to make them an admin:
+
+```bash
+curl -b cookies.txt -X PATCH "$API/members/<member ID>" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  --data '{ "role": "admin" }'
+```
+
 If a member forgot the password, create a reset token for their member ID:
 
 ```bash
 curl -b cookies.txt -X POST "$API/members/<member ID>/password-reset" -H "Origin: $ORIGIN"
 ```
 
-The member then chooses a new password with it. That signs them out everywhere:
+The member then chooses a new password with it, which signs them out everywhere. This needs `API` and `ORIGIN` in their shell, set [as above](#accept-an-invite-and-sign-in). `TOKEN` and `PASSWORD` must be read again, because this is another token and a new password:
+
+```bash
+read -rs TOKEN   # paste the reset token and press Enter
+```
+
+```bash
+read -rs PASSWORD   # the new password, with the same rules
+```
 
 ```bash
 curl "$API/password-resets/$TOKEN" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
@@ -105,6 +130,7 @@ curl "$API/password-resets/$TOKEN" -H "Origin: $ORIGIN" -H "Content-Type: applic
 - **Hand over the token, never a password that you set yourself.** Whoever knows a password can use it wherever that account is a member, now or later. There is no way yet to change your own password.
 - A reset token works once, within 24 hours, and only while the admin who made it is still an admin.
 - An admin cannot reset a member who is also in another organization. The operator can, after making sure who is asking: `pnpm operator reset-password --email grace@example.com` prints the token.
+- A removed member keeps the account. If they are invited again but forgot the password, they need that operator command first, because accepting the invite requires signing in.
 
 ## Investigate an incident
 

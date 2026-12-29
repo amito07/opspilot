@@ -92,15 +92,19 @@ The plan's own list of later work is in its last section. These came up while bu
 
 The plan's own list of later work is in its last section. These came up while building.
 
-- Phase 12, required before outside customers: change your own password. An admin who used a reset link themselves knows that user's password, and could use it in every organization the user joins later.
+- Phase 12, required before outside customers: change your own password. An admin who used a reset link themselves knows that user's password, and could use it in every organization the user joins later. Ask for the current password: today, whoever has an admin's open session can reset that admin's own password without it.
 - Before outside customers: an invite link shows the admin who holds it whether that email has an account. Only email delivery closes this.
+- Before outside customers: a migration that stops the API role from reopening a replaced invite. No code does that today.
 - Phase 6: audit entries. Until then, changes to members, invites and password resets leave none.
 - Phase 12: a list of open invites. Until then, a mistaken invite is cancelled by inviting the same email again, or by waiting 72 hours.
 - Phase 12: check the session cookie in Firefox and Safari. Chrome and Edge store it on `http://localhost` and send it back.
-- Phase 15: a login limit per network address in the reverse proxy. Today there is only the limit per email.
+- Phase 15: a login limit per network address in the reverse proxy. Today there is only the limit per email. The limit on password hashing protects ingestion, but a flood can still block logins.
+- Phase 15: the reverse proxy must not log the paths of `/v1/invites/*/accept` and `/v1/password-resets/*`, because they contain tokens.
 - The login limit uses fixed windows, so up to 20 guesses fit around the moment when one ends. The rate over a longer time is the same.
 - Raising the cost of password hashing needs a new hash at the next login. Otherwise the time a login takes tells older accounts apart from unknown emails.
 - An invite or reset link that was refused can work again before it expires, if the reason goes away: its admin becomes an admin again, or the user leaves the other organization.
+- A new reset link from the operator does not cancel the earlier ones. Using any of them cancels the rest.
+- Removing an organization with the scripts' clean-up fails, and changes nothing, if one of its accounts made a link in another organization that it has left.
 - Scrubbing can take part of an ID for a payment card number, in rare cases. An ingestion test failed once because of it and no longer sends IDs.
 
 ## Documents

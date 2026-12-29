@@ -33,7 +33,7 @@ function newPassword() {
 
 function newPerson(name) {
   const email = secret('an email', `${name}-${randomBytes(8).toString('hex')}@example.com`)
-  return { name: `Smoke ${name}`, email, password: newPassword(), cookie: undefined }
+  return { name: `Smoke ${name}`, email, password: newPassword(), cookie: undefined, hasAccount: false }
 }
 
 // Set in `main`, from the running API.
@@ -62,10 +62,13 @@ function refused(answer, status, code) {
 async function join(person, token) {
   const { name, password } = person
   const { status, gaveCookie } = await call(person, 'POST', `invites/${token}/accept`, { name, password })
-  return status === 200 && gaveCookie
+  person.hasAccount = status === 200
+  return person.hasAccount && gaveCookie
 }
 
+/** Without an account, this sends nothing, so the check of the answer fails. The removal would miss the attempt. */
 async function logIn(person, password = person.password) {
+  if (!person.hasAccount) return {}
   return call(person, 'POST', 'auth/login', { email: person.email, password })
 }
 
