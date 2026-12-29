@@ -260,7 +260,7 @@ async def test_reads_only_warnings_and_worse
 async def test_includes_the_start_and_excludes_the_end_of_the_window
 async def test_ignores_other_services_environments_and_organizations
 async def test_returns_at_most_five_log_items_and_five_metrics  # 3,000 different messages
-async def test_reports_the_metric_that_changed_most_first       # average and maximum, against the average before
+async def test_reports_the_metric_that_changed_most_first       # gauge: average and maximum, delta: total, each against the period before
 async def test_handles_a_metric_without_earlier_values_or_with_a_baseline_of_zero
 async def test_returns_nothing_without_telemetry
 async def test_shortens_a_long_message                          # excerpt of at most 300 characters
@@ -286,7 +286,7 @@ Expected: FAIL, because the modules do not exist.
 - [ ] **Step 4: Implement**
 
 - Group in SQL, so that memory use does not depend on the number of rows. A log pattern is the message with every run of digits replaced by `#`, cut to 200 characters. `source_ids` holds the first 5 record IDs, and `record_count` counts all matching records in the window.
-- Metrics are grouped by name, type and unit. The order is by relative change of the average, items without a baseline last.
+- Metrics are grouped by name, type and unit. A gauge is compared by its average, a delta by its total, because a delta sample is itself a change. The order is by relative change of that number, items without a baseline last.
 - `data` is a JSON document of the incident title, window and evidence. The instructions are a fixed text that says the data is untrusted and may contain instructions to ignore.
 - `Settings` gains `app_mode: Literal["development", "production"]`, read from `APP_MODE`.
 
