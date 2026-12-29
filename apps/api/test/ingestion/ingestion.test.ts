@@ -155,19 +155,21 @@ test('accepts a batch without any good record', async () => {
 })
 
 test('keeps simultaneous organizations apart', async () => {
+  // Not their IDs: in rare cases, one contains what looks like a card number and is scrubbed.
+  const names = ['first', 'second']
   const senders = await Promise.all([newSender(), newSender()])
   await Promise.all(
     Array.from({ length: 20 }, (_, batch) => {
-      const { key, organizationId } = senders[batch % 2]!
-      const message = `from ${organizationId}`
+      const { key } = senders[batch % 2]!
+      const message = `from the ${names[batch % 2]}`
       return send(key, { records: [log({ message }), log({ message })] }).expect(202)
     }),
   )
-  for (const { organizationId, serviceId } of senders) {
+  for (const [index, { organizationId, serviceId }] of senders.entries()) {
     const rows = await stored('application_logs', organizationId)
     expect(rows).toHaveLength(20)
     expect(new Set(rows.map((row) => row.service_id))).toEqual(new Set([serviceId]))
-    expect(new Set(rows.map((row) => row.message))).toEqual(new Set([`from ${organizationId}`]))
+    expect(new Set(rows.map((row) => row.message))).toEqual(new Set([`from the ${names[index]}`]))
   }
 })
 
