@@ -2,9 +2,11 @@ import { Controller, Get } from '@nestjs/common'
 import type { NestExpressApplication } from '@nestjs/platform-express'
 import type request from 'supertest'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
+import { Access } from '../../src/auth/access.guard.js'
 import { captureOutput, startApp } from '../test-app.js'
 
 @Controller()
+@Access('public')
 class BrokenController {
   @Get('broken/:id')
   broken() {

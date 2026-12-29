@@ -27,7 +27,7 @@ function withUrl(change: (url: URL) => void): string {
 
 async function startApp(databaseUrl: string) {
   const module = await Test.createTestingModule({
-    imports: [AppModule.register({ port: 0, databaseUrl })],
+    imports: [AppModule.register({ port: 0, databaseUrl, webOrigin: 'https://web.test' })],
   }).compile()
   const app = module.createNestApplication({ logger: new ConsoleLogger({ logLevels: ['warn', 'error'] }) })
   await app.init()

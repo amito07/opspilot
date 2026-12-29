@@ -59,6 +59,7 @@ services:
     environment:
       DATABASE_URL: postgresql://opspilot_api:${API_DB_PASSWORD:-api_dev}@postgres:5432/opspilot
       API_PORT: "3001"
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
     ports:
       - "127.0.0.1:3001:3001"
     depends_on: &needs-db-setup

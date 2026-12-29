@@ -1,5 +1,6 @@
 import { Controller, Get, Inject, Logger, ServiceUnavailableException } from '@nestjs/common'
 import type { Pool } from 'pg'
+import { Access } from '../auth/access.guard.js'
 import { errorCode, PG_POOL } from '../database/database.module.js'
 
 // With the pool's connection timeout, this keeps /ready under its 3-second limit.
@@ -7,6 +8,7 @@ import { errorCode, PG_POOL } from '../database/database.module.js'
 const READINESS_QUERY = { text: 'select 1', query_timeout: 1000 }
 
 @Controller()
+@Access('public')
 export class HealthController {
   private readonly logger = new Logger(HealthController.name)
 

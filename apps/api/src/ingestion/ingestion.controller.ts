@@ -1,8 +1,10 @@
 import { Body, Controller, HttpCode, Post, Req, UseGuards } from '@nestjs/common'
+import { Access } from '../auth/access.guard.js'
 import { CredentialGuard, type CredentialRequest, RequiresCapability } from '../credentials/credential.guard.js'
 import { type IngestionResult, IngestionService } from './ingestion.service.js'
 
 @Controller('v1/ingestion')
+@Access('credential')
 @UseGuards(CredentialGuard)
 export class IngestionController {
   constructor(private readonly ingestion: IngestionService) {}

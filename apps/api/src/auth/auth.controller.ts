@@ -1,0 +1,60 @@
+import type { ServerResponse } from 'node:http'
+import { Body, Controller, Get, HttpCode, NotFoundException, Post, Req, Res } from '@nestjs/common'
+import { ApiError } from '../http/api-error.js'
+import { readBody, readEmail, readId } from '../http/input.js'
+import { Access, type SessionRequest } from './access.guard.js'
+import { LoginService } from './login.service.js'
+import { clearSessionCookie, SessionStore, setSessionCookie } from './session.js'
+
+@Controller('v1/auth')
+export class AuthController {
+  constructor(
+    private readonly logins: LoginService,
+    private readonly sessions: SessionStore,
+  ) {}
+
+  @Post('login')
+  @HttpCode(200)
+  @Access('public')
+  async login(@Body() body: unknown, @Res({ passthrough: true }) response: ServerResponse) {
+    const fields = readBody(body, ['email', 'password'])
+    const email = readEmail(fields.email)
+
+    const wait = await this.logins.countAttempt(email)
+    if (wait > 0) {
+      response.setHeader('Retry-After', wait)
+      throw new ApiError(429, 'too_many_attempts', 'Too many attempts for this email. Try again later')
+    }
+    const token = await this.logins.logIn(email, fields.password)
+    if (!token) throw new ApiError(401, 'invalid_login', 'The email or password is wrong')
+    setSessionCookie(response, token)
+    return {}
+  }
+
+  @Post('logout')
+  @HttpCode(204)
+  @Access('signed-in')
+  async logout(@Req() request: SessionRequest, @Res({ passthrough: true }) response: ServerResponse) {
+    await this.sessions.end(request.sessionHash)
+    clearSessionCookie(response)
+  }
+
+  @Get('me')
+  @Access('signed-in')
+  async me(@Req() { session, sessionHash }: SessionRequest) {
+    const { userId: id, email, name, organizationId, organizationName, role } = session
+    return {
+      user: { id, email, name },
+      activeOrganization: organizationId && { id: organizationId, name: organizationName, role },
+      organizations: await this.sessions.listOrganizations(sessionHash),
+    }
+  }
+
+  @Post('active-organization')
+  @HttpCode(204)
+  @Access('signed-in')
+  async switchOrganization(@Req() request: SessionRequest, @Body() body: unknown) {
+    const organizationId = readId(readBody(body, ['organizationId']).organizationId, 'organizationId')
+    if (!(await this.sessions.switchOrganization(request.sessionHash, organizationId))) throw new NotFoundException()
+  }
+}
