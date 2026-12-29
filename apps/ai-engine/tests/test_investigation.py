@@ -196,6 +196,36 @@ async def test_names_a_baseline_without_telemetry_as_a_gap(worker, telemetry, be
     assert report_of(telemetry, investigation_id)["dataGaps"] == expected
 
 
+CUT_LOGS = "Only the 5 most frequent of 6 log patterns are included"
+CUT_METRICS = "Only 5 of 7 metrics are included, those with the largest change first"
+
+
+@pytest.mark.parametrize(
+    ("patterns", "metrics", "gaps"),
+    [
+        (5, 5, []),
+        (6, 5, [CUT_LOGS]),
+        (5, 7, [CUT_METRICS]),
+        (6, 7, [CUT_LOGS, CUT_METRICS]),
+        (6, 0, [CUT_LOGS]),
+        (0, 7, [CUT_METRICS]),
+    ],
+)
+async def test_names_evidence_that_was_cut_as_a_gap(worker, telemetry, patterns, metrics, gaps):
+    telemetry.log("fine", BEFORE, severity="INFO")
+    for letter in "abcdef"[:patterns]:
+        telemetry.log(letter)
+        telemetry.log(f"{letter} only before", BEFORE)  # not a pattern of the window
+    for letter in "abcdefg"[:metrics]:
+        telemetry.metric(letter, 1)
+    investigation_id = telemetry.start_investigation()
+    await claim(worker)
+    await investigate(worker, telemetry.place.organization_id, investigation_id, FakeProvider())
+    report = report_of(telemetry, investigation_id)
+    assert report["dataGaps"] == [*NOT_COLLECTED, *gaps]
+    assert len(report["observations"]) == min(patterns, 5) + min(metrics, 5)
+
+
 @pytest.mark.parametrize("has_telemetry", [True, False])
 async def test_labels_the_report_of_the_fake_model(worker, telemetry, has_telemetry):
     if has_telemetry:

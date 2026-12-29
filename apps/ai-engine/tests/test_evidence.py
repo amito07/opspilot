@@ -17,7 +17,7 @@ TICK = timedelta(microseconds=1)
 
 async def collect(worker: psycopg.AsyncConnection, scope: Scope) -> list[Evidence]:
     async with tenant_transaction(worker, scope.organization_id):
-        return await collect_evidence(worker, scope)
+        return (await collect_evidence(worker, scope)).items
 
 
 async def test_groups_log_messages_that_differ_only_in_numbers(worker, telemetry):
@@ -108,7 +108,10 @@ async def test_returns_at_most_five_log_items_and_five_metrics(worker, telemetry
     telemetry.log("zebra")
     for name in "gfedcba":
         telemetry.metric(name, 1)
-    items = await collect(worker, telemetry.scope)
+    async with tenant_transaction(worker, telemetry.scope.organization_id):
+        collected = await collect_evidence(worker, telemetry.scope)
+    items = collected.items
+    assert (collected.pattern_count, collected.metric_count) == (3001, 7)
     assert [item.label for item in items] == [f"E{number}" for number in range(1, 11)]
     # The most frequent first, then by pattern.
     assert [item.query["pattern"] for item in items[:5]] == ["zebra", "b", "ba", "baa", "baaa"]

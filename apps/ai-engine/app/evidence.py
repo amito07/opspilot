@@ -9,6 +9,7 @@ from psycopg.rows import DictRow, dict_row
 
 # Both queries read the window and the baseline, the equally long period just before it.
 # They group in the database, so memory use here does not depend on the number of records.
+# `group_count` counts all groups, because it is computed before the limit.
 
 _SEVERITIES = ["WARN", "ERROR", "FATAL"]
 
@@ -28,7 +29,8 @@ with records as materialized (
     bool_or(is_long or length(text) > 200) as is_cut,
     count(*) filter (where in_window) as record_count,
     count(*) filter (where not in_window) as count_before,
-    (array_agg(id order by timestamp, id) filter (where in_window))[1:5] as source_ids
+    (array_agg(id order by timestamp, id) filter (where in_window))[1:5] as source_ids,
+    count(*) over () as group_count
   from records
   group by pattern
   having bool_or(in_window)
@@ -64,7 +66,7 @@ with records as (
   group by name, type, unit
   having bool_or(in_window)
 )
-select *
+select *, count(*) over () as group_count
 from metrics
 order by
   case
@@ -114,7 +116,16 @@ class Evidence:
     source_ids: list[UUID]
 
 
-async def collect_evidence(connection: AsyncConnection[Any], scope: Scope) -> list[Evidence]:
+@dataclass(frozen=True)
+class CollectedEvidence:
+    """The most telling items, and how many log patterns and metrics they were chosen from."""
+
+    items: list[Evidence]
+    pattern_count: int
+    metric_count: int
+
+
+async def collect_evidence(connection: AsyncConnection[Any], scope: Scope) -> CollectedEvidence:
     """Compare the window with the period before it. Call this inside `tenant_transaction`."""
     baseline_start, start, end = _periods(scope)
     parameters = {
@@ -134,10 +145,15 @@ async def collect_evidence(connection: AsyncConnection[Any], scope: Scope) -> li
         logs = await (await cursor.execute(_LOGS, parameters)).fetchall()
         metrics = await (await cursor.execute(_METRICS, parameters)).fetchall()
 
-    return [_log_evidence(f"E{number}", row, periods) for number, row in enumerate(logs, 1)] + [
+    items = [_log_evidence(f"E{number}", row, periods) for number, row in enumerate(logs, 1)] + [
         _metric_evidence(f"E{number}", row, periods)
         for number, row in enumerate(metrics, len(logs) + 1)
     ]
+    return CollectedEvidence(items, _group_count(logs), _group_count(metrics))
+
+
+def _group_count(rows: list[DictRow]) -> int:
+    return rows[0]["group_count"] if rows else 0
 
 
 async def has_baseline(connection: AsyncConnection[Any], scope: Scope) -> bool:

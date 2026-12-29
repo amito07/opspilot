@@ -6,7 +6,14 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
-from app.evidence import Evidence, Scope, collect_evidence, describe_period, has_baseline
+from app.evidence import (
+    CollectedEvidence,
+    Evidence,
+    Scope,
+    collect_evidence,
+    describe_period,
+    has_baseline,
+)
 from app.llm import LlmProvider, ModelAnswer, ModelHypothesis, build_prompt
 from app.tenant import tenant_transaction
 
@@ -112,11 +119,28 @@ async def _start(
         raise RuntimeError("The investigation is not queued")
     title, service_id, environment_id, start, end = row
     scope = Scope(organization_id, service_id, environment_id, start, end)
-    evidence = await collect_evidence(connection, scope)
-    data_gaps = list(_NOT_COLLECTED)
+    collected = await collect_evidence(connection, scope)
+    data_gaps = [*_NOT_COLLECTED, *_describe_cuts(collected)]
     if not await has_baseline(connection, scope):
         data_gaps.append(_NO_BASELINE)
-    return _Findings(title, scope, evidence, data_gaps)
+    return _Findings(title, scope, collected.items, data_gaps)
+
+
+def _describe_cuts(collected: CollectedEvidence) -> list[str]:
+    patterns = sum(item.source == "logs" for item in collected.items)
+    metrics = len(collected.items) - patterns
+    cuts = []
+    if patterns < collected.pattern_count:
+        cuts.append(
+            f"Only the {patterns} most frequent of {collected.pattern_count} log patterns "
+            "are included"
+        )
+    if metrics < collected.metric_count:
+        cuts.append(
+            f"Only {metrics} of {collected.metric_count} metrics are included, "
+            "those with the largest change first"
+        )
+    return cuts
 
 
 def _check_answer(text: str, evidence: list[Evidence]) -> ModelAnswer:
