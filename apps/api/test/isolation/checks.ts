@@ -9,7 +9,7 @@ import type { Fixture, Grant, Write } from './fixtures.js'
 
 export type Role = 'opspilot_api' | 'opspilot_worker'
 
-interface Organization {
+export interface Organization {
   id: string
   /** The id of its row in each tenant table. */
   rows: Record<string, string>
@@ -89,7 +89,7 @@ function remove(table: string, id: string | undefined): Statement {
   return { text: `${removeAll(table).text} where id = $1`, values: [id] }
 }
 
-async function createOrganization(admin: Client, fixtures: Record<string, Fixture>): Promise<Organization> {
+export async function createOrganization(admin: Client, fixtures: Record<string, Fixture>): Promise<Organization> {
   const organization: Organization = { id: randomUUID(), rows: {} }
   for (const [table, fixture] of Object.entries(fixtures)) {
     const { text, values } = insert(table, fixture.row(organization.id, organization.rows))
@@ -97,6 +97,13 @@ async function createOrganization(admin: Client, fixtures: Record<string, Fixtur
     organization.rows[table] = rows[0]!.id
   }
   return organization
+}
+
+/** A new organization with a row in every table listed before this one. Some parents allow only one child row. */
+function organizationWithout({ admin, fixtures }: Tenants, table: string): Promise<Organization> {
+  const entries = Object.entries(fixtures)
+  const position = entries.findIndex(([name]) => name === table)
+  return createOrganization(admin, Object.fromEntries(entries.slice(0, position)))
 }
 
 /** Everything the organization has in every tenant table, read past row-level security. */
@@ -112,11 +119,16 @@ async function contentsOf({ admin, fixtures }: Tenants, organization: Organizati
   return contents
 }
 
+interface RunOptions {
+  organization?: Organization | null
+  keep?: boolean
+}
+
 /** Runs one statement in its own transaction, as organization A unless told otherwise. */
 async function run(
   { client, a }: Tenants,
   { text, values }: Statement,
-  { organization = a, keep = true }: { organization?: Organization | null; keep?: boolean } = {},
+  { organization = a, keep = true }: RunOptions = {},
 ) {
   await client.query('begin')
   try {
@@ -131,7 +143,7 @@ async function run(
 }
 
 /** The number of rows a write changed, or the error code that refused it. */
-async function attempt(tenants: Tenants, statement: Statement, options?: { keep: boolean }): Promise<number | string> {
+async function attempt(tenants: Tenants, statement: Statement, options?: RunOptions): Promise<number | string> {
   try {
     return (await run(tenants, statement, options)).rowCount ?? 0
   } catch (error) {
@@ -216,15 +228,15 @@ export async function hasListedGrants(tenants: Tenants, table: string): Promise<
 }
 
 export async function canWriteOwnRow(tenants: Tenants, table: string, write: Write): Promise<void> {
-  const { a } = tenants
   const fixture = fixtureFor(tenants, table)
+  const organization = write === 'insert' ? await organizationWithout(tenants, table) : tenants.a
   const statements: Record<Write, () => Statement> = {
-    insert: () => insert(table, fixture.row(a.id, a.rows)),
-    update: () => update(table, a.rows[table], fixture.change()),
-    delete: () => remove(table, a.rows[table]),
+    insert: () => insert(table, fixture.row(organization.id, organization.rows)),
+    update: () => update(table, organization.rows[table], fixture.change()),
+    delete: () => remove(table, organization.rows[table]),
   }
   // Rolled back, so the other checks keep seeing one row per table.
-  expect(await attempt(tenants, statements[write](), { keep: false })).toBe(1)
+  expect(await attempt(tenants, statements[write](), { organization, keep: false })).toBe(1)
 }
 
 export async function cannotAttach(tenants: Tenants, table: string, parent: string): Promise<void> {

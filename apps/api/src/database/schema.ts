@@ -63,6 +63,84 @@ export interface MetricSamplesTable extends TelemetryTable {
   unit: string | null
 }
 
+export interface IncidentsTable {
+  id: Generated<string>
+  organization_id: string
+  service_id: string
+  environment_id: string
+  title: string
+  severity: string
+  status: Generated<string>
+  window_start: Date
+  window_end: Date
+  created_at: Generated<Date>
+}
+
+export interface InvestigationsTable {
+  id: Generated<string>
+  organization_id: string
+  incident_id: string
+  status: Generated<string>
+  error_code: string | null
+  started_at: OptionalDate
+  finished_at: OptionalDate
+  created_at: Generated<Date>
+}
+
+export interface InvestigationEvidenceTable {
+  id: Generated<string>
+  organization_id: string
+  investigation_id: string
+  label: string
+  source: string
+  summary: string
+  excerpt: string | null
+  /** Written as JSON text. */
+  query: ColumnType<Record<string, unknown>, string>
+  source_ids: string[]
+  created_at: Generated<Date>
+}
+
+export interface InvestigationHypothesesTable {
+  id: Generated<string>
+  organization_id: string
+  investigation_id: string
+  position: number
+  statement: string
+  strength: string
+  created_at: Generated<Date>
+}
+
+export interface HypothesisEvidenceTable {
+  id: Generated<string>
+  organization_id: string
+  investigation_id: string
+  hypothesis_id: string
+  evidence_id: string
+  relation: string
+  created_at: Generated<Date>
+}
+
+export interface InvestigationReportsTable {
+  id: Generated<string>
+  organization_id: string
+  investigation_id: string
+  schema_version: number
+  /** Written as JSON text. */
+  content: ColumnType<Record<string, unknown>, string>
+  created_at: Generated<Date>
+}
+
+export interface JobsTable {
+  id: Generated<string>
+  organization_id: string
+  investigation_id: string
+  status: Generated<string>
+  started_at: OptionalDate
+  finished_at: OptionalDate
+  created_at: Generated<Date>
+}
+
 /** The tables as Kysely sees them. The SQL migrations are the source of truth. */
 export interface Database {
   organizations: OrganizationsTable
@@ -71,4 +149,11 @@ export interface Database {
   integration_credentials: IntegrationCredentialsTable
   application_logs: ApplicationLogsTable
   metric_samples: MetricSamplesTable
+  incidents: IncidentsTable
+  investigations: InvestigationsTable
+  investigation_evidence: InvestigationEvidenceTable
+  investigation_hypotheses: InvestigationHypothesesTable
+  hypothesis_evidence: HypothesisEvidenceTable
+  investigation_reports: InvestigationReportsTable
+  jobs: JobsTable
 }

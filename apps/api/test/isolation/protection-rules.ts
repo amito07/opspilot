@@ -11,6 +11,11 @@ const ALLOWED_EXCEPTIONS = new Set<string>([
   'integration_credentials: policy credential_lookup does not limit rows to the current organization',
   // That check. It returns one credential, and only to a caller that already has its secret's hash.
   'opspilot_api can execute security definer function app.find_credential(text,bytea)',
+  // A worker looks for a job before it knows the organization. Both policies are only for the owner, as above.
+  'jobs: policy job_lookup does not limit rows to the current organization',
+  'jobs: policy job_claiming does not limit rows to the current organization',
+  // That search. It takes one queued job and returns only its id, organization and investigation.
+  'opspilot_worker can execute security definer function app.claim_job()',
 ])
 
 const NOT_SYSTEM_SCHEMA = `n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'`

@@ -65,16 +65,14 @@ describe.each(ROLES)('as %s', (role) => {
     test.each(writes)('can %s its own row', (write) => checks.canWriteOwnRow(tenants, table, write))
   })
 
-  if (role === 'opspilot_api') {
-    describe('across organizations', () => {
-      test.each(childLinks)('cannot attach a %s row to another organization’s %s', (table, parent) =>
-        checks.cannotAttach(tenants, table, parent),
-      )
-      test.each(tables)('cannot move its own %s row to another organization', (table) =>
-        checks.cannotMove(tenants, table),
-      )
-    })
-  }
+  describe('across organizations', () => {
+    test.each(childLinks)('cannot attach a %s row to another organization’s %s', (table, parent) =>
+      checks.cannotAttach(tenants, table, parent),
+    )
+    test.each(tables)('cannot move its own %s row to another organization', (table) =>
+      checks.cannotMove(tenants, table),
+    )
+  })
 })
 
 // Each case breaks a database of its own, so the other test files never see the damage.

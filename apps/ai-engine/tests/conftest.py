@@ -7,9 +7,9 @@ from uuid import UUID
 import psycopg
 import pytest
 
-# `pnpm db:test` recreates this database.
-ADMIN_URL = "postgresql://opspilot:opspilot_dev@127.0.0.1:5435/opspilot_test"
-WORKER_URL = "postgresql://opspilot_worker:worker_dev@127.0.0.1:5435/opspilot_test"
+# `pnpm db:test` recreates this database. The API tests run at the same time and use another one.
+ADMIN_URL = "postgresql://opspilot:opspilot_dev@127.0.0.1:5435/opspilot_worker_test"
+WORKER_URL = "postgresql://opspilot_worker:worker_dev@127.0.0.1:5435/opspilot_worker_test"
 
 
 class Organizations(NamedTuple):

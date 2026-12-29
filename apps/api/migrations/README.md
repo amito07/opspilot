@@ -1,6 +1,6 @@
 # Migrations
 
-Plain SQL, forward-only. `pnpm stack:up` applies new files to the development database and `pnpm db:test` to the test database. `pnpm check` checks the result.
+Plain SQL, forward-only. `pnpm stack:up` applies new files to the development database and `pnpm db:test` to the test databases. `pnpm check` checks the result.
 
 ## Files
 
