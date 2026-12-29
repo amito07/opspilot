@@ -13,11 +13,14 @@ const CHARACTERS = [
   '/*', '.', '@', '-', '_', '+', '1', 'a', ' ', '\t', '\n', '\u00a0', '\u3000', '\u2028',
 ]
 const PIECES = [...TRIGGERS, ...CHARACTERS]
-const TRIPLES = 5000
+// Some patterns are slow only when the text after the repeated part makes them fail.
+const ENDINGS = ['', 'a', '"', '\n', '!']
+const TRIPLES = 4000
 
 interface Shape {
   prefix: string
   repeated: string
+  ending: string
 }
 
 test('takes linear time on every combination of hostile pieces', { timeout: 300_000 }, () => {
@@ -30,10 +33,11 @@ test('takes linear time on every combination of hostile pieces', { timeout: 300_
 })
 
 function* pairs(): Generator<Shape> {
+  let next = 0
   for (const first of PIECES) {
-    for (const second of PIECES) {
-      yield { prefix: first, repeated: second }
-      yield { prefix: '', repeated: first + second }
+    for (const repeated of PIECES) {
+      yield { prefix: first, repeated, ending: ENDINGS[next++ % ENDINGS.length] ?? '' }
+      for (const ending of ENDINGS) yield { prefix: '', repeated: first + repeated, ending }
     }
   }
 }
@@ -48,8 +52,9 @@ function* triples(): Generator<Shape> {
   for (let i = 0; i < TRIPLES; i++) {
     const trigger = pick(TRIGGERS)
     const rest = pick(CHARACTERS) + pick(CHARACTERS)
-    yield { prefix: trigger, repeated: rest }
-    yield { prefix: '', repeated: trigger + rest }
+    const ending = pick(ENDINGS)
+    yield { prefix: trigger, repeated: rest, ending }
+    yield { prefix: '', repeated: trigger + rest, ending }
   }
 }
 
@@ -78,9 +83,9 @@ function isSlow(shape: Shape): boolean {
   return [1, 2, 3].every(() => measure(shape, 16_000, 3) > measure(shape, 4000, 5) * 7.5)
 }
 
-function measure({ prefix, repeated }: Shape, length: number, runs: number): number {
-  // Only whole pieces: a different ending could change what the text means, and with it the time.
-  const text = prefix + repeated.repeat(Math.ceil(length / repeated.length))
+function measure({ prefix, repeated, ending }: Shape, length: number, runs: number): number {
+  // Only whole pieces: cutting one could change what the text means, and with it the time.
+  const text = prefix + repeated.repeat(Math.ceil(length / repeated.length)) + ending
   let fastest = Infinity
   for (let run = 0; run < runs; run++) {
     const started = performance.now()

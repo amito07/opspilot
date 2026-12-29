@@ -5,16 +5,19 @@ const BRACKETS: Record<string, string> = { '[': ']', '{': '}', '(': ')' }
 const SCHEME = /(?:bearer|basic|token|api-?key|negotiate|ntlm|jwt)(?:[ \t]|%20|\+)+(?=[^\s"'\\])/iy
 const LONG_SCHEME = /(?:digest|oauth|signature|hawk|aws4-[\w-]{1,30})[ \t]+\w+=[^\n]*/iy
 // In an authorization header, any word followed by another is a scheme with its credential or parameters.
-// It has no character that WORD stops at, so that a failed attempt reads no further than the value goes.
-const ANY_SCHEME = /[^\s,;&"'`\\]+[ \t]+/y
+// It has no character that AUTHORIZATION_WORD stops at, so that a failed attempt reads no further than the value goes.
+const ANY_SCHEME = /[^\s,;"'`\\]+[ \t]+/y
 const PARAMETER = String.raw`[\w-]+=(?:\\*"[^"\n]*"?|(?:[^\s,"\\]|\\+(?!["\\]))*)`
 const PARAMETERS = new RegExp(String.raw`${PARAMETER}(?:[ \t]*,[ \t]*${PARAMETER})*`, 'y')
-// Everything up to the end of the last pair, whether it has a "=" or not.
-const COOKIES = /[^\s;"\\]*(?:;[ \t]*[^\s;"\\]+)*/y
+// Everything up to the end of the last pair, whether it has a "=" or not. A quote around one cookie's value
+// is followed by the value or by ";". Any other quote, escaped or not, ends the string that holds the header.
+const COOKIE_PART = String.raw`(?:[^\s;"\\]|\\+(?!["\\])|\\*"(?=[\w;]))`
+const COOKIES = new RegExp(String.raw`(?!,(?:\s|$))${COOKIE_PART}*(?:;[ \t]*${COOKIE_PART}+)*`, 'y')
 
 // A separator ends the value only if something new starts after it, because passwords contain them too.
-const WORD =
-  /(?:[^\s,;&"'`\\]|[,;](?!\s|$|\\*["'`]|[\w.-]{1,64}[ ]?[:=])|&(?![\w.[\]%-]{1,64}=)|\\*["'`](?=\w)|\\+(?!["'`\\]))+/y
+const WORD_PARTS = String.raw`[^\s,;&"'\x60\\]|[,;](?!\s|$|\\*["'\x60]|[\w.-]{1,64}[ ]?[:=])|\\*["'\x60](?=\w)|\\+(?!["'\x60\\])`
+const WORD = new RegExp(String.raw`(?:${WORD_PARTS}|&(?![\w.[\]%-]{1,64}=))+`, 'y')
+const AUTHORIZATION_WORD = new RegExp(`(?:${WORD_PARTS}|&)+`, 'y')
 
 /** The part of `text` to replace. Quotes around a value are not included, so that JSON stays readable. */
 export function findValue(text: string, start: number, name: string): { start: number; end: number } {
@@ -22,23 +25,22 @@ export function findValue(text: string, start: number, name: string): { start: n
   if (quoted) return quoted
   // Each search below is used once it succeeds, and a failed one reads no further than the word after it.
   // Searching further and then not using the result would repeat for every value.
-  const isCookie = /cookie$/i.test(name)
-  if ((text[start] ?? '') in BRACKETS) return { start, end: findRest(text, findClosingBracket(text, start), isCookie) }
-  if (isCookie) return { start, end: findRest(text, start, isCookie) }
+  const rest = /cookie$/i.test(name) ? COOKIES : /^authorization$/i.test(name) ? AUTHORIZATION_WORD : WORD
+  if ((text[start] ?? '') in BRACKETS) return { start, end: findEnd(rest, text, findClosingBracket(text, start)) }
   const parameters = matchEnd(LONG_SCHEME, text, start)
   if (parameters !== null) return { start, end: parameters }
 
-  const isAuthorization = /^authorization$/i.test(name)
-  const credential = matchEnd(isAuthorization ? ANY_SCHEME : SCHEME, text, start) ?? start
+  const isAuthorization = rest === AUTHORIZATION_WORD
+  const credential = findEnd(isAuthorization ? ANY_SCHEME : SCHEME, text, start)
   if (isAuthorization && credential > start) {
     const end = findQuoted(text, credential)?.end ?? matchEnd(PARAMETERS, text, credential)
     if (end !== null) return { start, end }
   }
-  return { start, end: findRest(text, credential, false) }
+  return { start, end: findEnd(rest, text, credential) }
 }
 
-function findRest(text: string, start: number, isCookie: boolean): number {
-  return matchEnd(isCookie ? COOKIES : WORD, text, start) ?? start
+function findEnd(pattern: RegExp, text: string, start: number): number {
+  return matchEnd(pattern, text, start) ?? start
 }
 
 function findQuoted(text: string, start: number): { start: number; end: number } | null {

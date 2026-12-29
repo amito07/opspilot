@@ -1,7 +1,7 @@
 const ESCAPE = '\u001b'
-const LINE_SEPARATORS = /[\u2028\u2029]/g
-// Every other space, such as U+00A0. U+FEFF counts as one too, but it has no width and is removed below.
-const UNUSUAL_SPACES = /[^\S\t\n\r \ufeff]/g
+// Such as U+00A0 and U+2028. The others that \s matches are removed below, as control characters or, for
+// U+FEFF, because it has no width.
+const UNUSUAL_SPACES = /[^\S\t\n\v\f\r \ufeff]/g
 // eslint-disable-next-line no-control-regex
 const INVISIBLE_EXCEPT_ESCAPE = /(?![\t\n\u001b])[\p{Cc}\p{Cf}]/gu
 // Terminal colors, as raw characters or as JSON escapes: "password\u001b[0m=x".
@@ -14,7 +14,6 @@ const ESCAPES = [ESCAPE, '\\u001b', '\\x1b']
 export function removeInvisible(text: string): string {
   const visible = text
     .toWellFormed()
-    .replace(LINE_SEPARATORS, '\n')
     .replace(UNUSUAL_SPACES, ' ')
     .replace(INVISIBLE_EXCEPT_ESCAPE, '')
   return removeColors(visible).replaceAll(ESCAPE, '')

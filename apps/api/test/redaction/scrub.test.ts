@@ -155,6 +155,7 @@ test.each([
   'connect ECONNREFUSED 10.0.0.1:5432 for redis://cache:6379',
   'took 0.30000000000000004 ms at 2026-12-29T10:11:12.123Z',
   '1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16',
+  'set cookie : , then retry',
   'trace 0193f0c2-7f4e-7c1a-9d55-0a1b2c3d4e5f',
   'ts=1767000000123456785',
   'bypass: true, compass=north',
@@ -234,8 +235,8 @@ test('keeps nested JSON valid after authorization parameters', () => {
   )
 })
 
-test('turns unusual spaces into plain ones and separators into line breaks', () => {
-  expect(scrub('a\u00a0b\u3000c\u2003d\u2028e\u2029f\tg\nh')).toBe('a b c d\ne\nf\tg\nh')
+test('turns unusual spaces into plain ones', () => {
+  expect(scrub('a\u00a0b\u3000c\u2003d\u2028e\u2029f\tg\nh')).toBe('a b c d e f\tg\nh')
   expect(scrub('login\u2003--password\u00a0hunter2')).toBe('login --password [redacted:secret]')
 })
 
@@ -266,4 +267,44 @@ test.each([
   const started = performance.now()
   for (let i = 0; i < 64; i++) scrub(text)
   expect(performance.now() - started).toBeLessThan(1000)
+})
+
+test.each([
+  String.raw`{"error":"bad header Cookie: sid\u003dhunter2"}`,
+  String.raw`cookie=abc\hunter2`,
+  String.raw`Cookie: sid=abc\u0026hunter2`,
+  String.raw`Cookie: a=b; sid=abc\u0026hunter2`,
+  'JWT-signing key: hunter2',
+  'token-signing key=hunter2',
+  'secret_access key=hunter2',
+  'aws-secret-access key: hunter2',
+  'password-encryption key: hunter2',
+  'client_secret-encryption key=hunter2',
+  'session_id.api key=hunter2',
+  'Cookie: Bearer hunter2',
+  'Cookie: Digest a="b", c=hunter2',
+  'Authorization: a&b=hunter2 c',
+  `insert into "users"values ('hunter2')`,
+  `update "users"set name = 'hunter2'`,
+  `delete from [users]where name = 'hunter2'`,
+  'Cookie: a="hunter2"; b=1',
+  'Cookie: a="b"; c=hunter2',
+  "delete from app . users where name = 'hunter2'",
+  "select u .name from users u where name = 'hunter2'",
+  '--session_id "session_id": hunter2',
+  '--token-stdin password : hunter2',
+  `--db-password pwd': hunter2`,
+  'pass\u000bword=hunter2',
+  'opk_abcd\u000cefghhunter2',
+])('removes the secret behind an unusual name or character in %j', (text) =>
+  expect(scrub(text)).not.toContain('hunter2'),
+)
+
+test('finds an email address that holds a control character', () =>
+  expect(scrub('user@exa\u000bmple.com')).toBe('[redacted:email]'))
+
+test('ends a cookie at an escaped closing quote', () => {
+  expect(scrub(String.raw`{\"m\":\"Cookie: a=b\",\"x\":1}`)).toBe(
+    String.raw`{\"m\":\"Cookie: [redacted:authorization]\",\"x\":1}`,
+  )
 })

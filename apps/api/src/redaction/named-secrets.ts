@@ -1,7 +1,8 @@
 import { findValue } from './secret-value.js'
 
+const KEY_KIND = 'api|access|private|secret|account|encryption|signing|master|service|shared|auth'
 const NAME = [
-  '(?:api|access|private|secret|account|encryption|signing|master|service|shared|auth)[ _-]?key',
+  `(?:${KEY_KIND})[ _-]?key`,
   'pass(?:word|wd|phrase|code)',
   'pwd',
   'secret',
@@ -20,6 +21,7 @@ const CLOSERS = String.raw`(?:\\*["'\x60\])]|%22|%27|%5d){0,3}`
 const ASSIGN = String.raw`${CLOSERS}[ \t]*(?:=>|->|:=|={1,3}|:|%3d|%3a)[ \t]*`
 // Our own replacements contain names too: `[redacted:token]`.
 const NOT_REPLACED = String.raw`(?<!\[redacted:[a-z-]{0,20})`
+const NEXT_ASSIGN = new RegExp(ASSIGN, 'iy')
 const LIST_ITEM = String.raw`["'],\s*(?=["'])`
 
 const AUTHORIZATION = new RegExp(
@@ -28,8 +30,10 @@ const AUTHORIZATION = new RegExp(
 )
 // What leads to the value is optional. A name without a value is then still matched to its end, so that the
 // names inside "tokentokentoken" are not each tried again.
+const REST = String.raw`(?:[\w.]|-(?!>))*`
 const NAMED = new RegExp(
-  String.raw`((?:${NAME})${NOT_REPLACED}(?:[\w.]|-(?!>))*)(` +
+  // The second part is for a two-word name that starts inside the word: "token-signing key".
+  String.raw`((?:${NAME})${NOT_REPLACED}${REST}(?:(?<=${KEY_KIND}) key${REST})*)(` +
     [
       ASSIGN,
       // --password hunter2
@@ -83,6 +87,10 @@ function redactValues(text: string, names: RegExp, replacement: string): string 
     if (/tokens$/i.test(name) && startsWith(COUNT, text, start)) continue
     const value = findValue(text, start, name)
     if (value.end === value.start) continue
+    // After a space, as in `--verify-token password: x`, the next word can be a name with a value of its own.
+    while (match[2].trim() === '' && startsWith(NEXT_ASSIGN, text, value.end)) {
+      value.end = findValue(text, NEXT_ASSIGN.lastIndex, '').end
+    }
     result += text.slice(copiedTo, value.start) + replacement
     copiedTo = names.lastIndex = value.end
   }
