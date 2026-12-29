@@ -25,8 +25,9 @@ const KEY = /^opk_[0-9a-f]{16}_([\w-]{43})$/
 class SafeError extends Error {}
 
 const ctrlC = new AbortController()
-// Only once, so that a second Ctrl+C stops the script at once.
-for (const name of ['SIGINT', 'SIGTERM']) process.once(name, () => ctrlC.abort())
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM']
+// Only once, so that a second Ctrl+C stops the script at once, until it starts to clean up.
+for (const name of STOP_SIGNALS) process.once(name, () => ctrlC.abort())
 const working = AbortSignal.any([ctrlC.signal, AbortSignal.timeout(60_000)])
 
 let failures = 0
@@ -62,16 +63,16 @@ async function operator(args, expected) {
 }
 
 /** Runs SQL as the database admin, who sees every organization. */
-async function sql(text, signal) {
+async function sql(text, options) {
   const psql = ['psql', '-U', 'opspilot', '-d', 'opspilot', '-qAt', '-v', 'ON_ERROR_STOP=1', '--single-transaction']
-  const { stdout } = await compose(['exec', '-T', 'postgres', ...psql], { input: text, signal })
+  const { stdout } = await compose(['exec', '-T', 'postgres', ...psql], { ...options, input: text })
   return stdout.trim()
 }
 
 /** How many rows an organization has in each table. */
-async function countRows(organizationId, signal) {
+async function countRows(organizationId, options) {
   const counts = TABLES.map((table) => `'${table}', (select count(*) from ${table} where ${ownedBy(table, organizationId)})`)
-  return JSON.parse(await sql(`select json_build_object(${counts.join(', ')})`, signal))
+  return JSON.parse(await sql(`select json_build_object(${counts.join(', ')})`, options))
 }
 
 function ownedBy(table, organizationId) {
@@ -203,6 +204,9 @@ async function main(created) {
   for (const service of LOGGING_SERVICES) {
     const { stdout, stderr } = await compose(['logs', '--no-color', '--since', startedAt, service])
     places[`the ${service} logs`] = stdout + stderr
+    // Without this, a search that finds nothing could mean that nothing was read.
+    const control = await compose(['logs', '--no-color', '--tail', '10', service])
+    check(`the ${service} logs can be read`, (control.stdout + control.stderr).trim() !== '')
   }
   for (const [place, text] of Object.entries(places)) {
     const searched = text.toLowerCase()
@@ -214,16 +218,25 @@ async function main(created) {
 /** Deletes the organizations this run created, by exact ID, and everything stored under them. */
 async function cleanUp(created) {
   if (created.length === 0) return
-  const signal = AbortSignal.timeout(30_000)
-  try {
-    for (const id of created) {
-      await sql(TABLES.map((table) => `delete from ${table} where ${ownedBy(table, id)};`).join('\n'), signal)
+  // Every Ctrl+C is ignored from here on. The time limits below still end the script.
+  for (const name of STOP_SIGNALS) process.on(name, () => {})
+  const problems = []
+  for (const id of created) {
+    try {
+      await remove(id)
+    } catch (error) {
+      problems.push(`${id}: ${describe(error)}`)
     }
-    const left = await Promise.all(created.map((id) => countRows(id, signal)))
-    check('the test organizations are removed', left.every((counts) => Object.values(counts).every((count) => count === 0)))
-  } catch (error) {
-    check(`the test organizations are removed (${describe(error)}). Their IDs: ${created.join(', ')}`, false)
   }
+  check(`the test organizations are removed${problems.length ? ` (${problems.join(', ')})` : ''}`, problems.length === 0)
+}
+
+async function remove(id) {
+  // Detached, so that Ctrl+C does not reach docker either.
+  const options = { signal: AbortSignal.timeout(30_000), detached: true }
+  await sql(TABLES.map((table) => `delete from ${table} where ${ownedBy(table, id)};`).join('\n'), options)
+  const left = await countRows(id, options)
+  if (Object.values(left).some((count) => count !== 0)) throw new SafeError('some rows are left')
 }
 
 function describe(error) {

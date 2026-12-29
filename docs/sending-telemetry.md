@@ -17,15 +17,17 @@ pnpm operator create-organization --name "Acme"
 Create a credential for one service in one environment:
 
 ```bash
-pnpm operator create-credential --organization <organization ID> --service payment-service --environment production --capabilities logs,metrics --expires-in-days 90
+pnpm operator create-credential --organization <organization ID> --service payment-service --environment production --capabilities "logs,metrics" --expires-in-days 90
 ```
 
 - This prints the credential once. It cannot be shown again, so put it straight into your secret store.
 - The service and the environment are created if they do not exist. Their names have 1 to 63 lowercase letters, digits and dashes, and start with a letter or digit.
-- `--capabilities` is `logs`, `metrics` or both. `deployments` is accepted too, but there is nothing to send with it yet.
+- `--capabilities` is `logs`, `metrics` or both. `deployments` is accepted too, but there is nothing to send with it yet. Keep the quotes: without them, PowerShell splits the list and the command fails.
 - `--expires-in-days` is 1 to 99999. Without it, the credential never expires. There is no command to revoke one yet, so set it.
 
 ## Send logs
+
+The API listens on this computer only for now: `127.0.0.1`, port 3001.
 
 The examples are for Bash. On Windows, use Git Bash. Put the credential in a variable first:
 
@@ -55,7 +57,7 @@ JSON
 
 | Field | Required | Value |
 |---|---|---|
-| `timestamp` | Yes | An RFC 3339 time with `Z` or an offset, such as `2026-12-29T10:15:30.123Z`. Stored to the millisecond |
+| `timestamp` | Yes | An RFC 3339 time with `Z` or an offset, such as `2026-12-29T10:15:30.123Z`. A fraction has at most 9 digits. Stored to the millisecond |
 | `severity` | Yes | One of the names below, in any case |
 | `message` | Yes | Text that is not empty |
 | `traceId` | No | 32 hexadecimal characters |
@@ -116,7 +118,11 @@ JSON
 
 ## Service and environment
 
-The credential decides the organization, service and environment, so you do not need to send them. If you send `serviceId` or `environment`, next to `records` or inside a record, they must match the credential. Never send `organizationId`.
+The credential decides the organization, service and environment, so you do not need to send them.
+
+- Leave out `serviceId`. It is an internal ID that no command shows yet, and a wrong one refuses the whole request.
+- You can send `environment`, next to `records` or inside a record. It must be exactly the name given to `create-credential`.
+- Never send `organizationId`.
 
 ## Limits
 
@@ -137,7 +143,7 @@ A record with several problems gets one reason.
 |---|---|
 | `invalid_record` | The record is not an object |
 | `record_too_large` | It is over 16 KB, or nested extremely deeply |
-| `unknown_field` | It has a field that is not listed above |
+| `unknown_field` | It has a field that is not listed above. `serviceId` and `environment` do not count as unknown |
 | `invalid_timestamp` | The timestamp is missing or not in the right format |
 | `timestamp_too_old` | It is more than 24 hours old |
 | `timestamp_in_future` | It is more than 5 minutes ahead |
@@ -184,7 +190,7 @@ Only these attributes are stored:
 | Calls | `rpc.system`, `rpc.service`, `rpc.method`, `peer.service` |
 | Origin | `service.version`, `service.instance.id`, `host.name`, `k8s.pod.name`, `k8s.namespace.name`, `cloud.region`, `logger.name`, `thread.name`, `requestId` |
 
-Values must be text, a number, `true` or `false`. **Dropped attributes are not reported**: any other name or kind of value is left out without a word, and the record still counts as accepted.
+Values must be text, a number, `true` or `false`. **Dropped attributes are not reported**: any other name or kind of value is left out without a word, and so is a number that looks like a payment card number. The record still counts as accepted.
 
 ## What scrubbing removes
 
@@ -197,17 +203,24 @@ Messages and text attributes are scrubbed. A secret is replaced by a label, such
 - Credentials in connection strings and URLs
 - Everything after `?` or `#` in a URL. IDs in its path become `{id}`
 - Email addresses and payment card numbers
-- SQL statements. **All text after an SQL statement in the same message is removed too**, so put what you need before it, or in another record
+- These SQL statements: `SELECT ... FROM`, `INSERT INTO`, `REPLACE INTO`, `UPDATE ... SET`, `DELETE FROM` and `MERGE INTO ... USING (`. **All text after the start of the statement in the same message is removed too**, so put what you need before it, or in another record
 
 ## What scrubbing misses
 
 These are known to be stored as they are:
 
-- Passwords written in prose: `the password is x`
+- Passwords and tokens written in prose: `the password is x`, `token x is invalid`
 - The later words of a password with spaces and no quotes. In `password: correct horse battery`, only `correct` is removed
 - A value on the line after its name
+- A name and its value in separate fields: `{"name":"password","value":"x"}` or `<add key="Password" value="x"/>`
+- Values with a very short name, such as `key=` or `pw=`
+- `session=`, `sid=`, `auth=` and `signature=`, except in a `Cookie` header or after the `?` of a URL
+- Short tokens in the path of a URL: `/reset/x7Kp2`
+- What follows `#` in a link that does not start with `/`, `http://` or `https://`: `docs/page#x`
 - `curl -u user:password`
 - The lines of a private key when they are logged without its BEGIN line, for example one line per record
+- The values in other SQL, such as `CALL`, `EXEC`, `CREATE USER ... IDENTIFIED BY`, `ALTER`, `SET`, `GRANT`, and `MERGE` with a table name after `USING`
+- SQL parameters logged apart from their statement: `parameters: $1 = 'x'`
 - SQL written in an unusual way, such as `select id alias from users`, or with spaces around a dot
 - Personal data other than email addresses and card numbers, such as names, phone numbers, postal addresses and IP addresses
 
