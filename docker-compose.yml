@@ -70,6 +70,17 @@ services:
       timeout: 5s
       retries: 20
 
+  # Creates organizations and credentials: `pnpm operator create-organization --name Acme`.
+  operator:
+    # Built by the api service.
+    image: opspilot-api
+    pull_policy: never
+    profiles: [tools]
+    entrypoint: ["node", "dist/operator/main.js"]
+    environment:
+      MIGRATOR_DATABASE_URL: postgresql://opspilot_migrator:${MIGRATOR_DB_PASSWORD:-migrator_dev}@postgres:5432/opspilot
+    depends_on: *needs-db-setup
+
   ai-engine:
     build: apps/ai-engine
     environment:

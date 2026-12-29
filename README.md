@@ -15,8 +15,10 @@ AI-assisted incident investigation. Progress is in [docs/TRACKER.md](docs/TRACKE
 |---|---|
 | `pnpm stack:up` | Build everything, set up the database and start the apps in Docker |
 | `pnpm smoke` | Check that the running apps answer and can reach the database |
+| `pnpm smoke:ingest` | Send test data with fake secrets, check that it is stored correctly and that no secret is, then remove it |
 | `pnpm check` | Run linting, type checks and tests. Starts its own test database in Docker |
 | `pnpm db:test` | Recreate the test database, for running one app's tests on its own |
+| `pnpm operator` | Create an organization or a credential. See [Sending telemetry](docs/sending-telemetry.md) |
 | `pnpm stack:down` | Stop everything and keep the data |
 
 Before the first `pnpm check`, run `pnpm install`.

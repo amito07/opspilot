@@ -9,6 +9,8 @@
     "stack:up": "docker compose up -d --build --wait",
     "stack:down": "docker compose --profile test down",
     "smoke": "node scripts/smoke.mjs",
+    "smoke:ingest": "node scripts/smoke-ingest.mjs",
+    "operator": "docker compose run --rm operator",
     "db:test": "docker compose up -d --wait postgres-test && pnpm --filter @opspilot/api build && node scripts/db-test.mjs",
     "check": "pnpm run db:test && pnpm run --no-bail --aggregate-output \"/^check:/\"",
     "check:api-lint": "pnpm --filter @opspilot/api lint",

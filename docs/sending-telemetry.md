@@ -1,0 +1,216 @@
+# Sending telemetry
+
+How to send logs and metrics from your application to OpsPilot.
+
+**Filter at the source.** OpsPilot scrubs secrets and personal data before it stores anything, but scrubbing cannot catch everything. Your application must not log secrets in the first place. See [what gets through](#what-scrubbing-misses).
+
+## Create a credential
+
+Whoever runs OpsPilot does this, in the OpsPilot folder, with the stack running (`pnpm stack:up`).
+
+Create the organization. This prints its ID:
+
+```bash
+pnpm operator create-organization --name "Acme"
+```
+
+Create a credential for one service in one environment:
+
+```bash
+pnpm operator create-credential --organization <organization ID> --service payment-service --environment production --capabilities logs,metrics --expires-in-days 90
+```
+
+- This prints the credential once. It cannot be shown again, so put it straight into your secret store.
+- The service and the environment are created if they do not exist. Their names have 1 to 63 lowercase letters, digits and dashes, and start with a letter or digit.
+- `--capabilities` is `logs`, `metrics` or both. `deployments` is accepted too, but there is nothing to send with it yet.
+- `--expires-in-days` is 1 to 99999. Without it, the credential never expires. There is no command to revoke one yet, so set it.
+
+## Send logs
+
+The examples are for Bash. On Windows, use Git Bash. Put the credential in a variable first:
+
+```bash
+read -rs OPSPILOT_CREDENTIAL   # paste the credential and press Enter
+```
+
+```bash
+curl http://127.0.0.1:3001/v1/ingestion/logs \
+  -H "Authorization: Bearer $OPSPILOT_CREDENTIAL" \
+  -H "Content-Type: application/json" \
+  --data @- <<JSON
+{
+  "records": [
+    {
+      "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+      "severity": "error",
+      "message": "Connection pool exhausted",
+      "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "spanId": "00f067aa0ba902b7",
+      "attributes": { "http.route": "/pay", "http.response.status_code": 503 }
+    }
+  ]
+}
+JSON
+```
+
+| Field | Required | Value |
+|---|---|---|
+| `timestamp` | Yes | An RFC 3339 time with `Z` or an offset, such as `2026-12-29T10:15:30.123Z`. Stored to the millisecond |
+| `severity` | Yes | One of the names below, in any case |
+| `message` | Yes | Text that is not empty |
+| `traceId` | No | 32 hexadecimal characters |
+| `spanId` | No | 16 hexadecimal characters |
+| `attributes` | No | An object. See [attributes](#attributes) |
+
+| Severity sent | Stored as |
+|---|---|
+| `trace` | `TRACE` |
+| `debug` | `DEBUG` |
+| `info`, `notice` | `INFO` |
+| `warn`, `warning` | `WARN` |
+| `error`, `err` | `ERROR` |
+| `fatal`, `critical`, `alert`, `emergency` | `FATAL` |
+
+## Send metrics
+
+```bash
+curl http://127.0.0.1:3001/v1/ingestion/metrics \
+  -H "Authorization: Bearer $OPSPILOT_CREDENTIAL" \
+  -H "Content-Type: application/json" \
+  --data @- <<JSON
+{
+  "records": [
+    {
+      "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+      "name": "http.server.duration",
+      "type": "gauge",
+      "value": 12.5,
+      "unit": "ms",
+      "attributes": { "http.route": "/pay" }
+    }
+  ]
+}
+JSON
+```
+
+| Field | Required | Value |
+|---|---|---|
+| `timestamp` | Yes | As for logs |
+| `name` | Yes | 1 to 128 characters: letters, digits, `_`, `.`, `/` and `-`, starting with a letter |
+| `type` | Yes | `gauge` for a current value, `delta` for the change since the last sample |
+| `value` | Yes | A number, not text |
+| `unit` | No | 1 to 32 characters: letters, digits and `% { } / . _ ^ * -` |
+| `attributes` | No | As for logs |
+
+## The answer
+
+`202` means that the request was handled, not that every record was stored. Always check `rejected`:
+
+```json
+{ "accepted": 2, "rejected": [{ "index": 1, "reason": "invalid_severity" }] }
+```
+
+`index` is the position in `records`, starting at 0. The good records of the batch are stored, even when others are rejected.
+
+**Repeats are stored twice.** Until duplicate detection arrives in Phase 7, sending a batch again stores it again. After a `202`, do not resend the accepted records. After a timeout or a `500`, the batch may or may not have been stored.
+
+## Service and environment
+
+The credential decides the organization, service and environment, so you do not need to send them. If you send `serviceId` or `environment`, next to `records` or inside a record, they must match the credential. Never send `organizationId`.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Records in a request | 500 |
+| Request body, after decompression | 1 MB (1,048,576 bytes) |
+| One record, as JSON without extra spaces | 16 KB (16,384 bytes) |
+| Attributes in a record, including those that get dropped | 50 |
+| Age of a record | 24 hours |
+| Time ahead of the server's clock | 5 minutes |
+
+## Why a record is rejected
+
+A record with several problems gets one reason.
+
+| Reason | Cause |
+|---|---|
+| `invalid_record` | The record is not an object |
+| `record_too_large` | It is over 16 KB, or nested extremely deeply |
+| `unknown_field` | It has a field that is not listed above |
+| `invalid_timestamp` | The timestamp is missing or not in the right format |
+| `timestamp_too_old` | It is more than 24 hours old |
+| `timestamp_in_future` | It is more than 5 minutes ahead |
+| `invalid_attributes` | `attributes` is not an object |
+| `too_many_attributes` | It has more than 50 attributes |
+| `invalid_severity` | The severity is missing or unknown |
+| `invalid_message` | The message is missing, not text, or empty |
+| `invalid_trace_id`, `invalid_span_id` | The ID has the wrong form, or contains what looks like a payment card number |
+| `invalid_name`, `invalid_unit` | The name or unit has the wrong form, or contains what looks like a secret |
+| `unsupported_metric_type` | The type is not `gauge` or `delta` |
+| `invalid_value` | The value is not a number, or is too large for one |
+
+## Errors
+
+For any other status than `202`, nothing was stored, except possibly after a `500`. The body looks like this:
+
+```json
+{ "error": { "code": "invalid_credential", "message": "A valid ingestion credential is required" } }
+```
+
+| Status | Code | Cause |
+|---|---|---|
+| 400 | `invalid_body` | The body is not JSON, has no filled `records` list, or has an unknown field next to it. Also when `Content-Type` is not `application/json` |
+| 400 | `too_many_records` | More than 500 records |
+| 400 | `organization_not_allowed` | The request contains `organizationId` |
+| 401 | `invalid_credential` | The credential is missing, wrong, expired or revoked. The answer does not say which |
+| 403 | `missing_capability` | The credential is not for this kind of data |
+| 403 | `scope_mismatch` | `serviceId` or `environment` does not match the credential |
+| 404 | `not_found` | The address is wrong |
+| 413 | `body_too_large` | The body is over 1 MB |
+| 415 | `unsupported_media_type` | The character set or compression is not supported |
+| 500 | `internal_error` | Something failed in OpsPilot |
+
+## Attributes
+
+Only these attributes are stored:
+
+| Group | Names |
+|---|---|
+| HTTP | `http.request.method`, `http.response.status_code`, `http.route`, `url.path`, `server.address`, `server.port` |
+| Errors | `error.type`, `exception.type`, `exception.message` |
+| Database | `db.system.name`, `db.operation.name`, `db.client.connection.pool.name`, `db.client.connection.state` |
+| Messaging | `messaging.system`, `messaging.destination.name`, `messaging.operation.name` |
+| Calls | `rpc.system`, `rpc.service`, `rpc.method`, `peer.service` |
+| Origin | `service.version`, `service.instance.id`, `host.name`, `k8s.pod.name`, `k8s.namespace.name`, `cloud.region`, `logger.name`, `thread.name`, `requestId` |
+
+Values must be text, a number, `true` or `false`. **Dropped attributes are not reported**: any other name or kind of value is left out without a word, and the record still counts as accepted.
+
+## What scrubbing removes
+
+Messages and text attributes are scrubbed. A secret is replaced by a label, such as `[redacted:secret]`. When unsure, OpsPilot removes too much.
+
+- Values with a telling name, such as `password=`, `"api_key":` or `client_secret:`
+- `Authorization` and `Cookie` headers, `Bearer` tokens and JWTs
+- Well-known kinds of token, such as those of AWS, GitHub, Stripe, Slack and Google, and OpsPilot credentials
+- Private keys
+- Credentials in connection strings and URLs
+- Everything after `?` or `#` in a URL. IDs in its path become `{id}`
+- Email addresses and payment card numbers
+- SQL statements. **All text after an SQL statement in the same message is removed too**, so put what you need before it, or in another record
+
+## What scrubbing misses
+
+These are known to be stored as they are:
+
+- Passwords written in prose: `the password is x`
+- The later words of a password with spaces and no quotes. In `password: correct horse battery`, only `correct` is removed
+- A value on the line after its name
+- `curl -u user:password`
+- The lines of a private key when they are logged without its BEGIN line, for example one line per record
+- SQL written in an unusual way, such as `select id alias from users`, or with spaces around a dot
+- Personal data other than email addresses and card numbers, such as names, phone numbers, postal addresses and IP addresses
+
+There will be others. If a secret got through, change it: treat it as leaked.
+
+`pnpm smoke:ingest` sends fresh secrets of many kinds to the running stack and checks that none of them reached the database or the logs.
