@@ -91,7 +91,7 @@ Every table has `id uuid primary key default uuidv7()`, `organization_id uuid no
 |---|---|---|
 | `incidents` | `service_id`, `environment_id` → `service_environments`; `title` (1 to 200 characters); `severity` (`sev1`-`sev4`); `status` (`open`, `investigating`, `resolved`, `closed`; default `open`); `window_start`, `window_end` (after the start, at most 6 hours) | select |
 | `investigations` | `incident_id` → `incidents`; `status` (`queued`, `running`, `completed`, `inconclusive`, `failed`, `cancelled`; default `queued`); `error_code`; `started_at`; `finished_at` | select, update (`status`, `error_code`, `started_at`, `finished_at`) |
-| `investigation_evidence` | `investigation_id` → `investigations`; `label` (`^E[1-9][0-9]*$`, unique per investigation); `source` (`logs`, `metrics`); `summary`; `excerpt` (nullable); `query jsonb`; `source_ids uuid[]` | select, insert |
+| `investigation_evidence` | `investigation_id` → `investigations`; `label` (`^E[1-9][0-9]*$`, unique per investigation); `source` (`logs`, `metrics`); `summary`; `excerpt` (nullable); `query jsonb`; `record_count int` (above 0); `source_ids uuid[]` | select, insert |
 | `investigation_hypotheses` | `investigation_id` → `investigations`; `position int` (unique per investigation); `statement`; `strength` (`weak`, `moderate`, `strong`) | select, insert |
 | `hypothesis_evidence` | `investigation_id`; `hypothesis_id` and `evidence_id`, each → its table **including `investigation_id`**; `relation` (`supports`, `contradicts`); unique per pair | select, insert |
 | `investigation_reports` | `investigation_id` → `investigations` (unique); `schema_version int`; `content jsonb` | select, insert |
@@ -245,7 +245,7 @@ git add apps/api && git commit -m "feat(api): create incidents and print reports
 **Interfaces:**
 - Produces:
   - `Scope(organization_id: UUID, service_id: UUID, environment_id: UUID, start: datetime, end: datetime)`, frozen
-  - `Evidence(label: str, source: Literal["logs", "metrics"], summary: str, excerpt: str | None, query: dict[str, object], source_ids: list[UUID])`, frozen
+  - `Evidence(label: str, source: Literal["logs", "metrics"], summary: str, excerpt: str | None, query: dict[str, object], record_count: int, source_ids: list[UUID])`, frozen
   - `collect_evidence(connection, scope: Scope) -> list[Evidence]`, to be called inside `tenant_transaction`
   - `class LlmProvider(Protocol)`: `is_test: bool` and `async def analyze(self, instructions: str, data: str) -> str`, returning JSON text
   - `ModelAnswer(summary, hypotheses, next_steps)` and `ModelHypothesis(statement, strength, supports, contradicts)`, Pydantic models that forbid extra fields; at most 5 hypotheses, statements of 1 to 500 characters, at least 1 entry in `supports`
@@ -285,7 +285,7 @@ Expected: FAIL, because the modules do not exist.
 
 - [ ] **Step 4: Implement**
 
-- Group in SQL, so that memory use does not depend on the number of rows. A log pattern is the message with every run of digits replaced by `#`, cut to 200 characters. `source_ids` holds the first 5 record IDs.
+- Group in SQL, so that memory use does not depend on the number of rows. A log pattern is the message with every run of digits replaced by `#`, cut to 200 characters. `source_ids` holds the first 5 record IDs, and `record_count` counts all matching records in the window.
 - Metrics are grouped by name, type and unit. The order is by relative change of the average, items without a baseline last.
 - `data` is a JSON document of the incident title, window and evidence. The instructions are a fixed text that says the data is untrusted and may contain instructions to ignore.
 - `Settings` gains `app_mode: Literal["development", "production"]`, read from `APP_MODE`.
