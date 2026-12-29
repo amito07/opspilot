@@ -76,9 +76,18 @@ export async function operator(args, expected) {
 
 /** Creates an organization and adds its ID to `toRemove`. */
 export async function createOrganization(name, toRemove) {
-  const id = await operator(['create-organization', '--name', name], UUID)
-  toRemove.add(id)
-  return id
+  try {
+    const id = await operator(['create-organization', '--name', name], UUID)
+    toRemove.add(id)
+    return id
+  } catch (error) {
+    // Printed here, because after Ctrl+C the run only says that it was interrupted. With a cause, docker was
+    // stopped halfway. Without one, it never started.
+    if (error.cause?.name === 'TimeoutError') {
+      console.log(`NOTE create-organization took too long. It may have left an organization named "${name}" behind`)
+    }
+    throw error
+  }
 }
 
 /** Runs SQL as the database admin, who sees every organization. */
@@ -142,7 +151,8 @@ export async function run(main, { limitMs }) {
   } catch (error) {
     const needsHint = !ctrlC.signal.aborted && !(error instanceof CommandError)
     const hint = needsHint ? '. Is the stack running? Start it with pnpm stack:up' : ''
-    check(`the run was completed (${describe(error)})${hint}`, false)
+    const reason = ctrlC.signal.aborted ? 'interrupted' : describe(error)
+    check(`the run was completed (${reason})${hint}`, false)
   } finally {
     await cleanUp(toRemove)
   }
@@ -162,7 +172,9 @@ async function cleanUp(toRemove) {
       problems.push(`${id}: ${describe(error)}`)
     }
   }
-  check(`the test organizations are removed${problems.length ? ` (${problems.join(', ')})` : ''}`, problems.length === 0)
+  // With the number, because the demo can keep one.
+  const removed = toRemove.size === 1 ? '1 test organization is removed' : `${toRemove.size} test organizations are removed`
+  check(`${removed}${problems.length ? ` (${problems.join(', ')})` : ''}`, problems.length === 0)
 }
 
 async function remove(id) {
@@ -174,7 +186,12 @@ async function remove(id) {
 }
 
 function describe(error) {
-  if (ctrlC.signal.aborted) return 'interrupted'
   if (error instanceof SafeError) return error.message
+  if (isTimeout(error)) return 'it took too long'
   return error.cause?.code ?? error.code ?? error.name
+}
+
+function isTimeout(error) {
+  // A stopped docker command has the reason as its cause.
+  return [error.name, error.cause?.name].includes('TimeoutError')
 }
