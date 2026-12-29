@@ -98,13 +98,13 @@ Shared errors: `401 not_signed_in`, `403 forbidden` (role too low), `403 no_acti
 | `identity.login_attempts` | `email_hash` (32 bytes, primary key); `count`; `window_start` | none |
 | `organization_members` | `id`; `organization_id`; `user_id` → `identity.users`; `role` (`viewer`, `engineer`, `admin`); `created_at`; unique (`organization_id`, `user_id`) | select, update (`role`), delete |
 
-Functions for `opspilot_api`. Hashes are `bytea`:
+Functions for `opspilot_api`. Hashes are `bytea`. Emails are passed as text, and only the database trims, lower-cases and hashes them, so there is one rule:
 
 | Function | Result |
 |---|---|
-| `app.count_login_attempt(email_hash)` | Seconds to wait, 0 when allowed. Counts in the same statement, and removes expired rows without waiting for locked ones |
+| `app.count_login_attempt(email)` | Seconds to wait, 0 when allowed. Counts in the same statement, and removes expired rows without waiting for locked ones |
 | `app.find_login(email)` | `user_id`, `password_hash` |
-| `app.create_session(user_id, password_hash, token_hash, email_hash)` | `true` if the password hash is still the current one. Clears the attempts and the user's expired sessions. The active organization is the oldest membership |
+| `app.create_session(user_id, password_hash, token_hash)` | `true` if the password hash is still the current one. Clears the attempts and the user's expired sessions. The active organization is the oldest membership |
 | `app.find_session(token_hash)` | `user_id`, `email`, `name`, `organization_id`, `organization_name`, `role`. The last three are read from the live membership, so null after a removal. Applies both expiry limits, and updates `last_used_at` at most once a minute |
 | `app.list_organizations(token_hash)` | `id`, `name`, `role` |
 | `app.switch_organization(token_hash, organization_id)` | `true` if the user is a member there |
@@ -203,7 +203,7 @@ test('a user without an organization can sign in, and gets no_active_organizatio
 
 - The guard is global (`APP_GUARD`). Its order: declared access, origin (for anything but `GET` and `HEAD`), session, active organization, role. Roles are ranked, so an admin can do what an engineer can.
 - Login order: count the attempt, find the account, check the password (against a fixed hash with the same cost when there is no account), create the session.
-- The guard removes the cookie header from the request after reading it, as `takeKey` does for credentials.
+- The guard removes the cookie header from the request after reading it, as `takeKey` does for credentials. On every route it leaves the hash of the presented session token as `request.sessionHash: Buffer | null`. On a public route it does not look the session up. Accepting an invite needs this.
 - Every response gets `Cache-Control: no-store`.
 - Mark the health routes `public` and the ingestion routes `credential`.
 
@@ -266,6 +266,7 @@ test('invite-admin refuses an unknown organization, and never repeats a wrong ar
 
 - Changing or removing a member first locks the organization's row, then counts the other admins.
 - Accepting locks the invite row, then the user row. Task 4 depends on that user lock.
+- When the email has no account, a name and password are required, whoever is signed in, and the new session replaces the cookie. When it has one, any name or password in the body is ignored, the current session stays, and its active organization becomes the one joined.
 
 - [ ] **Step 4: Verify and commit**
 
