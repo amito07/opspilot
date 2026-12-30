@@ -19,6 +19,9 @@ test.each([
   'https://grafana.example.com/d/0193f0c2-7f4e-7c1a-9d55-0a1b2c3d4e5f/pool?from=2026-12-30T10:00:00Z&to=now',
   'https://wiki.example.com/2026-12-30-postmortem-payments',
   'https://localhost:3000/@acme/app?tab=logs',
+  'https://acme.slack.com/archives/C024BE7LD/p1735552920123456',
+  'https://logs.example.com/export/20261230T104200Z?until=20261230T114200Z',
+  'https://host/a?status_code=500&error-code=E17&country_code=DE&my[error_code]=5',
   'See /runbooks/pool?step=3#raise-the-limit (or runbooks/1234).',
   'https://status.example.com/?monkey=1&statuscode=503&encode=x&signatures=2',
   "It didn't help, and that's why Ada's fix is next.",
@@ -29,15 +32,40 @@ test.each([
   ['https://bob:hunter2@host/a?b=1#c', 'https://host/a?b=1#c'],
   ['https://bob:pa/hunter2@host/a', 'https://host/a'],
   ['https://bob:pa?hunter2@host/a', 'https://host/a'],
-  ['https://bob:12?hunter2@host/a', 'https://host/a'],
+  ['https://bob:12?hunter2@host/a', 'https://[redacted:credentials]@host/a'],
   [String.raw`https:\/\/bob:hunter2@host\/a`, String.raw`https:\/\/host\/a`],
   ['https://a.example/login?next=https://bob:hunter2@host/b', 'https://a.example/login?next=https://host/b'],
   [
     'https://a.example/login?next=https%3A%2F%2Fbob%3Ahunter2%40host%2Fb',
     'https://a.example/login?next=https%3A%2F%2Fhost%2Fb',
   ],
-  [`${WEBHOOK}${MIXED}`, `${WEBHOOK}[redacted:token]`],
-  [`hooks.slack.com/services/T000/B000/${MIXED}.`, 'hooks.slack.com/services/T000/B000/[redacted:token].'],
+  // Partly encoded, and encoded twice.
+  ['https://a.example/login?next=https%3A//bob%3Ahunter2%40host/b', 'https://a.example/login?next=https%3A//host/b'],
+  ['https://a.example/login?next=http%3A%2F%2Fbob:hunter2@host/x', 'https://a.example/login?next=http%3A%2F%2Fhost/x'],
+  ['https://a.example/login?next=postgres%3A//app%3Ahunter2%40db/x', 'https://a.example/login?next=postgres%3A//db/x'],
+  ['https://host/a?next=https%253A%252F%252Fbob%253Ahunter2%2540host', 'https://host/a?next=https%253A%252F%252Fhost'],
+  [
+    'https://a.example/x?next=https%3A%2F%2Fbob%3Ahun%2Fter2%40host%2Fb',
+    'https://a.example/x?next=https%3A%2F%2Fhost%2Fb',
+  ],
+  // Not certain to be a password, so the link must not seem to lead somewhere else.
+  ['https://host:8080?to=team@acme.example', 'https://[redacted:credentials]@acme.example'],
+  ['https://host:8080#x@y', 'https://[redacted:credentials]@y'],
+  ['http://localhost:${PORT}/users?email=ada@b.example', 'http://[redacted:credentials]@b.example'],
+  // The whole address of a webhook is a secret, whatever its parts look like.
+  [`${WEBHOOK}${MIXED}`, 'https://hooks.slack.com/services/[redacted:token]'],
+  [`hooks.slack.com/services/T000/B000/${MIXED}.`, 'hooks.slack.com/services/[redacted:token].'],
+  [
+    `https://acme.webhook.office.com/webhookb2/0193f0c2-7f4e-7c1a-9d55-0a1b2c3d4e5f@x/IncomingWebhook/${HASH}/1 broke`,
+    'https://acme.webhook.office.com/webhookb2/[redacted:token] broke',
+  ],
+  ['https://discord.com/api/webhooks/1234/Ab-Cd_Ef', 'https://discord.com/api/webhooks/[redacted:token]'],
+  ['https://discordapp.com/api/webhooks/1234/Ab-Cd_Ef', 'https://discordapp.com/api/webhooks/[redacted:token]'],
+  ['(https://hooks.zapier.com/hooks/catch/123456/abcd12f/)', '(https://hooks.zapier.com/hooks/catch/[redacted:token])'],
+  ['https://host/a?card=4111%201111%201111%201111&b=1', 'https://host/a?card=[redacted:card]&b=1'],
+  ['https://host/a?card=4111+1111+1111+1111', 'https://host/a?card=[redacted:card]'],
+  ['https://host/a?card=4111%2D1111%2D1111%2D1111', 'https://host/a?card=[redacted:card]'],
+  ['https://host/a?x=1;sig=hunter2', 'https://host/a?x=1;sig=[redacted:secret]'],
   [`/hooks/${MIXED}/run`, '/hooks/[redacted:token]/run'],
   [`https://host/a?state=${MIXED}&b=1#${MIXED}`, 'https://host/a?state=[redacted:token]&b=1#[redacted:token]'],
   ['https://host/0123456789abcdeg', 'https://host/[redacted:token]'],
@@ -48,7 +76,9 @@ test.each([
 
 test.each([
   ...['sig', 'signature', 'code', 'key', 'auth', 'ticket', 'CODE', 'X-Amz-Signature', 'x_signature'],
-  ...['X-Amz-Credential', 'X-Amz-Security-Token', 'token', 'access_token', 'password'],
+  ...['X-Amz-Credential', 'X-Amz-Security-Token', 'auth_code', 'authorization_code'],
+  ...['verification_code', 'reset-code', 'oauth_verifier', 'sid', 'session', 'hmac', 'sign', 'pw', 'user[code]'],
+  ...['code[]', 'user%5Bcode%5D', 'token', 'access_token', 'password'],
 ])('removes the value of the parameter %s', (name) => {
   const removed = `${name}=[redacted:secret]`
   for (const place of ['https://host/a?b=1&', 'https://host/a#', '/reset?', 'reset?', 'see &amp;']) {
@@ -211,6 +241,12 @@ test.each([
   ['delete from a; ', "'\\"],
   ['delete from a; ', '%27a\n'],
   ['delete from a; =', ' '],
+  ['https://a?', '%25'],
+  ['https://a?', '%3A//'],
+  ['https://a?', '[code'],
+  ['https://a?', ';'],
+  ['https://a?', '4111%20'],
+  ['', 'hooks.slack.com/services/'],
 ])('stays fast on %j followed by many %j', (start, piece) => {
   // The longest comment, all in characters that count as two. The labels make some of these texts six times longer.
   const text = (start + piece.repeat(8000)).slice(0, 8000)
