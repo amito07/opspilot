@@ -1,7 +1,7 @@
 import { NotFoundException } from '@nestjs/common'
 import { expect, test } from 'vitest'
 import { ApiError } from '../../src/http/api-error.js'
-import { readBody, readEmail, readId, readName } from '../../src/http/input.js'
+import { readBody, readEmail, readId, readName, readSlug } from '../../src/http/input.js'
 
 function errorOf(read: () => unknown): unknown {
   try {
@@ -90,3 +90,22 @@ test.each([
   expect(error).toMatchObject({ error: { code: 'invalid_request', details: { field: 'name' } } })
   expect(JSON.stringify(error)).not.toContain('planted')
 })
+
+test('reads a slug as it is written', () => {
+  for (const slug of ['a', '7-eleven', 'payment-service', 'x'.repeat(63)]) expect(readSlug(slug, 'name')).toBe(slug)
+})
+
+test.each([undefined, 7, ['planted'], '', 'Planted', 'planted name', '-planted', 'planted\n', 'x'.repeat(64)])(
+  'refuses a slug that breaks the rule, and names only the field (%#)',
+  (value) => {
+    const error = errorOf(() => readSlug(value, 'service'))
+    expect(error).toEqual({
+      error: {
+        code: 'invalid_request',
+        // The operator command prints this with `--` in front.
+        message: 'service must be 1 to 63 lowercase letters, digits and dashes, starting with a letter or digit',
+        details: { field: 'service' },
+      },
+    })
+  },
+)

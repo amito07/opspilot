@@ -19,6 +19,11 @@ export const ROUTES = {
   'POST v1/invites': 'admin',
   'POST v1/invites/:token/accept': 'public',
   'GET v1/audit-events': 'admin',
+  'GET v1/services': 'viewer',
+  'POST v1/services': 'admin',
+  'GET v1/services/:id': 'viewer',
+  'PATCH v1/services/:id': 'admin',
+  'POST v1/services/:id/environments': 'admin',
   'POST v1/ingestion/logs': 'credential',
   'POST v1/ingestion/metrics': 'credential',
 }

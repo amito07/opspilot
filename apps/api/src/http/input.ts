@@ -3,6 +3,8 @@ import { UUID } from '../database/tenant-database.js'
 import { ApiError } from './api-error.js'
 
 const MAX_EMAIL_LENGTH = 254
+// The same rule as in 0002_services.sql.
+const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/
 // \p{C} and \p{DI} are the characters that are not drawn, and U+2800 is drawn as a blank. With one of them, two
 // different emails would look the same.
 const EMAIL = /^[^@\s\p{C}\p{DI}\u2800]+@[^@\s\p{C}\p{DI}\u2800]+$/u
@@ -48,6 +50,12 @@ export function readName(value: unknown, field: string, maxLength: number): stri
     if (Array.from(name).length <= maxLength && VISIBLE.test(name) && !NOT_IN_A_NAME.test(name)) return name
   }
   throw invalidField(field, `must have 1 to ${maxLength} characters, all on one line`)
+}
+
+/** The name of a service or environment, which senders write in their requests. */
+export function readSlug(value: unknown, field: string): string {
+  if (typeof value === 'string' && SLUG.test(value)) return value
+  throw invalidField(field, 'must be 1 to 63 lowercase letters, digits and dashes, starting with a letter or digit')
 }
 
 /** An ID to look up. A malformed one cannot exist, so it gets the same answer as an unknown one. */

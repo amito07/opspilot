@@ -96,7 +96,7 @@ interface CurrentMember {
  * Makes all changes by admins in an organization wait for each other, then returns its members. The caller must still
  * be an admin: the guard checked that before the wait, and the change before this one may have ended it.
  */
-async function lockForAdmin(
+export async function lockForAdmin(
   trx: Transaction<Database>,
   organizationId: string,
   callerId: string,

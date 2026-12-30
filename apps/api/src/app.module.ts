@@ -8,6 +8,7 @@ import { HealthController } from './health/health.controller.js'
 import { ErrorFilter } from './http/error.filter.js'
 import { IngestionModule } from './ingestion/ingestion.module.js'
 import { MembersModule } from './members/members.module.js'
+import { ServicesModule } from './services/services.module.js'
 
 @Module({})
 export class AppModule {
@@ -19,6 +20,7 @@ export class AppModule {
         AuthModule.register(config.webOrigin),
         MembersModule,
         AuditModule,
+        ServicesModule,
         IngestionModule,
       ],
       controllers: [HealthController],

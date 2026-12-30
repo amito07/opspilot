@@ -3,7 +3,8 @@ import { parseArgs } from 'node:util'
 import { Pool } from 'pg'
 import { OPERATOR } from '../audit/audit.js'
 import { TenantDatabase, UUID } from '../database/tenant-database.js'
-import { readEmail } from '../http/input.js'
+import { ApiError } from '../http/api-error.js'
+import { readEmail, readSlug } from '../http/input.js'
 import { createIncident, SEVERITIES, type Severity, startInvestigation } from '../incidents/incidents.js'
 import { formatReport, loadInvestigation } from '../incidents/report.js'
 import { toMilliseconds } from '../ingestion/records.js'
@@ -24,9 +25,6 @@ type Command = keyof typeof COMMANDS
 
 // The options that take no value.
 const FLAGS = ['wait']
-
-// The same rule as in 0002_services.sql.
-const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -160,13 +158,14 @@ async function showReport(
   return text
 }
 
+// The API's rule, with the option's name in the message.
 function readName(option: string, name: string): string {
-  if (!NAME.test(name)) {
-    throw new Error(
-      `--${option} must be 1 to 63 lowercase letters, digits and dashes, starting with a letter or digit`,
-    )
+  try {
+    return readSlug(name, option)
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error
+    throw new Error(`--${error.message}`, { cause: error })
   }
-  return name
 }
 
 // Checked here, because Postgres repeats a malformed ID in its error.

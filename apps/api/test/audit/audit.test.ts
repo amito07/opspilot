@@ -118,6 +118,12 @@ async function invite({ admin }: Workspace, email: string, role: Role) {
   return response.body as { id: string; token: string }
 }
 
+/** Its own entry is in the log after this. */
+async function addService({ admin }: Workspace) {
+  const body = { name: 'search', environments: ['production'] }
+  return (await send('post', 'services', admin.cookie, body).expect(201)).body as { id: string }
+}
+
 function newEmail(): string {
   return `${randomName()}@example.com`
 }
@@ -174,6 +180,30 @@ const CHANGES: Record<string, (workspace: Workspace) => Change | Promise<Change>
       action: 'invite.created',
       target: (body) => body.id,
       details: { role: 'engineer', email },
+    }
+  },
+  'POST v1/services': ({ admin }) => ({
+    request: () => send('post', 'services', admin.cookie, { name: 'search', environments: ['staging', 'dev'] }),
+    action: 'service.created',
+    target: (body) => body.id,
+    details: { name: 'search', environments: ['staging', 'dev'] },
+  }),
+  'PATCH v1/services/:id': async (workspace) => {
+    const { id } = await addService(workspace)
+    return {
+      request: () => send('patch', `services/${id}`, workspace.admin.cookie, { name: 'search-v2' }),
+      action: 'service.renamed',
+      target: () => id,
+      details: { from: 'search', to: 'search-v2' },
+    }
+  },
+  'POST v1/services/:id/environments': async (workspace) => {
+    const { id } = await addService(workspace)
+    return {
+      request: () => send('post', `services/${id}/environments`, workspace.admin.cookie, { name: 'dev' }),
+      action: 'environment.created',
+      target: (body) => body.id,
+      details: { serviceId: id, name: 'dev' },
     }
   },
 }
