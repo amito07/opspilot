@@ -1,7 +1,7 @@
 import type { NestExpressApplication } from '@nestjs/platform-express'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { configureApp } from '../../src/http/configure-app.js'
-import { PLANTED } from '../redaction/planted-secrets.js'
+import { PLANTED_IN_WRITTEN } from '../redaction/planted-secrets.js'
 import { captureOutput, type Http, queryAsAdmin, startApp } from '../test-app.js'
 import { addResult, addWorkspace, create, errorBody, join, type Member, type Result, send } from './workspace.js'
 
@@ -131,16 +131,29 @@ test('a reviewer who left keeps the name', async () => {
   expect(await reviewsIn(result, admin)).toMatchObject([[{ reviewer: { name: leaving.name } }], []])
 })
 
+test('keeps the words after a query in a note, and still removes a password', async () => {
+  const { id, engineer, result } = await addReviewable()
+  const text = 'Ran UPDATE settings SET pool = 100 on production. Root cause: pool too small. Ada owns the follow-up.'
+  for (const [note, expected] of [
+    [text, text],
+    [`${text} password=hunter2`, `${text} password=[redacted:secret]`],
+  ] as const) {
+    const response = await review(engineer, result, { decision: 'accepted', note }).expect(201)
+    expect(response.body).toMatchObject({ note: expected })
+  }
+  expect(JSON.stringify(await stored(id))).not.toContain('hunter2')
+})
+
 test('scrubs a secret from a review note', async () => {
   const { id, engineer, result, incident } = await addReviewable()
   const output = captureOutput()
   const answers: string[] = []
   const statuses: number[] = []
   // A control character or half of a pair is refused.
-  const expected = PLANTED.map(({ text }) => (/[\0\ud800]/.test(text) ? 400 : 201))
+  const expected = PLANTED_IN_WRITTEN.map(({ text }) => (/[\0\ud800]/.test(text) ? 400 : 201))
   // Ten at a time, because one by one they take too long next to the other test files.
-  for (let start = 0; start < PLANTED.length; start += 10) {
-    const batch = PLANTED.slice(start, start + 10)
+  for (let start = 0; start < PLANTED_IN_WRITTEN.length; start += 10) {
+    const batch = PLANTED_IN_WRITTEN.slice(start, start + 10)
     for (const { status, text } of await Promise.all(
       batch.map((secret) => review(engineer, result, { decision: 'rejected', note: secret.text })),
     )) {
@@ -159,6 +172,6 @@ test('scrubs a secret from a review note', async () => {
   expect(state.reviews).toHaveLength(expected.filter((status) => status === 201).length)
   const places = { answers: answers.join('\n'), logged, stored: JSON.stringify(state) }
   for (const [place, content] of Object.entries(places)) {
-    for (const { name, secret } of PLANTED) expect(content.includes(secret), `${name} in ${place}`).toBe(false)
+    for (const { name, secret } of PLANTED_IN_WRITTEN) expect(content.includes(secret), `${name} in ${place}`).toBe(false)
   }
 })

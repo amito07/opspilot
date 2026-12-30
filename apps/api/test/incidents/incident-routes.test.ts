@@ -3,7 +3,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express'
 import { Client } from 'pg'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { configureApp } from '../../src/http/configure-app.js'
-import { PLANTED } from '../redaction/planted-secrets.js'
+import { PLANTED_IN_WRITTEN } from '../redaction/planted-secrets.js'
 import { captureOutput, type Http, queryAsAdmin, startApp, waitUntilBlocked } from '../test-app.js'
 import * as workspaces from './workspace.js'
 import {
@@ -233,7 +233,7 @@ test('scrubs a secret from a title and a comment', async () => {
   const answers: string[] = []
   const statuses: number[] = []
   const expected: number[] = []
-  for (const { text } of PLANTED) {
+  for (const { text } of PLANTED_IN_WRITTEN) {
     // A control character or half of a pair is refused. Of the rest, only a comment may have line breaks.
     const refused = /[\0\ud800]/.test(text)
     const title = text.replaceAll('\n', ' ')
@@ -261,8 +261,24 @@ test('scrubs a secret from a title and a comment', async () => {
   expect(state.incidents).toHaveLength(accepted + 1)
   const places = { answers: answers.join('\n'), logged, stored: JSON.stringify(state) }
   for (const [place, content] of Object.entries(places)) {
-    for (const { name, secret } of PLANTED) expect(content.includes(secret), `${name} in ${place}`).toBe(false)
+    for (const { name, secret } of PLANTED_IN_WRITTEN) expect(content.includes(secret), `${name} in ${place}`).toBe(false)
   }
+})
+
+test('keeps the words after a query, and still removes a password', async () => {
+  const workspace = await addWorkspace()
+  const { engineer } = workspace
+  const text = 'Ran UPDATE settings SET pool = 100 on production. Root cause: pool too small. Ada owns the follow-up.'
+  const incident = await create(workspace, { title: text })
+  expect(incident.title).toBe(text)
+  const comment = async (body: string) =>
+    (await send('post', `incidents/${incident.id}/comments`, engineer.cookie, { body }).expect(201)).body as object
+  expect(await comment(text)).toMatchObject({ body: text })
+
+  const [secret, scrubbed] = [`${text} password=hunter2`, `${text} password=[redacted:secret]`]
+  expect((await change(workspace, incident, { title: secret }).expect(200)).body).toMatchObject({ title: scrubbed })
+  expect(await comment(secret)).toMatchObject({ body: scrubbed })
+  expect(JSON.stringify(await stateOf(workspace.id))).not.toContain('hunter2')
 })
 
 const STATUSES = ['open', 'investigating', 'resolved', 'closed']

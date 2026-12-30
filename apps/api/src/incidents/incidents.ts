@@ -6,7 +6,7 @@ import type { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
 import { VISIBLE } from '../http/input.js'
 import { lockOrganization } from '../members/members.service.js'
-import { scrub } from '../redaction/scrub.js'
+import { scrubWritten } from '../redaction/scrub.js'
 
 export const SEVERITIES = ['sev1', 'sev2', 'sev3', 'sev4'] as const
 export type Severity = (typeof SEVERITIES)[number]
@@ -212,7 +212,7 @@ export function checkWindow(from: Date, to: Date): void {
 /** The scrubbed text, or null if that leaves nothing or more than `maxLength` characters. A label can be longer. */
 export function scrubWithin(text: string, maxLength: number): string | null {
   // Trimmed again, because scrubbing can remove an invisible character that stood before a space.
-  const scrubbed = scrub(text.trim()).trim()
+  const scrubbed = scrubWritten(text.trim()).trim()
   // Counts characters as Postgres does. `length` would count an emoji twice.
   const length = [...scrubbed].length
   return length >= 1 && length <= maxLength ? scrubbed : null
