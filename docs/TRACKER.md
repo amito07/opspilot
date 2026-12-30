@@ -96,6 +96,7 @@ The plan's own list of later work is in its last section. These came up while bu
 - Before outside customers: an invite link shows the admin who holds it whether that email has an account. Only email delivery closes this.
 - Before outside customers: a migration that stops the API role from reopening a replaced invite. No code does that today.
 - Phase 12: a list of open invites. Until then, a mistaken invite is cancelled by inviting the same email again, or by waiting 72 hours.
+- Phase 12: the forms for a new incident and a comment must block a second submit. Only starting an investigation has an `Idempotency-Key`, so sending one of these twice stores it twice.
 - Phase 12: check the session cookie in Firefox and Safari. Chrome and Edge store it on `http://localhost` and send it back.
 - Phase 15: a login limit per network address in the reverse proxy. Today there is only the limit per email. The limit on password hashing protects ingestion, but a flood can still block logins, invites and resets.
 - Phase 15: the reverse proxy must not log the paths of `/v1/invites/*/accept` and `/v1/password-resets/*`, because they contain tokens.

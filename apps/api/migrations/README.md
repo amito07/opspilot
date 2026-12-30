@@ -82,6 +82,7 @@ Every change that a person, the operator command or the worker makes in an organ
 - only if something changed
 - without a title, comment, note, key or token in `details`. Only entries about members, invites and password resets hold an email
 - with `incidentId` if the change is about an incident. That also puts it in the incident's timeline
+- not for an accepted invite or a used password reset. The database functions `identity.join_by_invite` and `app.use_password_reset` write those entries themselves, so a call would record them twice
 
 A new kind of entry needs a name in `AuditAction`. A new route that changes something also goes into the table in [audit.test.ts](../test/audit/audit.test.ts), which checks its entry. The worker writes its own entries, in [investigation.py](../../ai-engine/app/investigation.py).
 

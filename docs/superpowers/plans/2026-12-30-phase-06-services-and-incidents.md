@@ -39,7 +39,7 @@
 - **Names of environments cannot change, and nothing is deleted.** Senders name their environment in requests, and old incidents point to both.
 - **An incident's window, service and environment cannot change.** Its evidence was collected for them. Create a new incident instead.
 - **Incident numbers count up from 1 in each organization.** The API returns the number, and screens show it as `INC-014`.
-- **Status changes:** `open` to `investigating` or `resolved`; `investigating` to `resolved`; `resolved` to `closed` or `open`; `closed` to `open`. Starting an investigation sets `investigating`, also on a resolved incident, as today.
+- **Status changes:** `open` to `investigating` or `resolved`; `investigating` to `resolved`; `resolved` to `closed` or `open`; `closed` to `open`. Starting an investigation sets `investigating`, also on a resolved incident, as today. The status that an incident already has counts as unchanged, like an equal title or severity: `200` and no entry. On a closed incident, `{ status: 'closed' }` with a changed title or severity is `409 incident_closed`.
 - **A closed incident accepts comments and reviews, but no other change** until it is reopened. Reviews after an incident are normal.
 - **Comments and reviews are never edited or deleted.** A new review of the same hypothesis is added, and the newest one counts.
 - **An investigation is accepted even if Ollama is away.** The API does not talk to the model. The investigation then fails within seconds and says why.
@@ -66,13 +66,13 @@ All under `/v1`. Lists marked "paged" take `?limit=` (1 to 100, default 50) and 
 | `GET /incidents` `?status=&serviceId=` | viewer | `200` paged `{ incidents: [Incident] }`; `Incident` is `{ id, number, title, severity, status, service: { id, name }, environment: { id, name }, from, to, createdAt }` | |
 | `GET /incidents/:id` | viewer | `200` `Incident` and `investigations: [Investigation]`, the newest 20 | |
 | `PATCH /incidents/:id` `{ title?, severity?, status? }` | engineer | `200` `Incident` | `409 invalid_transition`, `409 incident_closed` |
-| `GET /incidents/:id/timeline` | viewer | `200` paged `{ entries: [{ id, action, createdAt, actor: { type, name }, details, comment? }] }` | |
+| `GET /incidents/:id/timeline` | viewer | `200` paged `{ entries: [{ id, action, createdAt, actor: { type, name }, targetId, details, comment? }] }` | |
 | `POST /incidents/:id/comments` `{ body }` | engineer | `201` `{ id, body, createdAt }` | |
 | `POST /incidents/:id/investigations` `{}` and `Idempotency-Key` | engineer | `201` `Investigation`, or `200` for a repeated key | `400 idempotency_key_required`, `409 idempotency_key_reused`, `409 incident_closed` |
 | `GET /investigations/:id` | viewer | `200` `Investigation`: `{ id, incidentId, status, errorCode, createdAt, startedAt, finishedAt }` | |
 | `GET /investigations/:id/report` | viewer | `200` `Report`, see Task 5 | `409 no_report` |
 | `GET /investigations/:id/evidence/:evidenceId` | viewer | `200` `{ id, label, source, summary, excerpt, query, recordCount, sourceIds }` | |
-| `POST /hypotheses/:id/reviews` `{ decision, note? }` | engineer | `201` `Review`: `{ id, decision, note, reviewer: { name }, createdAt }` | |
+| `POST /hypotheses/:id/reviews` `{ decision, note? }`, where `note: null` is no note | engineer | `201` `Review`: `{ id, decision, note, reviewer: { name }, createdAt }` | |
 
 Wrong fields give `400 invalid_request` with the field name. Cancelling, investigation steps and follow-ups come with the phases that make them work (see the end).
 
@@ -84,6 +84,7 @@ Wrong fields give `400 invalid_request` with the field name. Cancelling, investi
 | `apps/api/migrations/0010_credential_management.sql` | Column grants for the API role |
 | `apps/api/migrations/0011_incident_management.sql` | Incident numbers, comments and grants |
 | `apps/api/migrations/0012_investigation_access.sql` | Idempotency keys, reviews and grants |
+| `apps/api/migrations/0013_audit_clock.sql` | The time of an entry is when it is written, not when its transaction began |
 | `apps/api/src/audit/` | `audit.ts` (`recordAudit`, `Actor`), `actors.ts` (names), and the controller |
 | `apps/api/src/http/page.ts` | `limit` and `cursor` |
 | `apps/api/src/services/` | Services and environments |
@@ -318,7 +319,7 @@ git add apps docs && git commit -m "feat(api): create, list and revoke credentia
 | `numbers incidents from 1 in each organization` | 1, 2 and 3 in one, 1 in another; ten created at the same moment get ten different numbers without gaps |
 | `refuses invalid input` | The title rules; an unknown severity; a time without a zone; a window that is empty, longer than 6 hours or ends in the future: `400` naming `title`, `severity`, `from` or `to` |
 | `scrubs a secret from a title and a comment` | Each secret of `planted-secrets.ts` in each: not in the answer, the database, or the log |
-| `follows the allowed status changes only` | All 16 pairs, against the list under "Decisions": `200`, or `409 invalid_transition` and no change |
+| `follows the allowed status changes only` | All 16 pairs, against the list under "Decisions": `200`, `200` and no change for the same status, or `409 invalid_transition` and no change |
 | `a closed incident takes a comment but no other change` | `409 incident_closed` for title and severity; `201` for a comment; `{ status: 'open', severity }` together is `200` |
 | `two status changes at the same moment` | Both move `resolved`, one to `closed` and one to `open`. The second is checked against the first one's result, and the entries' `from` and `to` form a chain |
 | `lists by page, status and service` | Newest first; an unknown status gives `400`; a service of another organization gives an empty list |
