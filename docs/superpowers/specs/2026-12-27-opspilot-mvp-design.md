@@ -161,6 +161,8 @@ POST /v1/integrations/test
 2. **Pattern scrubbing** of messages and allowed values: tokens, JWTs, private keys, connection strings, emails, card numbers, and SQL statements.
 3. **Raw URLs** become route templates where possible, and query strings are always dropped.
 
+Titles, comments and review notes get a gentler scrubbing, because people write them and comments cannot be edited: links stay without credentials and what looks like a secret, and SQL stays with its quoted values blanked.
+
 Scrubbing reduces risk but cannot catch everything, so senders should filter at source. Tests push synthetic secrets through ingestion and assert they appear in neither the database, application logs nor LLM requests.
 
 ## 8. Jobs

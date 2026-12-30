@@ -229,7 +229,15 @@ curl -b cookies.txt "$API/incidents/<incident ID>/timeline"
 curl -b cookies.txt "$API/audit-events"
 ```
 
-Secrets are removed from titles, comments and notes like from [telemetry](docs/sending-telemetry.md#what-scrubbing-removes), with the same gaps. Delete `cookies.txt` when you are done.
+Titles, comments and notes are scrubbed before they are stored, more gently than [telemetry](docs/sending-telemetry.md#what-scrubbing-removes):
+
+- **Removed:** passwords, keys, tokens, connection strings, email addresses and card numbers, as in telemetry.
+- **Links stay,** with numbers, IDs, dates and commit hashes. Removed from them are a user name and password, long mixed runs of letters and digits, as in a webhook link, and the values of parameters such as `code`, `key` or `signature`.
+- **A pasted SQL query stays,** but its values in single quotes become `[redacted:value]`. So do values in double quotes directly after a comparison such as `=`.
+
+Everything else in a query is stored, such as a name or phone number without quotes. Leave personal data out: scrubbing cannot catch everything, and a comment cannot be edited or deleted.
+
+Delete `cookies.txt` when you are done.
 
 ### With the operator command
 

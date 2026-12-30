@@ -17,7 +17,7 @@
 - Viewer: read services, incidents and reports. Engineer: also create and update incidents, comment, start investigations and review hypotheses. Admin: also manage services and credentials, and read the audit log.
 - Resources in another organization return `404`. IDs are checked with `readId` before any query. Errors use `{ "error": { "code", "message", "details" } }` and never repeat input.
 - A credential's key is shown once. The API role cannot read `secret_hash`.
-- Titles, comments and review notes go through `scrub` before storage. No log line contains any of them.
+- Titles, comments and review notes go through `scrubWritten` before storage. No log line contains any of them.
 - An audit entry never holds a title, comment, note, key or token. Only member, invite and password-reset entries hold an email.
 - `Idempotency-Key` is required to start an investigation and is unique per organization.
 - Every new route is added to `ROUTES` in `apps/api/test/auth/access.test.ts`.
@@ -42,6 +42,7 @@
 - **Status changes:** `open` to `investigating` or `resolved`; `investigating` to `resolved`; `resolved` to `closed` or `open`; `closed` to `open`. Starting an investigation sets `investigating`, also on a resolved incident, as today. The status that an incident already has counts as unchanged, like an equal title or severity: `200` and no entry. On a closed incident, `{ status: 'closed' }` with a changed title or severity is `409 incident_closed`.
 - **A closed incident accepts comments and reviews, but no other change** until it is reopened. Reviews after an incident are normal.
 - **Comments and reviews are never edited or deleted.** A new review of the same hypothesis is added, and the newest one counts.
+- **Text by people gets a gentler filter than telemetry,** `scrubWritten`, because comments cannot be edited. Links keep their path, query and fragment, except credentials, parts that look like a token, and parameters whose name says that they are secret. A query stays too, with its quoted values blanked. Everything else is removed as in telemetry.
 - **An investigation is accepted even if Ollama is away.** The API does not talk to the model. The investigation then fails within seconds and says why.
 - **Password resets by the operator leave no entry.** They belong to an account, not to one organization. The operator's other changes do.
 - **Entries have no foreign key to accounts,** because they must outlive them. The same goes for the authors of comments and reviews. A deleted account shows as `name: null`.
@@ -318,7 +319,7 @@ git add apps docs && git commit -m "feat(api): create, list and revoke credentia
 |---|---|
 | `numbers incidents from 1 in each organization` | 1, 2 and 3 in one, 1 in another; ten created at the same moment get ten different numbers without gaps |
 | `refuses invalid input` | The title rules; an unknown severity; a time without a zone; a window that is empty, longer than 6 hours or ends in the future: `400` naming `title`, `severity`, `from` or `to` |
-| `scrubs a secret from a title and a comment` | Each secret of `planted-secrets.ts` in each: not in the answer, the database, or the log |
+| `scrubs a secret from a title and a comment` | Each secret of `planted-secrets.ts` that `scrubWritten` removes, in each: not in the answer, the database, or the log |
 | `follows the allowed status changes only` | All 16 pairs, against the list under "Decisions": `200`, `200` and no change for the same status, or `409 invalid_transition` and no change |
 | `a closed incident takes a comment but no other change` | `409 incident_closed` for title and severity; `201` for a comment; `{ status: 'open', severity }` together is `200` |
 | `two status changes at the same moment` | Both move `resolved`, one to `closed` and one to `open`. The second is checked against the first one's result, and the entries' `from` and `to` form a chain |
@@ -348,7 +349,7 @@ The `incidents` fixture uses a random `number`, or `cannotAttach` would fail on 
 
 - `createIncident` takes `lockOrganization`, then the highest number plus one. Its errors become `ApiError(400, 'invalid_request', <the same text>, { field })`.
 - A change to an incident first locks its row with `forNoKeyUpdate`, then checks the status it reads there. `startInvestigation` changes from `forUpdate` to the same lock.
-- Titles go through `readName`, comments through `readText`, then both through `scrub`, and the length is checked again.
+- Titles go through `readName`, comments through `readText`, then both through `scrubWritten`, and the length is checked again.
 - The timeline reads `audit_events` by `incident_id`, and joins the text of comments by `target_id`. Names come from `findActors`.
 
 - [ ] **Step 5: Verify and commit**
