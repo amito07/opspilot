@@ -2,7 +2,8 @@ import { redactCardNumbers } from './card-numbers.js'
 import { removeInvisible } from './invisible.js'
 import { redactLinks, redactLinkTokens } from './links.js'
 import { redactAuthorization, redactNamedSecrets } from './named-secrets.js'
-import { redactSql, redactSqlValues } from './sql.js'
+import { redactSqlValues } from './sql-values.js'
+import { redactSql } from './sql.js'
 import { redactConnectionStrings, redactUrls } from './urls.js'
 
 /**

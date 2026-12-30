@@ -12,6 +12,8 @@ const TRIGGERS = [
 const WRITTEN_TRIGGERS = [
   '?code=', '&sig=a', '#x-signature=', '%26key%3D', '&amp;auth=', 'http://a:b', 'https%3A%2F%2Fa', '%40', '%27', 'a1b2c3d4e5f6g7h8',
   "update a set b='", "SELECT '", "= '", "''", "'a\n", '="', '="a\n', '\\u0027', "N'",
+  "like'", "''a", "'cause ", '"a"', '%253a%252f%252f', '%2540', ';code=', 'a[code]=', '4111%201111+',
+  'discord.com/api/webhooks/',
 ]
 const CHARACTERS = [
   '"', "'", '`', '\\', '\\"', '[', ']', '{', '(', ')', '<', '>', ',', ';', ':', '=', '&', '?', '%3D', '%20', '/',

@@ -22,6 +22,11 @@ test.each([
   'https://acme.slack.com/archives/C024BE7LD/p1735552920123456',
   'https://logs.example.com/export/20261230T104200Z?until=20261230T114200Z',
   'https://host/a?status_code=500&error-code=E17&country_code=DE&my[error_code]=5',
+  "psql -c 'SELECT * FROM `orders`' on the replica took 5s. Ada watches it.",
+  `psql -c 'SELECT * FROM "Orders"' on the replica took 5s. Ada watches it.`,
+  "SELECT * FROM orders was slow, 'cause the index is gone. Ada adds it today.",
+  "DELETE FROM jobs WHERE id = 5; the '90s config stays 'til Monday. Tell 'em. That's all.",
+  "DELETE FROM jobs WHERE id = 5; the customers' data and this date's jobs are fine.",
   'See /runbooks/pool?step=3#raise-the-limit (or runbooks/1234).',
   'https://status.example.com/?monkey=1&statuscode=503&encode=x&signatures=2',
   "It didn't help, and that's why Ada's fix is next.",
@@ -137,15 +142,78 @@ test.each([
   // A quote after ")" or ";" ends a quoted statement. The values inside it still go.
   [
     "Ran 'SELECT set_role(''ada'')' on prod. Ada watches it.",
-    "Ran 'SELECT set_role('[redacted:value]' on prod. Ada watches it.",
+    "Ran 'SELECT set_role(''[redacted:value]'')' on prod. Ada watches it.",
   ],
   [
     "Ran 'UPDATE a SET b = lower(''Ada''), c = ''Bob'';' on prod. Ada watches it.",
-    "Ran 'UPDATE a SET b = lower('[redacted:value]' on prod. Ada watches it.",
+    "Ran 'UPDATE a SET b = lower(''[redacted:value]''), c = ''[redacted:value]'';' on prod. Ada watches it.",
   ],
   [
     "insert into a values (now(),'Ada'); insert into a values ('Bob');",
     "insert into a values (now(),'[redacted:value]'); insert into a values ('[redacted:value]');",
+  ],
+  // Without a space before the quote.
+  [
+    "SELECT * FROM t WHERE a LIKE'%Ada%' AND phone='+49 170 123' AND c='Cid'",
+    "SELECT * FROM t WHERE a LIKE'[redacted:value]' AND phone='[redacted:value]' AND c='[redacted:value]'",
+  ],
+  [
+    "SELECT * FROM t WHERE name ILIKE'%Ada Smith%' LIMIT 5",
+    "SELECT * FROM t WHERE name ILIKE'[redacted:value]' LIMIT 5",
+  ],
+  [
+    "SELECT * FROM t WHERE born = DATE'1990-01-01' OR n = _utf8'Ada' OR p IN('+49')",
+    "SELECT * FROM t WHERE born = DATE'[redacted:value]' OR n = _utf8'[redacted:value]' OR p IN('[redacted:value]')",
+  ],
+  // Safe, not tidy: a quote before a letter could be an apostrophe.
+  ["SELECT CASE WHEN a=1 THEN'Ada'ELSE'Bob'END FROM t", "SELECT CASE WHEN a=1 THEN'[redacted:value]"],
+  // SQL inside a string of SQL
+  [
+    "EXECUTE 'SELECT * FROM t WHERE phone = ''+49 170 1234567'' AND x = 1' was slow. Ada's on it.",
+    "EXECUTE 'SELECT * FROM t WHERE phone = ''[redacted:value]'' AND x = 1' was slow. Ada's on it.",
+  ],
+  [
+    `Ran 'UPDATE settings SET mode = "fast"' on prod. Ada watches it.`,
+    `Ran 'UPDATE settings SET mode = "[redacted:value]"' on prod. Ada watches it.`,
+  ],
+  // An apostrophe must not turn the values after it inside out.
+  [
+    "DELETE FROM t WHERE x = 1 -- the '90s\nAND phone = '+49 170' AND a = '%Ada%'",
+    "DELETE FROM t WHERE x = 1 -- the '[redacted:value]' AND a = '[redacted:value]'",
+  ],
+  [
+    "Ran 'SELECT * FROM t WHERE x = 1 -- users' table\nAND phone = '+49 170' LIMIT 5",
+    "Ran 'SELECT * FROM t WHERE x = 1 -- users' table\nAND phone = '[redacted:value]' LIMIT 5",
+  ],
+  // A value that ends with a keyword or a comma must not turn the next one inside out.
+  [
+    "SELECT * FROM t WHERE a = 'this or'||'that, ' AND b > interval '(5 min)' AND c ~* 'x=' AND d ~* '@y'",
+    "SELECT * FROM t WHERE a = '[redacted:value]'||'[redacted:value]' AND b > interval '[redacted:value]' AND c ~* '[redacted:value]' AND d ~* '[redacted:value]'",
+  ],
+  [
+    "SELECT * FROM t WHERE op = '=' AND phone = '+49 170' LIMIT 5",
+    "SELECT * FROM t WHERE op = '[redacted:value]' AND phone = '[redacted:value]' LIMIT 5",
+  ],
+  // Three quotes in a row: the third ends the string around the value.
+  [
+    "EXECUTE 'UPDATE t SET a = ''O''''Brien'' WHERE b = ''+49 170''' fails. Ada's on it.",
+    "EXECUTE 'UPDATE t SET a = ''[redacted:value]'' WHERE b = ''[redacted:value]''' fails. Ada's on it.",
+  ],
+  [
+    `mysql -e "SELECT * FROM t WHERE city LIKE \\"%Berlin%\\"" shop`,
+    `mysql -e "SELECT * FROM t WHERE city LIKE \\"[redacted:value]\\"" shop`,
+  ],
+  [
+    "knex.raw('SELECT * FROM t WHERE a = ?', ['+49 170'])",
+    "knex.raw('SELECT * FROM t WHERE a = ?', ['[redacted:value]'])",
+  ],
+  [
+    `bash -c 'psql -c "SELECT * FROM t WHERE a = '"'"'Ada Smith'"'"'"'`,
+    `bash -c 'psql -c "SELECT * FROM t WHERE a = '[redacted:value]'"'[redacted:value]'"'"'"'`,
+  ],
+  [
+    `{"query":"UPDATE t SET a='+49 170' WHERE b=''","user":"o'neil"}`,
+    `{"query":"UPDATE t SET a='[redacted:value]' WHERE b='[redacted:value]'","user":"o'neil"}`,
   ],
   // The label that says more stays.
   [
@@ -155,6 +223,49 @@ test.each([
 ])('blanks only the quoted values of %j', (text, expected) => {
   expect(scrubWritten(text)).toBe(expected)
   expect(scrubWritten(expected)).toBe(expected)
+})
+
+test('leaves no quoted value in any mix of statements', () => {
+  const secret = 'planted'
+  const values = [
+    ...[secret, `+49 ${secret}`, `%${secret}%`, ` ${secret} `, `O''${secret}`, `${secret}\\'s x`, `.${secret}`],
+    ...[`(${secret})`, `${secret} or`, `${secret}=`, `${secret}, `, `{"a":"${secret}"}`, '', 'date', `;${secret};`],
+    `${secret}\n${secret}`,
+    ...[`C:\\\\${secret}`, `[${secret}]`, `\`${secret}\``, `~${secret}`, `90s ${secret}`, `til ${secret}`],
+  ]
+  let seed = 1
+  const pick = <T>(list: T[]): T => {
+    seed = (seed * 48_271) % 2_147_483_647
+    return list[seed % list.length] as T
+  }
+  for (let count = 0; count < 20_000; count++) {
+    // Inside a string of SQL every quote is doubled.
+    const isInside = count % 4 === 0
+    const value = () => {
+      const quoted = `'${pick(values)}'`
+      return isInside ? quoted.replaceAll("'", "''") : quoted
+    }
+    const condition = () =>
+      pick([
+        () => `a = ${value()}`,
+        () => `b LIKE${value()}`,
+        () => `"c" IN (${value()},${value()})`,
+        () => `d = ${value()}||${value()}`,
+        () => `e ~* ${value()}`,
+        () => `f > now() - interval ${value()}`,
+        () => `g between${value()} and ${value()}`,
+        () => `case when h=1 then ${value()} else${value()} end = 1`,
+        () => `i = lower(${value()})::text`,
+      ])()
+    const statement = pick([
+      () => `SELECT * FROM t WHERE ${condition()} AND ${condition()} or ${condition()}`,
+      () => `update t set a = ${value()}, b=${value()} where ${condition()}\n AND ${condition()}`,
+      () => `INSERT INTO t (a, b) VALUES (${value()},${value()}), (${value()}, ${value()})`,
+    ])()
+    const mark = isInside ? "'" : pick(['', '"', '`'])
+    const text = `Ada's fix didn't work: ${mark}${statement}${mark}${pick(['', ' on prod', "; that's it"])}`
+    expect(scrubWritten(text), JSON.stringify(text)).not.toContain(secret)
+  }
 })
 
 test.each(PLANTED_IN_WRITTEN)('removes $name', ({ text, secret }) => {
@@ -209,6 +320,7 @@ test('scrubbing twice is the same as scrubbing once, for any mix of pieces', () 
   const pieces = [
     "'", "''", '"', '= "', "\\'", '\\', 'a', ' ', '\n', 'delete from a ', 'SELECT ', 'from ', 'update a set b = ', '%27',
     '\\u0027', 'N', 'password=', '?code=', '&sig=', '#', '/', 'https://', 'bob:pa', '@', '%40', '%3A%2F%2F', MIXED, '[', ']',
+    '%253A', '//', ';', '`', 'like', "'cause", "'90s", 'hooks.slack.com/services/', '||', 'or',
     '4111 1111 1111 1111', 'ada@example.com', '=', ',', '(', ')', 'eyJhbGciOiJI', '.', '1',
   ]
   let seed = 1
@@ -241,6 +353,15 @@ test.each([
   ['delete from a; ', "'\\"],
   ['delete from a; ', '%27a\n'],
   ['delete from a; =', ' '],
+  ['delete from a; ', "''a"],
+  ['delete from a; ', "''a\n"],
+  ['delete from a; ', "like'"],
+  ['delete from a; ', "'cause "],
+  ['delete from a; ', '"a'],
+  ['delete from a; ', '`'],
+  ["'delete from a; ", "a' "],
+  ["'delete from a; ", "=' "],
+  ['', "'select a from b' "],
   ['https://a?', '%25'],
   ['https://a?', '%3A//'],
   ['https://a?', '[code'],
