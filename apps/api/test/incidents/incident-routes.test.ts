@@ -284,7 +284,11 @@ test('follows the allowed status changes only', async () => {
       await setStatus(incident, from)
       const before = await stateOf(workspace.id)
       const response = await change(workspace, incident, { status: to })
-      if (response.status === 200) {
+      if (from === to) {
+        expect(response.status).toBe(200)
+        expect(response.body).toEqual({ ...incident, status: to })
+        expect(await stateOf(workspace.id)).toEqual(before)
+      } else if (response.status === 200) {
         allowed.push(`${from} to ${to}`)
         expect(response.body).toEqual({ ...incident, status: to })
         expect(await find(workspace, incident)).toEqual({ ...incident, status: to, investigations: [] })
@@ -308,7 +312,7 @@ test('records only the fields that really changed', async () => {
   expect((await change(workspace, incident, { title: ` ${title}`, severity }).expect(200)).body).toEqual(incident)
   expect(await stateOf(workspace.id)).toEqual(before)
 
-  await change(workspace, incident, { title, severity: 'sev1' }).expect(200)
+  await change(workspace, incident, { title, severity: 'sev1', status: 'open' }).expect(200)
   await change(workspace, incident, { title: 'planted title', severity: 'sev1' }).expect(200)
   const both = await change(workspace, incident, { status: 'resolved', severity: 'sev3', title }).expect(200)
   expect(both.body).toEqual({ ...incident, status: 'resolved', severity: 'sev3' })
@@ -332,8 +336,19 @@ test('a closed incident takes a comment but no other change', async () => {
   await setStatus(incident, 'closed')
   const before = await stateOf(workspace.id)
 
-  // Also with the values that it already has.
-  for (const body of [{ title: 'New title' }, { severity: 'sev1' }, { severity: incident.severity }]) {
+  // Its own status changes nothing, alone or with the values that it already has.
+  const { title, severity } = incident
+  for (const body of [{ status: 'closed' }, { status: 'closed', title, severity }]) {
+    expect((await change(workspace, incident, body).expect(200)).body).toEqual({ ...incident, status: 'closed' })
+  }
+  // Without a status, also with the values that it already has.
+  for (const body of [
+    { title: 'New title' },
+    { severity: 'sev1' },
+    { severity },
+    { status: 'closed', title: 'New title', severity },
+    { status: 'closed', severity: 'sev1' },
+  ]) {
     expect((await change(workspace, incident, body).expect(409)).body).toEqual(errorBody('incident_closed'))
   }
   const refused = await change(workspace, incident, { status: 'resolved', severity: 'sev1' }).expect(409)

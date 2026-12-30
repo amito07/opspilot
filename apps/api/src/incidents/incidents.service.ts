@@ -90,22 +90,25 @@ export class IncidentsService {
     incidentId: string,
     input: { title?: string; severity?: Severity; status?: Status },
   ): Promise<Incident> {
-    const { severity, status } = input
+    const { severity } = input
     const title = input.title === undefined ? undefined : cleanVisibleTitle(input.title)
     return this.tenants.run(organizationId, async (trx) => {
       const incident = await lockIncident(trx, incidentId)
       if (!incident) throw new NotFoundException()
+      // Like the title and the severity below, the status that it already has is no change.
+      const status = input.status === incident.status ? undefined : input.status
       // Checked first, because reopening a closed incident allows other changes with it.
       if (status !== undefined && !TRANSITIONS[incident.status].includes(status)) {
         throw new ApiError(409, 'invalid_transition', 'The incident cannot change from its current status to that one')
       }
-      if (status === undefined && incident.status === 'closed') {
-        throw new ApiError(409, 'incident_closed', 'The incident is closed. Reopen it to change it')
-      }
-
       const newTitle = title === incident.title ? undefined : title
       const newSeverity = severity === incident.severity ? undefined : severity
       const fields = [...(newTitle === undefined ? [] : ['title']), ...(newSeverity === undefined ? [] : ['severity'])]
+      // Without a status, equal values are refused too. With the status `closed`, they are a repeated request.
+      if (incident.status === 'closed' && status === undefined && (input.status === undefined || fields.length > 0)) {
+        throw new ApiError(409, 'incident_closed', 'The incident is closed. Reopen it to change it')
+      }
+
       if (fields.length > 0 || status !== undefined) {
         await trx
           .updateTable('incidents')
