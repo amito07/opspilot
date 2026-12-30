@@ -121,7 +121,8 @@ async function invite({ admin }: Workspace, email: string, role: Role) {
 /** Its own entry is in the log after this. */
 async function addService({ admin }: Workspace) {
   const body = { name: 'search', environments: ['production'] }
-  return (await send('post', 'services', admin.cookie, body).expect(201)).body as { id: string }
+  const response = await send('post', 'services', admin.cookie, body).expect(201)
+  return response.body as { id: string; environments: { id: string }[] }
 }
 
 function newEmail(): string {
@@ -204,6 +205,30 @@ const CHANGES: Record<string, (workspace: Workspace) => Change | Promise<Change>
       action: 'environment.created',
       target: (body) => body.id,
       details: { serviceId: id, name: 'dev' },
+    }
+  },
+  'POST v1/services/:id/credentials': async (workspace) => {
+    const { id, environments } = await addService(workspace)
+    const environmentId = environments[0]!.id
+    const body = { environmentId, capabilities: ['logs', 'metrics'] }
+    return {
+      request: () => send('post', `services/${id}/credentials`, workspace.admin.cookie, body),
+      action: 'credential.created',
+      target: (created) => created.id,
+      details: { serviceId: id, environmentId, capabilities: ['logs', 'metrics'], expiresAt: null },
+    }
+  },
+  'POST v1/credentials/:id/revoke': async (workspace) => {
+    const { id, environments } = await addService(workspace)
+    const environmentId = environments[0]!.id
+    const body = { environmentId, capabilities: ['logs'] }
+    const response = await send('post', `services/${id}/credentials`, workspace.admin.cookie, body).expect(201)
+    const credential = response.body as { id: string }
+    return {
+      request: () => send('post', `credentials/${credential.id}/revoke`, workspace.admin.cookie),
+      action: 'credential.revoked',
+      target: () => credential.id,
+      details: { serviceId: id, environmentId },
     }
   },
 }

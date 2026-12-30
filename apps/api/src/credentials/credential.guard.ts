@@ -4,7 +4,7 @@ import { Reflector } from '@nestjs/core'
 import type { Pool } from 'pg'
 import { PG_POOL } from '../database/database.module.js'
 import { ApiError } from '../http/api-error.js'
-import type { Capability } from '../operator/operator.js'
+import type { Capability } from './capabilities.js'
 import { parseKey } from './credential-key.js'
 
 /** What a verified credential gives access to. */

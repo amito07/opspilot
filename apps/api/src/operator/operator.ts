@@ -1,10 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { OPERATOR, recordAudit } from '../audit/audit.js'
-import { createKey } from '../credentials/credential-key.js'
+import type { Capability } from '../credentials/capabilities.js'
+import { insertCredential } from '../credentials/credentials.service.js'
 import type { TenantDatabase } from '../database/tenant-database.js'
-
-export const CAPABILITIES = ['logs', 'metrics', 'deployments'] as const
-export type Capability = (typeof CAPABILITIES)[number]
 
 /** Returns the new organization's ID. */
 export async function createOrganization(tenants: TenantDatabase, name: string): Promise<string> {
@@ -29,9 +27,7 @@ export async function createCredential(
   },
 ): Promise<string> {
   const { organizationId, service, environment, capabilities, expiresAt } = input
-  const { key, keyId, secretHash } = createKey()
-
-  await tenants.run(organizationId, async (trx) => {
+  return tenants.run(organizationId, async (trx) => {
     const organization = await trx
       .selectFrom('organizations')
       .select('id')
@@ -83,26 +79,14 @@ export async function createCredential(
       })
     }
 
-    const { id: credentialId } = await trx
-      .insertInto('integration_credentials')
-      .values({
-        organization_id: organizationId,
-        service_id: serviceId,
-        environment_id: environmentId,
-        key_id: keyId,
-        secret_hash: secretHash,
-        capabilities,
-        expires_at: expiresAt,
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow()
-    await recordAudit(trx, {
+    const { key } = await insertCredential(trx, {
       organizationId,
       actor: OPERATOR,
-      action: 'credential.created',
-      targetId: credentialId,
-      details: { serviceId, environmentId, capabilities, expiresAt: expiresAt ?? null },
+      serviceId,
+      environmentId,
+      capabilities,
+      expiresAt,
     })
+    return key
   })
-  return key
 }

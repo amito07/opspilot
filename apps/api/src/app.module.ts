@@ -3,6 +3,7 @@ import { APP_FILTER } from '@nestjs/core'
 import { AuditModule } from './audit/audit.module.js'
 import { AuthModule } from './auth/auth.module.js'
 import type { AppConfig } from './config.js'
+import { CredentialsModule } from './credentials/credentials.module.js'
 import { DatabaseModule } from './database/database.module.js'
 import { HealthController } from './health/health.controller.js'
 import { ErrorFilter } from './http/error.filter.js'
@@ -21,6 +22,7 @@ export class AppModule {
         MembersModule,
         AuditModule,
         ServicesModule,
+        CredentialsModule,
         IngestionModule,
       ],
       controllers: [HealthController],

@@ -115,7 +115,7 @@ test('the dates of a credential are optional to write and never undefined to rea
   >()
 })
 
-test('neither app role can read the credentials table', async () => {
+test('neither app role can read every column of the credentials table', async () => {
   for (const client of [api, worker]) {
     await expect(client.query('select * from integration_credentials')).rejects.toMatchObject({ code: '42501' })
   }

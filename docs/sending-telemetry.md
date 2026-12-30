@@ -23,7 +23,40 @@ pnpm operator create-credential --organization <organization ID> --service payme
 - This prints the credential once. It cannot be shown again, so put it straight into your secret store.
 - The service and the environment are created if they do not exist. Their names have 1 to 63 lowercase letters, digits and dashes, and start with a letter or digit.
 - `--capabilities` is `logs`, `metrics` or both. `deployments` is accepted too, but there is nothing to send with it yet. Keep the quotes: without them, PowerShell splits the list and the command fails.
-- `--expires-in-days` is 1 to 99999. Without it, the credential never expires. There is no command to revoke one yet, so set it.
+- `--expires-in-days` is 1 to 99999. Without it, the credential never expires.
+
+## Revoke or rotate a credential
+
+An admin of the organization does this through the API. There is no screen or operator command for it. First [sign in](../README.md#accept-an-invite-and-sign-in) as an admin, which puts the session in `cookies.txt`, and set the two variables:
+
+```bash
+API=http://127.0.0.1:3001/v1
+ORIGIN=http://localhost:3000
+```
+
+List the services, then the credentials of one of them. The part of a credential between `opk_` and the next `_` is its `keyId`, which tells you which entry is which:
+
+```bash
+curl -b cookies.txt "$API/services"
+curl -b cookies.txt "$API/services/<service ID>/credentials"
+```
+
+Revoke one by its `id`. It stops working at once, and cannot be turned on again:
+
+```bash
+curl -b cookies.txt -X POST -H "Origin: $ORIGIN" \
+  "$API/credentials/<credential ID>/revoke"
+```
+
+**To rotate a credential** without losing data, create the new one first. Both work at the same time:
+
+```bash
+curl -b cookies.txt "$API/services/<service ID>/credentials" \
+  -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  --data '{ "environmentId": "<environment ID>", "capabilities": ["logs", "metrics"], "expiresInDays": 90 }'
+```
+
+The answer holds the new credential as `key`, and it cannot be shown again. Give it to your application, check that records arrive, and then revoke the old one. Delete `cookies.txt` when you are done: whoever has it is signed in as you.
 
 ## Send logs
 

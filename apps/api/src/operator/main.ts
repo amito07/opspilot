@@ -2,6 +2,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { Pool } from 'pg'
 import { OPERATOR } from '../audit/audit.js'
+import { CAPABILITIES, type Capability } from '../credentials/capabilities.js'
+import { expiryAfter, isExpiryDays } from '../credentials/credentials.service.js'
 import { TenantDatabase, UUID } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
 import { readEmail, readSlug } from '../http/input.js'
@@ -10,7 +12,7 @@ import { formatReport, loadInvestigation } from '../incidents/report.js'
 import { toMilliseconds } from '../ingestion/records.js'
 import { createInvite } from '../members/invites.service.js'
 import { createOperatorReset } from '../members/password-resets.service.js'
-import { CAPABILITIES, type Capability, createCredential, createOrganization } from './operator.js'
+import { createCredential, createOrganization } from './operator.js'
 
 const COMMANDS = {
   'create-organization': ['name'],
@@ -25,8 +27,6 @@ type Command = keyof typeof COMMANDS
 
 // The options that take no value.
 const FLAGS = ['wait']
-
-const DAY_MS = 24 * 60 * 60 * 1000
 
 interface Waiting {
   intervalMs: number
@@ -197,10 +197,11 @@ function readCapabilities(list: string): Capability[] {
 }
 
 function readExpiry(days: string): Date {
-  if (!/^[1-9][0-9]{0,4}$/.test(days)) {
+  // Only plain digits, so that nothing like 1e3 or 0x10 counts as a number.
+  if (!/^[1-9][0-9]*$/.test(days) || !isExpiryDays(Number(days))) {
     throw new Error('--expires-in-days must be a whole number of days from 1 to 99999')
   }
-  return new Date(Date.now() + Number(days) * DAY_MS)
+  return expiryAfter(Number(days))
 }
 
 /** What to print about a failure. An unreachable database gives an error with a code and an empty message. */
