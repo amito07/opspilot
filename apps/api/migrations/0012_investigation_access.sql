@@ -3,6 +3,8 @@
 alter table investigations
   add column idempotency_key text check (idempotency_key ~ '^[!-~]{1,200}$'),
   add unique (organization_id, idempotency_key);
+-- For the investigations of one incident, the newest first.
+create index on investigations (organization_id, incident_id, id);
 
 -- What people think of a hypothesis. Only ever added, and the newest one counts.
 create table hypothesis_reviews (

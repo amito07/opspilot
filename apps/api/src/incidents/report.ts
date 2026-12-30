@@ -4,7 +4,7 @@ import type { Database } from '../database/schema.js'
 import type { TenantDatabase } from '../database/tenant-database.js'
 import { removeInvisible } from '../redaction/invisible.js'
 
-export interface Investigation {
+export interface LoadedInvestigation {
   title: string
   severity: string
   service: string
@@ -75,12 +75,15 @@ const FAILURES = new Map([
 export async function loadInvestigation(
   tenants: TenantDatabase,
   { organizationId, investigationId }: { organizationId: string; investigationId: string },
-): Promise<Investigation> {
+): Promise<LoadedInvestigation> {
   return tenants.run(organizationId, (trx) => readInvestigation(trx, investigationId))
 }
 
 /** `loadInvestigation` within a transaction. */
-export async function readInvestigation(trx: Transaction<Database>, investigationId: string): Promise<Investigation> {
+export async function readInvestigation(
+  trx: Transaction<Database>,
+  investigationId: string,
+): Promise<LoadedInvestigation> {
   // Read first. The worker saves a result together with its status, so a finished status means that the
   // rest is there too.
   const investigation = await trx
@@ -155,7 +158,7 @@ export async function readInvestigation(trx: Transaction<Database>, investigatio
  * The investigation as text for a terminal. Every value in it is untrusted, so each goes through `clean`, and
  * only the title starts a line. The others could pass for a heading there.
  */
-export function formatReport(investigation: Investigation): string {
+export function formatReport(investigation: LoadedInvestigation): string {
   const { status, errorCode, report } = investigation
   const heading = formatHeading(investigation)
   if (status === 'failed') {
@@ -182,7 +185,7 @@ export function formatReport(investigation: Investigation): string {
   return blocks.join('\n\n')
 }
 
-function formatHeading({ title, severity, status, from, to, service, environment }: Investigation): string {
+function formatHeading({ title, severity, status, from, to, service, environment }: LoadedInvestigation): string {
   const [startDay, startTime] = dayAndTime(from)
   const [endDay, endTime] = dayAndTime(to)
   const end = endDay === startDay ? endTime : `${endDay} ${endTime}`
@@ -197,7 +200,7 @@ function dayAndTime(date: Date): [day: string, time: string] {
   return [text.slice(0, 10), text.slice(11, 19).replace(/:00$/, '')]
 }
 
-function formatHypotheses({ hypotheses, evidence }: Investigation): string[] {
+function formatHypotheses({ hypotheses, evidence }: LoadedInvestigation): string[] {
   if (hypotheses.length === 0) return ['The evidence supports no hypothesis.']
   const cited = (labels: string[]) =>
     evidence

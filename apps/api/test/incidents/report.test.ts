@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Client, Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { TenantDatabase } from '../../src/database/tenant-database.js'
-import { formatReport, type Investigation, loadInvestigation } from '../../src/incidents/report.js'
+import { formatReport, type LoadedInvestigation, loadInvestigation } from '../../src/incidents/report.js'
 import { createOrganization, type Organization } from '../isolation/checks.js'
 import { fixtures } from '../isolation/fixtures.js'
 import { testUrls } from '../test-database.js'
@@ -29,7 +29,7 @@ const pool412 = {
   sourceIds: [...LOG_IDS, randomUUID()],
 }
 
-const completed: Investigation = {
+const completed: LoadedInvestigation = {
   title: 'Payment API latency',
   severity: 'sev2',
   service: 'payment-service',
@@ -45,7 +45,7 @@ const completed: Investigation = {
   evidence: [pool412],
 }
 
-function withContent(changes: Record<string, unknown>): Investigation {
+function withContent(changes: Record<string, unknown>): LoadedInvestigation {
   return { ...completed, report: { schemaVersion: 1, content: { ...content, ...changes } } }
 }
 
@@ -228,7 +228,7 @@ ${sentence}`)
       summary: hostile('evidence'),
       sourceIds: [hostile('log')],
     }
-    const investigation: Investigation = {
+    const investigation: LoadedInvestigation = {
       ...withContent({ summary: hostile('summary'), nextSteps: [hostile('step')], dataGaps: [hostile('gap'), 'b'] }),
       title: hostile('title'),
       severity: hostile('severity'),
