@@ -10,8 +10,8 @@ const QUOTES = /(?<!\\)(\\*)('+|"+|`+|(?:%27)+|(?:%22)+)|(?<!\\)\\+u0027(?:\\+u0
 
 // Before a quote these are SQL and no word with an apostrophe: LIKE'%x%', DATE'1990-01-01', N'x', _utf8'x'.
 const KEYWORD = [
-  'i?like|rlike|regexp|escape|in|is|and|or|not|any|all|then|else|when|case|between|values?|select|as|by|from|where|set',
-  'to|using|with|returns?|on|having|limit|offset|union|separator|collate|concat|password|identified|default|zone',
+  'i?like|rlike|regexp|escape|in|is|and|or|not|any|all|then|else|when|case|between|select|as|by|from|where|set',
+  'to|using|with|return|on|having|limit|offset|union|separator|collate|concat|password|identified|default|zone',
   'date|time(?:stamp)?(?:tz)?|datetime|interval|text|(?:var)?char|bytea|jsonb?|uuid|inet|cidr|numeric|binary',
   'e|b|x|n|q|nq|r|rb|br|_[a-z0-9]+',
 ].join('|')
@@ -20,23 +20,28 @@ const AFTER_KEYWORD = new RegExp(`${AS_WORD}$`, 'iu')
 const AFTER_KEYWORD_AND_SPACE = new RegExp(String.raw`${AS_WORD}(?:\s|\+|%20)*$`, 'iu')
 // What a value follows for certain, with or without spaces.
 const COMPARISON = String.raw`(?:[=<>]|%3[c-e])(?:\s|\+|%20)*`
-const AFTER_COMPARISON = new RegExp(String.raw`(?:${COMPARISON}|(?<![\p{L}\p{N}_])i?like\s*)$`, 'iu')
-const BEFORE_VALUE = new RegExp(
-  String.raw`(?:[=<>(|~]|~\*|%3[c-e]|%28|(?<![\p{L}\p{N}_])(?:i?like|in|values|select|and|or))(?:\s|\+|%20)*$`,
+const AFTER_COMPARISON = new RegExp(
+  String.raw`(?:${COMPARISON}|(?<![\p{L}\p{N}_])(?:i?like|identified\s+(?:with\s+\S{1,30}\s+)?(?:by|as))\s*)$`,
   'iu',
 )
+const BEFORE_VALUE = new RegExp(
+  String.raw`(?:[=<>(|~]|~\*|%3[c-e]|%28|(?<![\p{L}\p{N}_])i?like)(?:\s|\+|%20)*$`,
+  'iu',
+)
+// A statement can end with a column called "date" or a table called "e". Here it cannot.
+const NEEDS_VALUE = /(?:[=<>(|~+-]|(?<![\w])(?:i?like|and|or|between|select|then|else|when|not|is|in))(?:\s*\w+)?$/i
 const LIST_COMMA = /(?:,|%2c)(?:\s|\+|%20)*$/i
 // The longest of the texts that the patterns above look at.
-const CONTEXT = 40
+const CONTEXT = 64
 
 // What stands after a quote that ends something.
 const AFTER_END = /^(?:$|[\s,;:.!?)\]}"'`\\]|%(?:20|2c|3b|29|0a)|\+(?!\d))/i
 // Not another quote. In a shell, '"'"' continues the same text.
 const ENDS_STATEMENT = new RegExp(`(?!["'\`])${AFTER_END.source}`, 'i')
-// 'cause, 'til, 'em and '90s
-const SHORT_WORD = /^(?:cause|til|em|\d\ds)(?![\p{L}\p{N}'%_])/iu
+// 'cause, 'til, 'em, 'twas, '90s, and '99 before a comma or the like. '49 170 can be a phone number that was cut off.
+const SHORT_WORD = /^(?:(?:cause|til|em|twas|\d\ds)(?![\p{L}\p{N}'%_])|\d\d[.,;:!?)](?:\s|$))/iu
 // What stands after an empty value.
-const EMPTY_ENDS = /^(?:$|[\s,);]|::|\|\||%(?:20|2c|29|3b)|\+(?!\d)|"(?:$|[\s,;)\]}]))/i
+const EMPTY_ENDS = /^(?:$|[\s,);]|\.(?:\s|$)|::|\|\||%(?:20|2c|29|3b)|\+(?!\d)|["`](?:$|[\s.,:;)\]}]))/i
 // The name of a table or column. Without a single quote, so that no value can hide in it.
 const NAME = /(?:"[^"'\n]{1,100}"|`[^`'\n]{1,100}`)/y
 // Our own label also follows a quote that never closes, so it does not make that quote a closing one.
@@ -47,10 +52,16 @@ const VALUE_AHEAD = new RegExp(
   [
     String.raw`(?:[=<>([,|~:]|~\*|%3[c-e]|%28|%2c)(?:\s|\+|%20)*\\*(?:'|%27|u0027)`,
     String.raw`(?:${COMPARISON}|(?<![\p{L}\p{N}_])i?like\s*)\\*(?:"|%22)`,
-    String.raw`(?<![\p{L}\p{N}_])(?:i?like|in|values|select|date|interval|time(?:stamp)?)\s*\\*'`,
+    String.raw`(?<![\p{L}\p{N}_])(?:i?like|select|date|interval|time(?:stamp)?)\s*\\*'`,
   ].join('|'),
   'giu',
 )
+
+// These hold a password, but telemetry keeps them.
+const USER_STATEMENT =
+  /(?<!\w)(?:(?:(?:create|alter)\s+(?:user|role)|grant)\s(?=[^;]{0,200}\sidentified\s+(?:by|with|as)\s)|set\s+password\s+for\s(?=[^;=]{0,200}=))/i
+// Finding a statement reads the whole text. After this many, everything counts as SQL, which keeps the time linear.
+const MAX_STATEMENTS = 10
 
 interface Quote {
   /** With its backslashes. */
@@ -64,26 +75,45 @@ interface Quote {
   end: number
 }
 
-/** Blanks the quoted values of the first statement, and what looks like one after it. The rest stays. */
+/** Blanks the quoted values of every statement, and what looks like one after it. The rest stays. */
 export function redactSqlValues(text: string): string {
-  // An encoded quote before a statement counts as a quote, and not as the end of a word. The length stays the same.
-  const start = findStatement(text.replace(/%27|\\u0027/gi, (quote) => "'".padStart(quote.length)))
-  if (start < 0) return text
-  const wrapper = quoteBefore(text, start)
-  const lastValue = wrapper ? findLastValue(text, start) : 0
+  const starts = findStatements(text)
+  if (starts[0] === undefined) return text
+  // Set while in a statement that a quote stands before: psql -c 'SELECT ...'
+  let wrapper = quoteBefore(text, starts[0])
+  let lastValue = findLastValue(text, starts)
 
   let result = ''
   let copiedTo = 0
   // Of these quotes, one was not closed. Later ones are not searched for again, which keeps the time linear.
   const unclosed = new Set<string>()
   const quotes = new RegExp(QUOTES)
-  quotes.lastIndex = start
+  quotes.lastIndex = starts[0]
   for (let match = quotes.exec(text); match; match = quotes.exec(text)) {
     const quote = toQuote(match)
     const before = text.slice(Math.max(0, quote.start - CONTEXT), quote.start)
     const after = text.slice(quote.end, quote.end + CONTEXT)
-    if (!isOpening(quote, before, after)) {
-      if (wrapper && isPartner(quote, wrapper) && quote.start >= lastValue && ENDS_STATEMENT.test(after)) break
+    // Another statement in quotes.
+    if (starts.includes(quote.end) && quote.count === 1 && !BEFORE_VALUE.test(before) && !LIST_COMMA.test(before)) {
+      wrapper = quote
+      lastValue = findLastValue(text, starts.slice(starts.indexOf(quote.end)))
+      continue
+    }
+    const mayEnd = wrapper !== null && isPartner(quote, wrapper) && quote.end >= lastValue && ENDS_STATEMENT.test(after)
+    // The statement ends with a name such as "date", or with an empty value: ''''' in SQL inside a string.
+    const isLast = mayEnd && (quote.count > 1 || !NEEDS_VALUE.test(before))
+    if (isLast || !isOpening(quote, before, after)) {
+      if (mayEnd) {
+        // Text by people follows, up to the next statement.
+        const next = starts.find((start) => start >= quote.end)
+        if (next === undefined && starts.length < MAX_STATEMENTS) break
+        if (next !== undefined) {
+          wrapper = quoteBefore(text, next)
+          lastValue = findLastValue(text, starts.slice(starts.indexOf(next)))
+          quotes.lastIndex = next
+        }
+        continue
+      }
       NAME.lastIndex = quote.end - 1
       if (quote.count === 1 && /[\s(,.]$/.test(before) && NAME.test(text)) quotes.lastIndex = NAME.lastIndex
       continue
@@ -139,14 +169,30 @@ function quoteBefore(text: string, start: number): Quote | null {
 }
 
 function isPartner(quote: Quote, wrapper: Quote): boolean {
-  return quote.mark === wrapper.mark && quote.backslashes === wrapper.backslashes && quote.count === 1
+  return quote.mark === wrapper.mark && quote.backslashes === wrapper.backslashes && quote.count % 4 === 1
 }
 
-function findLastValue(text: string, start: number): number {
+/** Where the last value of the first of these statements can start. */
+function findLastValue(text: string, starts: number[]): number {
+  const limit = starts[1] ?? text.length
   let last = 0
-  VALUE_AHEAD.lastIndex = start
-  while (VALUE_AHEAD.test(text)) last = VALUE_AHEAD.lastIndex
+  VALUE_AHEAD.lastIndex = starts[0] ?? 0
+  while (VALUE_AHEAD.test(text) && VALUE_AHEAD.lastIndex < limit) last = VALUE_AHEAD.lastIndex
   return last
+}
+
+function findStatements(text: string): number[] {
+  // An encoded quote before a statement counts as a quote, and not as the end of a word. The length stays the same.
+  let rest = text.replace(/%27|\\u0027/gi, (quote) => "'".padStart(quote.length))
+  const starts: number[] = []
+  while (starts.length < MAX_STATEMENTS) {
+    const found = [findStatement(rest), rest.search(USER_STATEMENT)].filter((start) => start >= 0)
+    if (found.length === 0) break
+    const start = Math.min(...found)
+    starts.push(text.length - rest.length + start)
+    rest = rest.slice(start + 'merge'.length)
+  }
+  return starts
 }
 
 function isOpening({ mark }: Quote, before: string, after: string): boolean {
@@ -160,8 +206,10 @@ function isOpening({ mark }: Quote, before: string, after: string): boolean {
   if (/(?:%(?!2[27])[0-9a-f]{2}|\\[nrt])$/i.test(before)) return true
   // The end of a sentence, or of a quoted name.
   if (/(?:[.!?%}\]"'`]|%2[27])$/.test(before)) return !AFTER_END.test(after)
-  // "didn't", "the users' table", "5' later". Before anything else, a word stands for a keyword that is not known here.
-  if (/[\p{L}\p{N}_]$/u.test(before)) {
+  // "5' later", "a 5'-10' window"
+  if (/\d$/.test(before)) return false
+  // "didn't", "the users' table". Before anything else, a word stands for a keyword that is not known here.
+  if (/[\p{L}_]$/u.test(before)) {
     return /^[%+\-\d_[{(*#@/]/.test(after) && !/^%(?:20|2c|3b|29|0a)|^\+(?!\d)/i.test(after)
   }
   return true

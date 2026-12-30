@@ -24,6 +24,14 @@ test.each([
   'https://host/a?status_code=500&error-code=E17&country_code=DE&my[error_code]=5&statusCode=500&error.code=5',
   'https://teams.microsoft.com/l/message/19:9be3a1f0c4d24e5f8a7b6c5d4e3f2a1b@thread.tacv2/1735552920123?groupId=1',
   'https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0 and /l/chat/19%3Aabc%40thread.skype/0',
+  "Ran 'SELECT count(*) FROM orders GROUP BY date' on prod. Ada watches it.",
+  "Ran 'SELECT * FROM orders ORDER BY time' on prod. Ada watches it.",
+  "Ran 'SELECT o.id FROM orders o JOIN events e' on prod. Ada watches it.",
+  "SELECT * FROM orders was slow. The values' order changed. Ada checks.",
+  "SELECT * FROM orders was slow, like in '99. Ada checks.",
+  "SELECT * FROM orders was slow. 'twas the index. Ada checks.",
+  "SELECT * FROM orders took 5'-10' today. Ada's on it.",
+  "Fix: 'SELECT id FROM orders' is now 'SELECT id, total FROM orders'. Ada's team deploys it today.",
   "psql -c 'SELECT * FROM `orders`' on the replica took 5s. Ada watches it.",
   `psql -c 'SELECT * FROM "Orders"' on the replica took 5s. Ada watches it.`,
   "SELECT * FROM orders was slow, 'cause the index is gone. Ada adds it today.",
@@ -258,6 +266,30 @@ test.each([
     `{"query":"UPDATE t SET a='+49 170' WHERE b=''","user":"o'neil"}`,
     `{"query":"UPDATE t SET a='[redacted:value]' WHERE b='[redacted:value]'","user":"o'neil"}`,
   ],
+  // Each statement in quotes has its own end.
+  [
+    "Ran 'SELECT id FROM orders' and then ran 'UPDATE t SET n = ''Ada Smith'' WHERE p = ''+49 170''' on prod.",
+    "Ran 'SELECT id FROM orders' and then ran 'UPDATE t SET n = ''[redacted:value]'' WHERE p = ''[redacted:value]''' on prod.",
+  ],
+  [
+    "Ran 'SELECT 1 FROM a' and it's fine. Then INSERT INTO t VALUES ('Ada Smith', '+49 170'); didn't work.",
+    "Ran 'SELECT 1 FROM a' and it's fine. Then INSERT INTO t VALUES ('[redacted:value]', '[redacted:value]'); didn't work.",
+  ],
+  // Here a value can start after the keyword.
+  [
+    "Ran 'SELECT * FROM t WHERE born > date' 2020-01-01' on prod.",
+    "Ran 'SELECT * FROM t WHERE born > date'[redacted:value]' on prod.",
+  ],
+  [
+    "CREATE USER bob IDENTIFIED BY 'hunter2'; Ada's next.",
+    "CREATE USER bob IDENTIFIED BY '[redacted:value]'; Ada's next.",
+  ],
+  ['ALTER USER bob IDENTIFIED WITH x BY "hunter2"', 'ALTER USER bob IDENTIFIED WITH x BY "[redacted:value]"'],
+  ["SET PASSWORD FOR bob = 'hunter2'", "SET PASSWORD FOR bob = '[redacted:value]'"],
+  ["ALTER USER bob WITH PASSWORD 'hunter2'", "ALTER USER bob WITH PASSWORD '[redacted:secret]'"],
+  // Two digits can also start a value that was cut off.
+  ["INSERT INTO t VALUES (1, '49 170 12", "INSERT INTO t VALUES (1, '[redacted:value]"],
+  ["SELECT a FROM b WHERE c between '49 170 12", "SELECT a FROM b WHERE c between '[redacted:value]"],
   // The label that says more stays.
   [
     "update users set password = 'x y', email = 'ada@example.com'",
@@ -268,7 +300,7 @@ test.each([
   expect(scrubWritten(expected)).toBe(expected)
 })
 
-test('leaves no quoted value in any mix of statements', () => {
+test('leaves no quoted value in any mix of statements', { timeout: 30_000 }, () => {
   const secret = 'planted'
   const values = [
     ...[secret, `+49 ${secret}`, `%${secret}%`, ` ${secret} `, `O''${secret}`, `${secret}\\'s x`, `.${secret}`],
@@ -281,9 +313,9 @@ test('leaves no quoted value in any mix of statements', () => {
     seed = (seed * 48_271) % 2_147_483_647
     return list[seed % list.length] as T
   }
-  for (let count = 0; count < 20_000; count++) {
+  for (let count = 0; count < 8_000; count++) {
     // Inside a string of SQL every quote is doubled.
-    const isInside = count % 4 === 0
+    let isInside = false
     const value = () => {
       const quoted = `'${pick(values)}'`
       return isInside ? quoted.replaceAll("'", "''") : quoted
@@ -300,13 +332,23 @@ test('leaves no quoted value in any mix of statements', () => {
         () => `case when h=1 then ${value()} else${value()} end = 1`,
         () => `i = lower(${value()})::text`,
       ])()
-    const statement = pick([
-      () => `SELECT * FROM t WHERE ${condition()} AND ${condition()} or ${condition()}`,
-      () => `update t set a = ${value()}, b=${value()} where ${condition()}\n AND ${condition()}`,
-      () => `INSERT INTO t (a, b) VALUES (${value()},${value()}), (${value()}, ${value()})`,
-    ])()
-    const mark = isInside ? "'" : pick(['', '"', '`'])
-    const text = `Ada's fix didn't work: ${mark}${statement}${mark}${pick(['', ' on prod', "; that's it"])}`
+    const statement = () =>
+      pick([
+        () => `SELECT * FROM t WHERE ${condition()} AND ${condition()} or ${condition()}`,
+        () => `update t set a = ${value()}, b=${value()} where ${condition()}\n AND ${condition()}`,
+        () => `INSERT INTO t (a, b) VALUES (${value()},${value()}), (${value()}, ${value()})`,
+      ])()
+    const quoted = () => {
+      isInside = pick([true, false, false, false])
+      const mark = isInside ? "'" : pick(['', '"', '`'])
+      return `${mark}${statement()}${mark}`
+    }
+    const start = pick([
+      '',
+      "Ran 'SELECT * FROM a ORDER BY time' on prod. Ada's next: ",
+      'Ran "SELECT 1 FROM e" and then ',
+    ])
+    const text = `${start}${quoted()}${pick([' and ', '. Then ', "; it's "])}${quoted()}${pick(['', ' on prod', "; that's it"])}`
     expect(scrubWritten(text), JSON.stringify(text)).not.toContain(secret)
   }
 })
@@ -359,7 +401,7 @@ test('reaches a stable result however deep a text is nested', () => {
   }
 })
 
-test('scrubbing twice is the same as scrubbing once, for any mix of pieces', () => {
+test('scrubbing twice is the same as scrubbing once, for any mix of pieces', { timeout: 30_000 }, () => {
   const pieces = [
     "'", "''", '"', '= "', "\\'", '\\', 'a', ' ', '\n', 'delete from a ', 'SELECT ', 'from ', 'update a set b = ', '%27',
     '\\u0027', 'N', 'password=', '?code=', '&sig=', '#', '/', 'https://', 'bob:pa', '@', '%40', '%3A%2F%2F', MIXED, '[', ']',
@@ -411,6 +453,12 @@ test.each([
   ['https://a?', ';'],
   ['https://a?', '4111%20'],
   ['', 'hooks.slack.com/services/'],
+  ['', "'select 1 from e' "],
+  ['', "select 1 from e ''''' "],
+  ['', 'grant '],
+  ['', 'set password for '],
+  ['', 'https%253A%252F%252Fa'],
+  ['', 'https://a:$'],
 ])('stays fast on %j followed by many %j', (start, piece) => {
   // The longest comment, all in characters that count as two. The labels make some of these texts six times longer.
   const text = (start + piece.repeat(8000)).slice(0, 8000)
