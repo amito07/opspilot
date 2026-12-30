@@ -1,7 +1,7 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 6. It is built and waits for its final review. Phase 11 was built before it, so that a local AI model is used from now on.
-**Progress:** 6 of 15 phases done
+**Now:** Phase 7 is next. It needs a plan first.
+**Progress:** 7 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
 
@@ -14,7 +14,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 3 | First ingestion | Accept logs and metrics safely | A batch sent with a credential is stored under the right organization, and planted secrets are nowhere in the database or app logs | 🟢 |
 | 4 | First investigation | Prove the full path with a fake AI model | One command sends telemetry, creates an incident, runs an investigation and prints a report with evidence links | 🟢 |
 | 5 | Login and roles | People sign in with the right permissions | Admin, engineer and viewer tests pass, including invites and safe password resets | 🟢 |
-| 6 | Services and incidents | Manage services, credentials and incidents by API | Full create-to-close incident flow passes, with an audit entry for each change | 🟡 |
+| 6 | Services and incidents | Manage services, credentials and incidents by API | Full create-to-close incident flow passes, with an audit entry for each change | 🟢 |
 | 7 | Full ingestion | Handle deployments, limits, duplicates and old data | Tests pass for bad records, repeats, quotas and 14-day cleanup | ⬜ |
 | 8 | Simulator | Realistic incidents on demand | All 7 scenarios load through the public API, and no answers leak into the telemetry | ⬜ |
 | 9 | Reliable jobs | Investigations survive failures | Tests pass for a killed worker, retries, cancellation and duplicate starts | ⬜ |
@@ -43,6 +43,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 2026-12-29 | 4 | 🟢 `pnpm demo` on the running stack sends telemetry, creates an incident, investigates it with the fake model and prints a report whose evidence links to stored records (9 of 9 checks, 23 seconds, nothing left behind). It also passes after a database restart without restarting the AI engine, and its checks fail when something is broken on purpose. 1,159 tests, lint and types pass. Each task and the whole branch were reviewed independently; every critical and important finding is fixed. `main` is on GitHub since this day; the CI result has not been checked yet. |
 | 2026-12-29 | 5 | 🟢 `pnpm smoke:login` on the running stack invites and signs in people with all three roles in two organizations, checks what each may do, resets a password and refuses the reset of a person who is in both (35 of 35 checks, about 25 seconds, nothing left behind). 1,420 tests, lint and types pass, and the older smoke tests and the demo still do. Each task and the whole branch were reviewed independently; the final review's two important findings, a demotion that could be undone and logins that could slow ingestion, are fixed. |
 | 2026-12-30 | 11 | 🟢 `pnpm demo` on the running stack prints a report written by `qwen3.5:4b` (5 of 5 runs pass, 6 to 14 seconds per model call), and all 5 name the exhausted connection pool as the first cause. A wrong Ollama address and a missing model each fail at once with their own sentence, and the fake model still passes. Tests with tracing and a proxy switched on show that telemetry goes only to Ollama, and they fail without the protection. The AI engine's log held none of the demo's messages. 1,461 tests, lint and types pass, and so do the older smoke tests. The whole branch was reviewed independently, with no critical or important finding. |
+| 2026-12-31 | 6 | 🟢 `pnpm smoke:incidents` on the running stack goes from a new service to a closed incident with an admin, an engineer and a viewer, and finds exactly one audit entry for each change (37 of 37 checks with the real model and with the fake one, nothing left behind). It fails when an audit entry, the double-click protection or the check for a closed incident is taken out. 1,969 tests, lint and types pass, and so do the older smoke tests and the demo. Each task and the whole branch were reviewed independently. The final review's important finding, that scrubbing cut comments off after an SQL statement, led to a gentler filter for text by people. |
 
 ## Phase 1 leftovers (minor)
 
@@ -107,6 +108,18 @@ The plan's own list of later work is in its last section. These came up while bu
 - A new reset link from the operator does not cancel the earlier ones. Using any of them cancels the rest.
 - Removing an organization with the scripts' clean-up fails, and changes nothing, if one of its accounts made a link in another organization that it has left.
 - Scrubbing can take part of an ID for a payment card number, in rare cases. An ingestion test failed once because of it and no longer sends IDs.
+
+## Phase 6 leftovers
+
+The plan's own list of later work is in its last section. These came up while building.
+
+- The gentler filter for titles, comments and notes (`links.ts` and `sql-values.ts`) is complex, and two rounds of fixes broke something else. Compare any change with the old version on random input.
+- That filter breaks links to Teams meetings and chats, to Google Docs, and to a line in a GitHub diff, because their IDs look like tokens.
+- That filter can still keep a value when a comment holds several SQL statements with unusual quotes, and a password that a link does not encode and that starts with `/`, `?` or `#`. The README names the more likely gaps.
+- No test covers numbering the incidents that existed before migration `0011`. It was checked once, on a copy with 25 incidents.
+- A report returns every review of its hypotheses, without a limit.
+- Two races around password resets, in which a member is removed at the same moment, have no test. The code handles both.
+- Several test folders repeat the same helpers.
 
 ## Phase 11 leftovers
 

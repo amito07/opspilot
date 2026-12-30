@@ -232,12 +232,12 @@ curl -b cookies.txt "$API/audit-events"
 Titles, comments and notes are scrubbed before they are stored, more gently than [telemetry](docs/sending-telemetry.md#what-scrubbing-removes):
 
 - **Removed:** passwords, keys, tokens, connection strings, email addresses and card numbers, as in telemetry.
-- **Links stay,** with numbers, IDs, dates and commit hashes. Removed from them are a user name and password, long mixed runs of letters and digits, and the values of parameters such as `code`, `key` or `signature`. Of a webhook link for Slack, Teams, Discord or Zapier, only the start stays. If it is not certain that a link holds a password, `[redacted:credentials]@` replaces everything up to the `@`, sometimes with the host.
-- **A pasted SQL query stays,** but its values in single quotes become `[redacted:value]`. So do values in double quotes directly after a comparison such as `=` or `LIKE`. Sometimes the rest of the line after a value goes too, or a word in quotes that only looks like a value.
+- **Links stay,** with numbers, IDs, dates and commit hashes. Removed from them are a user name and password, long mixed runs of letters and digits (this breaks links to Teams meetings and chats, and to Google Docs), and the values of parameters such as `code`, `key` or `signature`. Of a webhook link for Slack, Teams, Discord or Zapier, only the start stays. If it is not certain that a link holds a password, `[redacted:credentials]@` replaces everything up to the `@`, sometimes with the host.
+- **A pasted SQL query stays,** but its values in single quotes become `[redacted:value]`. So do values in double quotes directly after a comparison such as `=` or `LIKE`. Sometimes the rest of the line after the query or a value goes too, or a word in quotes that only looks like a value.
 
 These are still stored:
 
-- **In a query:** a name or phone number without quotes, in curly quotes, before the first statement, or in double quotes elsewhere, as in `VALUES ("Ada")`. A part of a query, such as `where name = 'Ada'` alone, is not recognized as SQL.
+- **In a query:** a name or phone number without quotes, in curly quotes, before the first statement, in double quotes elsewhere, as in `VALUES ("Ada")`, or in the words after a query in quotes. A part of a query, such as `where name = 'Ada'` alone, is not recognized as SQL.
 - **In commands and links:** a password in `curl -u bob:hunter2` or `mysql -phunter2`, a short code in the path of a link, and parameters with a name that says nothing, such as `?p=`.
 - **In JSON:** the values of `{"key":"..."}` and `{"code":"..."}`. Names such as `password` and `token` are recognized.
 
