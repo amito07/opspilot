@@ -11,18 +11,60 @@ def test_database_url_is_required(env):
         load_settings(env)
 
 
-def test_blank_gemini_key_is_allowed():
-    settings = load_settings({"DATABASE_URL": URL, "GEMINI_API_KEY": ""})
-    assert settings.gemini_api_key is None
-    assert settings.llm_provider == "gemini"
-    assert settings.gemini_model == "gemini-3.8-flash"
+def test_the_local_model_is_the_default():
+    settings = load_settings({"DATABASE_URL": URL, "OLLAMA_MODEL": " ", "OLLAMA_BASE_URL": ""})
+    assert settings.llm_provider == "ollama"
+    assert settings.ollama_model == "qwen3.5:4b"
+    assert settings.ollama_base_url == "http://127.0.0.1:11434"
+
+
+@pytest.mark.parametrize("model", ["qwen3.5:cloud", "gpt-oss:120b-cloud", "GPT-OSS:120B-CLOUD"])
+def test_a_cloud_model_is_refused(model):
+    with pytest.raises(ValueError) as error:
+        load_settings({"DATABASE_URL": URL, "OLLAMA_MODEL": model})
+    assert str(error.value) == "OLLAMA_MODEL must be a local model, not a cloud model"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("http://host.docker.internal:11434", "http://host.docker.internal:11434"),
+        (" https://models.example.com/ ", "https://models.example.com"),
+        ("http://[::1]:11434", "http://[::1]:11434"),
+    ],
+)
+def test_the_address_of_ollama_can_be_set(url, expected):
+    settings = load_settings({"DATABASE_URL": URL, "OLLAMA_BASE_URL": url})
+    assert settings.ollama_base_url == expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "localhost:11434",
+        "ftp://host",
+        "http://",
+        "http://user:secret-123@host",
+        "http://host/v1",
+        "http://host?key=secret-123",
+        "http://host#secret-123",
+        "http://host:port",
+        "http://[secret-123",
+        "https://ollama.com",
+        "https://api.ollama.com",
+        "https://OLLAMA.com.",
+    ],
+)
+def test_an_unusable_address_is_refused_without_repeating_it(url):
+    with pytest.raises(ValueError) as error:
+        load_settings({"DATABASE_URL": URL, "OLLAMA_BASE_URL": url})
+    assert str(error.value) == (
+        "OLLAMA_BASE_URL must be the http or https address of your own Ollama, without a path"
+    )
 
 
 def test_secrets_are_not_in_repr():
-    settings = load_settings({"DATABASE_URL": URL, "GEMINI_API_KEY": "key-123"})
-    assert settings.gemini_api_key == "key-123"
-    assert "key-123" not in repr(settings)
-    assert URL not in repr(settings)
+    assert URL not in repr(load_settings({"DATABASE_URL": URL}))
 
 
 def test_the_mode_defaults_to_production():
@@ -44,13 +86,14 @@ def test_the_fake_model_is_refused_in_production_mode(mode):
 
 
 @pytest.mark.parametrize(
-    ("name", "message"),
+    ("name", "value", "message"),
     [
-        ("LLM_PROVIDER", "LLM_PROVIDER must be gemini or fake"),
-        ("APP_MODE", "APP_MODE must be development or production"),
+        ("LLM_PROVIDER", "secret-123", "LLM_PROVIDER must be ollama or fake"),
+        ("LLM_PROVIDER", "gemini", "LLM_PROVIDER must be ollama or fake"),
+        ("APP_MODE", "secret-123", "APP_MODE must be development or production"),
     ],
 )
-def test_an_unknown_provider_or_mode_is_refused(name, message):
+def test_an_unknown_provider_or_mode_is_refused(name, value, message):
     with pytest.raises(ValueError) as error:
-        load_settings({"DATABASE_URL": URL, name: "secret-123"})
+        load_settings({"DATABASE_URL": URL, name: value})
     assert str(error.value) == message

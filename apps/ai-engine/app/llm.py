@@ -141,5 +141,5 @@ class FakeProvider:
 
 
 def create_provider(settings: Settings) -> LlmProvider | None:
-    """Return None when no model is configured. Gemini is not supported yet."""
+    """Return None when no model is configured. Ollama is not supported yet."""
     return FakeProvider() if settings.llm_provider == "fake" else None

@@ -90,9 +90,11 @@ services:
     environment:
       DATABASE_URL: postgresql://opspilot_worker:${WORKER_DB_PASSWORD:-worker_dev}@postgres:5432/opspilot
       APP_MODE: ${APP_MODE:-development}
-      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+      LLM_PROVIDER: ${LLM_PROVIDER:-ollama}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:4b}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    # Ollama runs on the host, because it needs the graphics card. Docker on Linux needs this line to find it.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     ports:
       - "127.0.0.1:8000:8000"
     depends_on: *needs-db-setup
