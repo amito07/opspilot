@@ -21,6 +21,7 @@ interface Timeline {
     action: string
     createdAt: string
     actor: { type: string; name: string | null }
+    targetId: string
     details: Record<string, unknown>
     comment?: string
   }[]
@@ -31,8 +32,9 @@ async function timelineOf({ id }: Incident, { cookie }: Member, query = ''): Pro
   return (await send(http, 'get', `incidents/${id}/timeline${query}`, cookie).expect(200)).body as Timeline
 }
 
-async function comment({ id }: Incident, { cookie }: Member, body: string) {
-  await send(http, 'post', `incidents/${id}/comments`, cookie, { body }).expect(201)
+async function comment({ id }: Incident, { cookie }: Member, body: string): Promise<string> {
+  const response = await send(http, 'post', `incidents/${id}/comments`, cookie, { body }).expect(201)
+  return (response.body as { id: string }).id
 }
 
 test('the timeline shows who did what', async () => {
@@ -41,7 +43,7 @@ test('the timeline shows who did what', async () => {
   const viewer = await join(http, id, 'viewer')
   const incident = await create(http, workspace)
   const change = (body: object) => send(http, 'patch', `incidents/${incident.id}`, engineer.cookie, body).expect(200)
-  await comment(incident, admin, 'Pool is full.\r\n\tRaised it to 40.')
+  const commentId = await comment(incident, admin, 'Pool is full.\r\n\tRaised it to 40.')
   await change({ severity: 'sev1' })
   await change({ status: 'resolved' })
   await change({ status: 'closed' })
@@ -62,6 +64,7 @@ test('the timeline shows who did what', async () => {
       {
         action: 'incident.commented',
         actor: { type: 'user', name: admin.name },
+        targetId: commentId,
         details: {},
         comment: 'Pool is full.\n\tRaised it to 40.',
       },
@@ -69,6 +72,7 @@ test('the timeline shows who did what', async () => {
     ].map((entry) => ({
       id: expect.any(String) as string,
       createdAt: expect.stringMatching(/^\d{4}-.*Z$/) as string,
+      targetId: incident.id,
       ...entry,
     })),
   )
@@ -86,7 +90,7 @@ test('the timeline shows investigations and reviews', async () => {
   const workspace = await addWorkspace(http)
   const { id, engineer } = workspace
   const incident = await create(http, workspace)
-  await start(http, engineer, incident.id, 'key').expect(201)
+  const started = (await start(http, engineer, incident.id, 'key').expect(201)).body as { id: string }
   const { id: investigationId, hypotheses } = await addResult(id, incident.id)
   // As the worker does when an investigation ends.
   await queryAsAdmin(
@@ -99,12 +103,32 @@ test('the timeline shows investigations and reviews', async () => {
 
   const { entries } = await timelineOf(incident, engineer)
   const byEngineer = { type: 'user', name: engineer.name }
-  expect(entries.map(({ action, actor, details }) => ({ action, actor, details }))).toEqual([
-    { action: 'hypothesis.reviewed', actor: byEngineer, details: { decision: 'rejected', investigationId } },
-    { action: 'investigation.finished', actor: { type: 'system', name: null }, details: { status: 'completed' } },
-    { action: 'incident.status_changed', actor: byEngineer, details: { from: 'open', to: 'investigating' } },
-    { action: 'investigation.started', actor: byEngineer, details: {} },
-    { action: 'incident.created', actor: byEngineer, details: { number: 1, severity: 'sev2' } },
+  expect(entries.map(({ action, actor, targetId, details }) => ({ action, actor, targetId, details }))).toEqual([
+    {
+      action: 'hypothesis.reviewed',
+      actor: byEngineer,
+      targetId: hypotheses[0],
+      details: { decision: 'rejected', investigationId },
+    },
+    {
+      action: 'investigation.finished',
+      actor: { type: 'system', name: null },
+      targetId: investigationId,
+      details: { status: 'completed' },
+    },
+    {
+      action: 'incident.status_changed',
+      actor: byEngineer,
+      targetId: incident.id,
+      details: { from: 'open', to: 'investigating' },
+    },
+    { action: 'investigation.started', actor: byEngineer, targetId: started.id, details: {} },
+    {
+      action: 'incident.created',
+      actor: byEngineer,
+      targetId: incident.id,
+      details: { number: 1, severity: 'sev2' },
+    },
   ])
   expect(JSON.stringify(entries)).not.toContain('planted')
 })

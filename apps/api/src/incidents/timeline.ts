@@ -9,6 +9,8 @@ export interface TimelineEntry {
   createdAt: Date
   /** Without the email, because every member may read this. */
   actor: { type: string; name: string | null }
+  /** The incident, or the investigation, comment or hypothesis that the entry is about. */
+  targetId: string
   details: Record<string, unknown>
   /** The text, only for a comment. */
   comment?: string
@@ -28,7 +30,7 @@ export async function readTimeline(
     const rows = await trx
       .selectFrom('audit_events as a')
       .leftJoin('incident_comments as c', 'c.id', 'a.target_id')
-      .select(['a.id', 'a.actor_type', 'a.actor_id', 'a.action', 'a.details', 'a.created_at', 'c.body'])
+      .select(['a.id', 'a.actor_type', 'a.actor_id', 'a.action', 'a.target_id', 'a.details', 'a.created_at', 'c.body'])
       .where('a.incident_id', '=', incident.id)
       .$if(cursor !== null, (select) => select.where('a.id', '<', cursor!))
       .orderBy('a.id', 'desc')
@@ -43,6 +45,7 @@ export async function readTimeline(
       action: row.action,
       createdAt: row.created_at,
       actor: { type: row.actor_type, name: (row.actor_id && actors.get(row.actor_id)?.name) || null },
+      targetId: row.target_id,
       details: row.details,
       ...(row.body === null ? {} : { comment: row.body }),
     }))
