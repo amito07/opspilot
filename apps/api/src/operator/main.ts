@@ -97,7 +97,8 @@ function readCommand(
   }
   if (command === 'start-investigation') {
     const incidentId = readId('incident', required('incident'))
-    return (tenants) => startInvestigation(tenants, { organizationId, incidentId, actor: OPERATOR })
+    const input = { organizationId, incidentId, actor: OPERATOR, idempotencyKey: null }
+    return async (tenants) => (await startInvestigation(tenants, input)).id
   }
   if (command === 'show-report') {
     const investigationId = readId('investigation', required('investigation'))

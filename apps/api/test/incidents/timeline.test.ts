@@ -2,7 +2,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { configureApp } from '../../src/http/configure-app.js'
 import { type Http, queryAsAdmin, startApp } from '../test-app.js'
-import { addWorkspace, create, type Incident, join, type Member, send } from './workspace.js'
+import { addResult, addWorkspace, create, type Incident, join, type Member, send, start } from './workspace.js'
 
 let app: NestExpressApplication
 let http: Http
@@ -80,6 +80,33 @@ test('the timeline shows who did what', async () => {
     pages.push(await timelineOf(incident, viewer, `?limit=2&cursor=${pages.at(-1)!.nextCursor}`))
   }
   expect(pages.map((page) => page.entries)).toEqual([entries.slice(0, 2), entries.slice(2, 4), entries.slice(4)])
+})
+
+test('the timeline shows investigations and reviews', async () => {
+  const workspace = await addWorkspace(http)
+  const { id, engineer } = workspace
+  const incident = await create(http, workspace)
+  await start(http, engineer, incident.id, 'key').expect(201)
+  const { id: investigationId, hypotheses } = await addResult(id, incident.id)
+  // As the worker does when an investigation ends.
+  await queryAsAdmin(
+    `insert into audit_events (organization_id, actor_type, action, target_id, incident_id, details)
+     values ($1, 'system', 'investigation.finished', $2, $3, '{"status": "completed"}')`,
+    [id, investigationId, incident.id],
+  )
+  const body = { decision: 'rejected', note: 'planted note' }
+  await send(http, 'post', `hypotheses/${hypotheses[0]}/reviews`, engineer.cookie, body).expect(201)
+
+  const { entries } = await timelineOf(incident, engineer)
+  const byEngineer = { type: 'user', name: engineer.name }
+  expect(entries.map(({ action, actor, details }) => ({ action, actor, details }))).toEqual([
+    { action: 'hypothesis.reviewed', actor: byEngineer, details: { decision: 'rejected', investigationId } },
+    { action: 'investigation.finished', actor: { type: 'system', name: null }, details: { status: 'completed' } },
+    { action: 'incident.status_changed', actor: byEngineer, details: { from: 'open', to: 'investigating' } },
+    { action: 'investigation.started', actor: byEngineer, details: {} },
+    { action: 'incident.created', actor: byEngineer, details: { number: 1, severity: 'sev2' } },
+  ])
+  expect(JSON.stringify(entries)).not.toContain('planted')
 })
 
 test('a commenter who left keeps the name', async () => {

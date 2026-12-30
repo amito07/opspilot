@@ -157,10 +157,16 @@ test('scrubs the title', async () => {
   expect(incident!.title).not.toContain('hunter2')
 })
 
+/** Without a key, as the operator command starts one. */
+const byOperator = () => ({ organizationId, actor: OPERATOR, idempotencyKey: null })
+
 test('creates the investigation and its job together', async () => {
   const incidentId = await newIncident()
-  const id = await startInvestigation(tenants, { organizationId, incidentId, actor: OPERATOR })
-  expect(await rowsOf('investigations')).toMatchObject([{ id, incident_id: incidentId, status: 'queued' }])
+  const { id, isNew } = await startInvestigation(tenants, { ...byOperator(), incidentId })
+  expect(isNew).toBe(true)
+  expect(await rowsOf('investigations')).toMatchObject([
+    { id, incident_id: incidentId, status: 'queued', idempotency_key: null },
+  ])
   expect(await rowsOf('jobs')).toMatchObject([{ investigation_id: id, status: 'queued' }])
   expect(await rowsOf('incidents')).toMatchObject([{ status: 'investigating' }])
 })
@@ -173,7 +179,7 @@ test('leaves neither behind when one of them fails', async () => {
     await broken.query('create temporary table jobs (organization_id uuid, investigation_id uuid, check (false))')
     await broken.query('grant insert on pg_temp.jobs to opspilot_migrator')
     await broken.query('set role opspilot_migrator')
-    const start = startInvestigation(new TenantDatabase(broken), { organizationId, incidentId, actor: OPERATOR })
+    const start = startInvestigation(new TenantDatabase(broken), { ...byOperator(), incidentId })
     await expect(start).rejects.toMatchObject({ code: '23514', table: 'jobs' })
   } finally {
     await broken.end()
@@ -186,15 +192,23 @@ test('leaves neither behind when one of them fails', async () => {
 test.each(['investigating', 'resolved'])('investigates an incident that is %s', async (status) => {
   const incidentId = await newIncident()
   await admin.query('update incidents set status = $1 where id = $2', [status, incidentId])
-  await startInvestigation(tenants, { organizationId, incidentId, actor: OPERATOR })
+  await startInvestigation(tenants, { ...byOperator(), incidentId })
   expect(await rowsOf('incidents')).toMatchObject([{ status: 'investigating' }])
   expect(await rowsOf('jobs')).toHaveLength(1)
+})
+
+test('starts another investigation each time without a key', async () => {
+  const incidentId = await newIncident()
+  const started = [1, 2].map(() => startInvestigation(tenants, { ...byOperator(), incidentId }))
+  const [first, second] = await Promise.all(started)
+  expect(first!.id).not.toBe(second!.id)
+  expect(await rowsOf('investigations')).toHaveLength(2)
 })
 
 test('refuses a closed incident', async () => {
   const incidentId = await newIncident()
   await admin.query(`update incidents set status = 'closed' where id = $1`, [incidentId])
-  await expect(startInvestigation(tenants, { organizationId, incidentId, actor: OPERATOR })).rejects.toThrow('The incident is closed')
+  await expect(startInvestigation(tenants, { ...byOperator(), incidentId })).rejects.toThrow('The incident is closed')
   expect(await rowsOf('investigations')).toEqual([])
   expect(await rowsOf('incidents')).toMatchObject([{ status: 'closed' }])
 })
@@ -203,7 +217,7 @@ test('cannot start an investigation on another organization’s incident', async
   const incidentId = await newIncident()
   const other = await newOrganization()
   for (const id of [incidentId, randomUUID()]) {
-    await expect(startInvestigation(tenants, { organizationId: other, incidentId: id, actor: OPERATOR })).rejects.toThrow(
+    await expect(startInvestigation(tenants, { ...byOperator(), organizationId: other, incidentId: id })).rejects.toThrow(
       'No incident has that ID',
     )
   }

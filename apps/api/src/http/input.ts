@@ -30,7 +30,8 @@ export function readBody<Name extends string>(body: unknown, names: Name[]): Par
   }
   // The name of an unknown field is input, so the message lists the known ones instead.
   if (!Object.keys(body).every((name) => (names as string[]).includes(name))) {
-    throw new ApiError(400, 'invalid_request', `The body can have only these fields: ${names.join(', ')}`)
+    const rule = names.length === 0 ? 'must have no fields' : `can have only these fields: ${names.join(', ')}`
+    throw new ApiError(400, 'invalid_request', `The body ${rule}`)
   }
   return Object.assign(Object.create(null) as object, body)
 }
@@ -64,6 +65,13 @@ export function readText(value: unknown, field: string, maxLength: number): stri
     if (Array.from(text).length <= maxLength && VISIBLE.test(text) && !NOT_IN_A_TEXT.test(text)) return text
   }
   throw invalidField(field, `must have 1 to ${maxLength} characters, and no control characters`)
+}
+
+/** One of a few known values. */
+export function readChoice<Choice extends string>(value: unknown, field: string, choices: readonly Choice[]): Choice {
+  const choice = choices.find((known) => known === value)
+  if (choice === undefined) throw invalidField(field, `must be one of ${choices.join(', ')}`)
+  return choice
 }
 
 /** The name of a service or environment, which senders write in their requests. */

@@ -33,6 +33,11 @@ export const ROUTES = {
   'PATCH v1/incidents/:id': 'engineer',
   'GET v1/incidents/:id/timeline': 'viewer',
   'POST v1/incidents/:id/comments': 'engineer',
+  'POST v1/incidents/:id/investigations': 'engineer',
+  'GET v1/investigations/:id': 'viewer',
+  'GET v1/investigations/:id/report': 'viewer',
+  'GET v1/investigations/:id/evidence/:evidenceId': 'viewer',
+  'POST v1/hypotheses/:id/reviews': 'engineer',
   'POST v1/ingestion/logs': 'credential',
   'POST v1/ingestion/metrics': 'credential',
 }

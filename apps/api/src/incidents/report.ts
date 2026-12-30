@@ -1,4 +1,6 @@
-import { sql } from 'kysely'
+import { NotFoundException } from '@nestjs/common'
+import { sql, type Transaction } from 'kysely'
+import type { Database } from '../database/schema.js'
 import type { TenantDatabase } from '../database/tenant-database.js'
 import { removeInvisible } from '../redaction/invisible.js'
 
@@ -18,6 +20,7 @@ export interface Investigation {
 }
 
 interface Hypothesis {
+  id: string
   statement: string
   strength: string
   /** Labels of evidence. */
@@ -35,12 +38,14 @@ interface Evidence {
   sourceIds: string[]
 }
 
-/** What `formatReport` prints of a report's content. */
+/** What a report's content must have. The worker writes it. */
 interface Content {
   testOutput: boolean
   /** The model that wrote the report. Null when none was asked, and missing in reports from before Phase 11. */
   model?: string | null
   summary: string
+  window: { from: string; to: string }
+  observations: { evidence: string; text: string }[]
   nextSteps: string[]
   dataGaps: string[]
 }
@@ -69,77 +74,81 @@ const FAILURES = new Map([
 
 export async function loadInvestigation(
   tenants: TenantDatabase,
-  input: { organizationId: string; investigationId: string },
+  { organizationId, investigationId }: { organizationId: string; investigationId: string },
 ): Promise<Investigation> {
-  const { organizationId, investigationId } = input
-  return tenants.run(organizationId, async (trx) => {
-    // Read first. The worker saves a result together with its status, so a finished status means that the
-    // rest is there too.
-    const investigation = await trx
-      .selectFrom('investigations as v')
-      .innerJoin('incidents as i', 'i.id', 'v.incident_id')
-      .innerJoin('services as s', 's.id', 'i.service_id')
-      .innerJoin('service_environments as e', 'e.id', 'i.environment_id')
-      .select([
-        'i.title',
-        'i.severity',
-        's.name as service',
-        'e.name as environment',
-        'i.window_start as from',
-        'i.window_end as to',
-        'v.status',
-        'v.error_code as errorCode',
-      ])
-      .where('v.id', '=', investigationId)
-      .executeTakeFirst()
-    if (!investigation) throw new Error('No investigation has that ID')
+  return tenants.run(organizationId, (trx) => readInvestigation(trx, investigationId))
+}
 
-    const report = await trx
-      .selectFrom('investigation_reports')
-      .select(['schema_version as schemaVersion', 'content'])
-      .where('investigation_id', '=', investigationId)
-      .executeTakeFirst()
-    const evidence = await trx
-      .selectFrom('investigation_evidence')
-      .select(['label', 'id', 'source', 'summary', 'record_count as recordCount', 'source_ids as sourceIds'])
-      .where('investigation_id', '=', investigationId)
-      // E2 before E10.
-      .orderBy(sql`length(label)`)
-      .orderBy('label')
-      .execute()
-    const hypotheses = await trx
-      .selectFrom('investigation_hypotheses')
-      .select(['id', 'statement', 'strength'])
-      .where('investigation_id', '=', investigationId)
-      .orderBy('position')
-      .execute()
-    const links = await trx
-      .selectFrom('hypothesis_evidence')
-      .select(['hypothesis_id', 'evidence_id', 'relation'])
-      .where('investigation_id', '=', investigationId)
-      .execute()
+/** `loadInvestigation` within a transaction. */
+export async function readInvestigation(trx: Transaction<Database>, investigationId: string): Promise<Investigation> {
+  // Read first. The worker saves a result together with its status, so a finished status means that the
+  // rest is there too.
+  const investigation = await trx
+    .selectFrom('investigations as v')
+    .innerJoin('incidents as i', 'i.id', 'v.incident_id')
+    .innerJoin('services as s', 's.id', 'i.service_id')
+    .innerJoin('service_environments as e', 'e.id', 'i.environment_id')
+    .select([
+      'i.title',
+      'i.severity',
+      's.name as service',
+      'e.name as environment',
+      'i.window_start as from',
+      'i.window_end as to',
+      'v.status',
+      'v.error_code as errorCode',
+    ])
+    .where('v.id', '=', investigationId)
+    .executeTakeFirst()
+  // The operator command prints this message. The API answers with its own.
+  if (!investigation) throw new NotFoundException('No investigation has that ID')
 
-    const labels = (hypothesisId: string, relation: string) =>
-      evidence
-        .filter(({ id }) =>
-          links.some(
-            (link) =>
-              link.hypothesis_id === hypothesisId && link.evidence_id === id && link.relation === relation,
-          ),
-        )
-        .map(({ label }) => label)
-    return {
-      ...investigation,
-      report: report ?? null,
-      evidence,
-      hypotheses: hypotheses.map(({ id, statement, strength }) => ({
-        statement,
-        strength,
-        supports: labels(id, 'supports'),
-        contradicts: labels(id, 'contradicts'),
-      })),
-    }
-  })
+  const report = await trx
+    .selectFrom('investigation_reports')
+    .select(['schema_version as schemaVersion', 'content'])
+    .where('investigation_id', '=', investigationId)
+    .executeTakeFirst()
+  const evidence = await trx
+    .selectFrom('investigation_evidence')
+    .select(['label', 'id', 'source', 'summary', 'record_count as recordCount', 'source_ids as sourceIds'])
+    .where('investigation_id', '=', investigationId)
+    // E2 before E10.
+    .orderBy(sql`length(label)`)
+    .orderBy('label')
+    .execute()
+  const hypotheses = await trx
+    .selectFrom('investigation_hypotheses')
+    .select(['id', 'statement', 'strength'])
+    .where('investigation_id', '=', investigationId)
+    .orderBy('position')
+    .execute()
+  const links = await trx
+    .selectFrom('hypothesis_evidence')
+    .select(['hypothesis_id', 'evidence_id', 'relation'])
+    .where('investigation_id', '=', investigationId)
+    .execute()
+
+  const labels = (hypothesisId: string, relation: string) =>
+    evidence
+      .filter(({ id }) =>
+        links.some(
+          (link) =>
+            link.hypothesis_id === hypothesisId && link.evidence_id === id && link.relation === relation,
+        ),
+      )
+      .map(({ label }) => label)
+  return {
+    ...investigation,
+    report: report ?? null,
+    evidence,
+    hypotheses: hypotheses.map(({ id, statement, strength }) => ({
+      id,
+      statement,
+      strength,
+      supports: labels(id, 'supports'),
+      contradicts: labels(id, 'contradicts'),
+    })),
+  }
 }
 
 /**
@@ -233,7 +242,7 @@ function clean(text: string): string {
 }
 
 /** Refuses anything unexpected, so that a report can never lose its test label unnoticed. */
-function readContent({ schemaVersion, content }: { schemaVersion: number; content: unknown }): Content {
+export function readContent({ schemaVersion, content }: { schemaVersion: number; content: unknown }): Content {
   if (schemaVersion !== SCHEMA_VERSION) throw new Error('The report has an unknown schema version')
   if (!isContent(content)) throw new Error('The report does not have the expected content')
   return content

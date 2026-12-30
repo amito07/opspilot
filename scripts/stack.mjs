@@ -12,6 +12,7 @@ const TABLES = [
   'invites',
   'organization_members',
   'hypothesis_evidence',
+  'hypothesis_reviews',
   'investigation_hypotheses',
   'investigation_evidence',
   'investigation_reports',

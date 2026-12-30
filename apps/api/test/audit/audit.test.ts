@@ -12,6 +12,7 @@ import { createInvite } from '../../src/members/invites.service.js'
 import { createOperatorReset } from '../../src/members/password-resets.service.js'
 import { createCredential, createOrganization } from '../../src/operator/operator.js'
 import { ROUTES } from '../auth/routes.js'
+import { addResult } from '../incidents/workspace.js'
 import { randomName } from '../isolation/fixtures.js'
 import {
   addMember,
@@ -281,6 +282,31 @@ const CHANGES: Record<string, (workspace: Workspace) => Change | Promise<Change>
       details: {},
     }
   },
+  'POST v1/incidents/:id/investigations': async (workspace) => {
+    const id = await addIncident(workspace)
+    // Otherwise the start changes the status too, which has an entry of its own.
+    await queryAsAdmin(`update incidents set status = 'investigating' where id = $1`, [id])
+    return {
+      request: () =>
+        send('post', `incidents/${id}/investigations`, workspace.admin.cookie, {}).set('Idempotency-Key', 'planted-key'),
+      action: 'investigation.started',
+      target: (body) => body.id,
+      incident: () => id,
+      details: {},
+    }
+  },
+  'POST v1/hypotheses/:id/reviews': async (workspace) => {
+    const id = await addIncident(workspace)
+    const { id: investigationId, hypotheses } = await addResult(workspace.id, id)
+    const body = { decision: 'rejected', note: 'planted note' }
+    return {
+      request: () => send('post', `hypotheses/${hypotheses[0]}/reviews`, workspace.admin.cookie, body),
+      action: 'hypothesis.reviewed',
+      target: () => hypotheses[0],
+      incident: () => id,
+      details: { decision: 'rejected', investigationId },
+    }
+  },
 }
 
 /** The routes that anyone may call, because the link is what gives the right. */
@@ -464,7 +490,8 @@ describe('the changes by the operator', () => {
     await createCredential(operator, { organizationId: id, ...place, capabilities: ['logs'] })
     const before = (await entriesOf(id)).length
     const incidentId = await addOperatorIncident(id)
-    const start = () => startInvestigation(operator, { organizationId: id, incidentId, actor: OPERATOR })
+    const input = { organizationId: id, incidentId, actor: OPERATOR, idempotencyKey: null }
+    const start = async () => (await startInvestigation(operator, input)).id
     const investigationIds = [await start(), await start()]
 
     const entries = (await entriesOf(id)).slice(before)
@@ -496,7 +523,7 @@ describe('the changes by the operator', () => {
       to: new Date('2026-12-28T10:30:00Z'),
       actor,
     })
-    await startInvestigation(operator, { organizationId: id, incidentId, actor })
+    await startInvestigation(operator, { organizationId: id, incidentId, actor, idempotencyKey: null })
     const entries = (await entriesOf(id)).filter(({ incident_id }) => incident_id === incidentId)
     expect(entries.map(({ actor_type, actor_id }) => [actor_type, actor_id])).toEqual(
       Array(3).fill(['user', admin.id]),

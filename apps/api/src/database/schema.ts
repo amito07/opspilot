@@ -115,6 +115,8 @@ export interface InvestigationsTable {
   id: Generated<string>
   organization_id: string
   incident_id: string
+  /** Null for the operator. */
+  idempotency_key: string | null
   status: Generated<string>
   error_code: string | null
   started_at: OptionalDate
@@ -145,6 +147,17 @@ export interface InvestigationHypothesesTable {
   position: number
   statement: string
   strength: string
+  created_at: Generated<Date>
+}
+
+export interface HypothesisReviewsTable {
+  id: Generated<string>
+  organization_id: string
+  investigation_id: string
+  hypothesis_id: string
+  reviewer_id: string
+  decision: string
+  note: string | null
   created_at: Generated<Date>
 }
 
@@ -211,6 +224,7 @@ export interface Database {
   investigations: InvestigationsTable
   investigation_evidence: InvestigationEvidenceTable
   investigation_hypotheses: InvestigationHypothesesTable
+  hypothesis_reviews: HypothesisReviewsTable
   hypothesis_evidence: HypothesisEvidenceTable
   investigation_reports: InvestigationReportsTable
   jobs: JobsTable

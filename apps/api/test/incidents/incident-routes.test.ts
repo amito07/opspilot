@@ -5,9 +5,16 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { configureApp } from '../../src/http/configure-app.js'
 import { PLANTED } from '../redaction/planted-secrets.js'
 import { captureOutput, type Http, queryAsAdmin, startApp, waitUntilBlocked } from '../test-app.js'
-import { testUrls } from '../test-database.js'
 import * as workspaces from './workspace.js'
-import { addService, type Incident, incidentIn, type Method, type Workspace } from './workspace.js'
+import {
+  addService,
+  errorBody,
+  holding,
+  type Incident,
+  incidentIn,
+  type Method,
+  type Workspace,
+} from './workspace.js'
 
 let app: NestExpressApplication
 let http: Http
@@ -63,25 +70,6 @@ async function changesOf({ id }: Incident) {
   return rows.map(({ action, details }) => [action, details] as const)
 }
 
-/** Runs `work` while another transaction holds the lock that `query` takes, and releases it after `work`. */
-async function holding<T>(query: string, id: string, work: () => Promise<T>): Promise<T> {
-  const client = new Client({ connectionString: testUrls.admin })
-  await client.connect()
-  try {
-    await client.query('begin')
-    await client.query(query, [id])
-    const result = await work()
-    await client.query('commit')
-    return result
-  } finally {
-    await client.end()
-  }
-}
-
-function errorBody(code: string) {
-  return { error: { code, message: expect.any(String) as string } }
-}
-
 test('an engineer creates an incident, and a viewer reads it', async () => {
   const workspace = await addWorkspace()
   const { service } = workspace
@@ -99,7 +87,8 @@ test('an engineer creates an incident, and a viewer reads it', async () => {
     to: '2026-12-28T10:30:00.000Z',
     createdAt: expect.stringMatching(/^\d{4}-.*Z$/) as string,
   })
-  expect((await send('get', `incidents/${incident.id}`, viewer.cookie).expect(200)).body).toEqual(incident)
+  const found = await send('get', `incidents/${incident.id}`, viewer.cookie).expect(200)
+  expect(found.body).toEqual({ ...incident, investigations: [] })
   expect((await send('get', 'incidents', viewer.cookie).expect(200)).body).toEqual({
     incidents: [incident],
     nextCursor: null,
@@ -298,7 +287,7 @@ test('follows the allowed status changes only', async () => {
       if (response.status === 200) {
         allowed.push(`${from} to ${to}`)
         expect(response.body).toEqual({ ...incident, status: to })
-        expect(await find(workspace, incident)).toEqual({ ...incident, status: to })
+        expect(await find(workspace, incident)).toEqual({ ...incident, status: to, investigations: [] })
         expect((await changesOf(incident)).at(-1)).toEqual(['incident.status_changed', { from, to }])
       } else {
         expect(response.status).toBe(409)

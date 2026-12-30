@@ -8,6 +8,7 @@ import { fixtures } from '../isolation/fixtures.js'
 import { testUrls } from '../test-database.js'
 
 const EVIDENCE_ID = '01900000-0000-7000-8000-000000000001'
+const HYPOTHESIS_ID = '01900000-0000-7000-8000-000000000002'
 const LOG_IDS = ['01900000-0000-7000-8000-00000000000a', '01900000-0000-7000-8000-00000000000b']
 
 const content = {
@@ -39,7 +40,7 @@ const completed: Investigation = {
   errorCode: null,
   report: { schemaVersion: 1, content },
   hypotheses: [
-    { statement: 'The pool is too small.', strength: 'moderate', supports: ['E1'], contradicts: [] },
+    { id: HYPOTHESIS_ID, statement: 'The pool is too small.', strength: 'moderate', supports: ['E1'], contradicts: [] },
   ],
   evidence: [pool412],
 }
@@ -85,8 +86,8 @@ Data gaps
       ...completed,
       evidence: [pool412, metric],
       hypotheses: [
-        { statement: 'First.', strength: 'strong', supports: ['E1', 'E2'], contradicts: [] },
-        { statement: 'Second.', strength: 'weak', supports: ['E1'], contradicts: ['E2'] },
+        { id: randomUUID(), statement: 'First.', strength: 'strong', supports: ['E1', 'E2'], contradicts: [] },
+        { id: randomUUID(), statement: 'Second.', strength: 'weak', supports: ['E1'], contradicts: ['E2'] },
       ],
     })
     expect(text).toContain(`Hypothesis 1                 Evidence: STRONG
@@ -195,7 +196,7 @@ ${sentence}`)
     const text = formatReport({
       ...withContent({ summary: heading, nextSteps: [heading], dataGaps: [heading] }),
       evidence: [{ ...pool412, summary: heading }],
-      hypotheses: [{ statement: heading, strength: 'weak', supports: ['E1'], contradicts: ['E1'] }],
+      hypotheses: [{ id: randomUUID(), statement: heading, strength: 'weak', supports: ['E1'], contradicts: ['E1'] }],
     })
     expect(text.split(heading)).toHaveLength(7)
     expect(text.split('\n').filter((line) => /^\S/.test(line))).toEqual([
@@ -236,6 +237,7 @@ ${sentence}`)
       evidence: [evidence],
       hypotheses: [
         {
+          id: hostile('hypothesis'),
           statement: hostile('statement'),
           strength: hostile('strength'),
           supports: [evidence.label],
@@ -316,8 +318,8 @@ describe('loadInvestigation', () => {
       errorCode: null,
       report: { schemaVersion: 1, content },
       hypotheses: [
-        { strength: 'moderate', supports: ['E1'], contradicts: [] },
-        { statement: 'Second', strength: 'weak', supports: ['E2', 'E10'], contradicts: ['E1'] },
+        { id: rows.investigation_hypotheses, strength: 'moderate', supports: ['E1'], contradicts: [] },
+        { id: second.rows[0]!.id, statement: 'Second', strength: 'weak', supports: ['E2', 'E10'], contradicts: ['E1'] },
       ],
       evidence: [
         { label: 'E1', id: evidenceIds.E1, source: 'logs', recordCount: 1, sourceIds: [rows.application_logs] },

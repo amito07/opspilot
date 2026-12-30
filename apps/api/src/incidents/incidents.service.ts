@@ -17,7 +17,11 @@ import {
   type Status,
   TRANSITIONS,
 } from './incidents.js'
+import { type Investigation, listInvestigations } from './investigations.service.js'
 import { readTimeline } from './timeline.js'
+
+// How many of them an incident shows.
+const MAX_INVESTIGATIONS = 20
 
 export interface Incident {
   id: string
@@ -56,8 +60,12 @@ export class IncidentsService {
     })
   }
 
-  find(organizationId: string, incidentId: string): Promise<Incident> {
-    return this.tenants.run(organizationId, (trx) => readIncident(trx, incidentId))
+  /** With its newest investigations. */
+  find(organizationId: string, incidentId: string): Promise<Incident & { investigations: Investigation[] }> {
+    return this.tenants.run(organizationId, async (trx) => {
+      const incident = await readIncident(trx, incidentId)
+      return { ...incident, investigations: await listInvestigations(trx, incident.id, MAX_INVESTIGATIONS) }
+    })
   }
 
   async create(

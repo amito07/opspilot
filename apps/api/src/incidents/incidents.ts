@@ -125,38 +125,73 @@ export async function lockIncident(trx: Transaction<Database>, incidentId: strin
   return incident && { ...incident, status: incident.status as Status }
 }
 
-/** Queues an investigation for the worker. Returns its ID. */
+export interface NewInvestigation {
+  organizationId: string
+  actor: Actor
+  incidentId: string
+  /** Null for the operator command, where each start is a new one. */
+  idempotencyKey: string | null
+}
+
+/** Queues an investigation for the worker. `isNew` is false if the key has started this one before. */
 export async function startInvestigation(
   tenants: TenantDatabase,
-  input: { organizationId: string; incidentId: string; actor: Actor },
-): Promise<string> {
-  const { organizationId, incidentId, actor } = input
-  return tenants.run(organizationId, async (trx) => {
-    // Locked, so that nobody closes the incident in the meantime.
-    const incident = await lockIncident(trx, incidentId)
-    if (!incident) throw new Error('No incident has that ID')
-    if (incident.status === 'closed') throw new Error('The incident is closed')
+  input: NewInvestigation,
+): Promise<{ id: string; isNew: boolean }> {
+  return tenants.run(input.organizationId, (trx) => insertInvestigation(trx, input))
+}
 
-    const { id } = await trx
-      .insertInto('investigations')
-      .values({ organization_id: organizationId, incident_id: incidentId })
-      .returning('id')
-      .executeTakeFirstOrThrow()
-    await trx.insertInto('jobs').values({ organization_id: organizationId, investigation_id: id }).execute()
-    await recordAudit(trx, { organizationId, actor, action: 'investigation.started', targetId: id, incidentId })
-    if (incident.status !== 'investigating') {
-      await trx.updateTable('incidents').set({ status: 'investigating' }).where('id', '=', incidentId).execute()
-      await recordAudit(trx, {
-        organizationId,
-        actor,
-        action: 'incident.status_changed',
-        targetId: incidentId,
-        incidentId,
-        details: { from: incident.status, to: 'investigating' },
-      })
-    }
-    return id
-  })
+/** `startInvestigation` within a transaction. */
+export async function insertInvestigation(
+  trx: Transaction<Database>,
+  input: NewInvestigation,
+): Promise<{ id: string; isNew: boolean }> {
+  const { organizationId, actor, idempotencyKey } = input
+  // Locked, so that nobody closes the incident in the meantime, and equal requests come one after the other.
+  const incident = await lockIncident(trx, input.incidentId)
+  // The operator command prints these messages. The API answers a missing incident with its own.
+  if (!incident) throw new NotFoundException('No incident has that ID')
+  const incidentId = incident.id
+
+  // Before the status, so that a repeated request gets its answer even if the incident is closed by now.
+  if (idempotencyKey !== null) {
+    const earlier = await trx
+      .selectFrom('investigations')
+      .select(['id', 'incident_id'])
+      .where('idempotency_key', '=', idempotencyKey)
+      .executeTakeFirst()
+    if (earlier && earlier.incident_id !== incidentId) throw keyReused()
+    if (earlier) return { id: earlier.id, isNew: false }
+  }
+  if (incident.status === 'closed') throw new ApiError(409, 'incident_closed', 'The incident is closed')
+
+  const created = await trx
+    .insertInto('investigations')
+    .values({ organization_id: organizationId, incident_id: incidentId, idempotency_key: idempotencyKey })
+    .onConflict((conflict) => conflict.columns(['organization_id', 'idempotency_key']).doNothing())
+    .returning('id')
+    .executeTakeFirst()
+  // A request for this incident would have waited above, so another incident used the key at the same moment.
+  if (!created) throw keyReused()
+  const { id } = created
+  await trx.insertInto('jobs').values({ organization_id: organizationId, investigation_id: id }).execute()
+  await recordAudit(trx, { organizationId, actor, action: 'investigation.started', targetId: id, incidentId })
+  if (incident.status !== 'investigating') {
+    await trx.updateTable('incidents').set({ status: 'investigating' }).where('id', '=', incidentId).execute()
+    await recordAudit(trx, {
+      organizationId,
+      actor,
+      action: 'incident.status_changed',
+      targetId: incidentId,
+      incidentId,
+      details: { from: incident.status, to: 'investigating' },
+    })
+  }
+  return { id, isNew: true }
+}
+
+function keyReused(): ApiError {
+  return new ApiError(409, 'idempotency_key_reused', 'The Idempotency-Key was used for another incident. Send a new one')
 }
 
 /** The title as it is stored: scrubbed, and still of an allowed length. */

@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Query, Req } from '@nestjs/common'
 import { Access, type SessionRequest } from '../auth/access.guard.js'
 import { ApiError } from '../http/api-error.js'
-import { invalidField, readBody, readId, readName, readText } from '../http/input.js'
+import { invalidField, readBody, readChoice, readId, readName, readText } from '../http/input.js'
 import { readPage } from '../http/page.js'
 import { toMilliseconds } from '../ingestion/records.js'
 import { MAX_COMMENT } from './comments.js'
@@ -69,12 +69,6 @@ export class IncidentsController {
     const text = readText(readBody(body, ['body']).body, 'body', MAX_COMMENT)
     return this.incidents.comment(session.organizationId!, session.userId, incidentId, text)
   }
-}
-
-function readChoice<Choice extends string>(value: unknown, field: string, choices: readonly Choice[]): Choice {
-  const choice = choices.find((known) => known === value)
-  if (choice === undefined) throw invalidField(field, `must be one of ${choices.join(', ')}`)
-  return choice
 }
 
 function readTime(value: unknown, field: string): Date {
