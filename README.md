@@ -10,7 +10,7 @@ AI-assisted incident investigation. Progress is in [docs/TRACKER.md](docs/TRACKE
 - uv, which installs Python 3.13 for you
 - [Ollama](https://ollama.com/download), running, with the AI model: `ollama pull qwen3.5:4b`. It downloads about 3.3 GB and needs about 5 GB of graphics memory while it works. Without it, use the [fake model](#settings)
 
-On Linux, Ollama listens only on the computer's own address, which containers cannot reach. Set `OLLAMA_HOST` for the Ollama service to the address of Docker's bridge, usually `172.17.0.1`. Do not use `0.0.0.0` without a firewall: anyone on your network could then use your Ollama, because it has no password.
+On Linux, Ollama listens only on the computer's own address, which containers cannot reach. Set `OLLAMA_HOST` for the Ollama service to the address of Docker's bridge, usually `172.17.0.1`. The `ollama` command then needs the same address: `OLLAMA_HOST=172.17.0.1 ollama pull qwen3.5:4b`. Do not use `0.0.0.0` without a firewall: anyone on your network could then use your Ollama, because it has no password.
 
 ## Commands
 

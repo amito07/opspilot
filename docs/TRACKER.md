@@ -1,7 +1,7 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 11, built early so that a local AI model is used from now on. It is built and being reviewed. Phase 6 follows.
-**Progress:** 5 of 15 phases done
+**Now:** Phase 6 is next and needs a plan. Phase 11 was built before it, so that a local AI model is used from now on.
+**Progress:** 6 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
 
@@ -19,7 +19,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 8 | Simulator | Realistic incidents on demand | All 7 scenarios load through the public API, and no answers leak into the telemetry | ⬜ |
 | 9 | Reliable jobs | Investigations survive failures | Tests pass for a killed worker, retries, cancellation and duplicate starts | ⬜ |
 | 10 | Investigation agent | A LangGraph agent with controlled tools, evidence rules and budgets | With the fake model, invented evidence is rejected, and scope and budget limits hold | ⬜ |
-| 11 | Local model | Investigate with a real AI model on this computer | `pnpm demo` prints a report written by `qwen3.5:4b`; a stopped Ollama or a missing model gives a clear message; telemetry goes only to Ollama | 🟡 |
+| 11 | Local model | Investigate with a real AI model on this computer | `pnpm demo` prints a report written by `qwen3.5:4b`; a stopped Ollama or a missing model gives a clear message; telemetry goes only to Ollama | 🟢 |
 | 12 | UI part 1 | Login, services and incident screens | A browser test signs in, creates a credential and creates an incident | ⬜ |
 | 13 | UI part 2 | Live progress and report review | A browser test goes from incident to an accepted hypothesis | ⬜ |
 | 14 | AI evaluation | Measure investigation quality | Every scenario is correct in at least 4 of 5 runs with the local model, with speed recorded | ⬜ |
@@ -42,6 +42,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 2026-12-29 | 3 | 🟢 On the running stack, a batch sent with a credential landed under the right organization, and none of 19 planted secrets was in the database, the answers or the container logs (16 of 16 checks). The leak checks fail when a secret is let through on purpose. 774 tests, lint and types pass. A flood of large batches from one organization no longer fails or blocks another's requests. Each task and the whole branch were reviewed independently; every critical and important finding is fixed. CI has still not run. |
 | 2026-12-29 | 4 | 🟢 `pnpm demo` on the running stack sends telemetry, creates an incident, investigates it with the fake model and prints a report whose evidence links to stored records (9 of 9 checks, 23 seconds, nothing left behind). It also passes after a database restart without restarting the AI engine, and its checks fail when something is broken on purpose. 1,159 tests, lint and types pass. Each task and the whole branch were reviewed independently; every critical and important finding is fixed. `main` is on GitHub since this day; the CI result has not been checked yet. |
 | 2026-12-29 | 5 | 🟢 `pnpm smoke:login` on the running stack invites and signs in people with all three roles in two organizations, checks what each may do, resets a password and refuses the reset of a person who is in both (35 of 35 checks, about 25 seconds, nothing left behind). 1,420 tests, lint and types pass, and the older smoke tests and the demo still do. Each task and the whole branch were reviewed independently; the final review's two important findings, a demotion that could be undone and logins that could slow ingestion, are fixed. |
+| 2026-12-30 | 11 | 🟢 `pnpm demo` on the running stack prints a report written by `qwen3.5:4b` (5 of 5 runs pass, 6 to 14 seconds per model call), and all 5 name the exhausted connection pool as the first cause. A wrong Ollama address and a missing model each fail at once with their own sentence, and the fake model still passes. Tests with tracing and a proxy switched on show that telemetry goes only to Ollama, and they fail without the protection. The AI engine's log held none of the demo's messages. 1,461 tests, lint and types pass, and so do the older smoke tests. The whole branch was reviewed independently, with no critical or important finding. |
 
 ## Phase 1 leftovers (minor)
 
@@ -80,7 +81,7 @@ The plan's own list of later work is in its last section. These came up while bu
 - Phase 6: hypothesis reviews. The report also has no timeline yet, and there are no follow-up investigations.
 - Phase 9: an investigation stays `running` if its worker is killed, if the database is down when a failure is saved, or if shutdown takes over 8 seconds. A connection that goes silent during a job is noticed only at the 8-minute limit; consider `idle_in_transaction_session_timeout`.
 - Phase 10: rank evidence by severity and change, not only by count. Today a rare fatal error can be cut, and a new metric is cut first. The report says when something was cut.
-- Phase 10, before a real model reads the evidence: show the severity, escape quotes in log summaries, and say when a service went silent during the window.
+- Phase 10: show the severity, escape quotes in log summaries, and say when a service went silent during the window. This was meant to come before a real model reads the evidence, but since Phase 11 one does. Until then, the model sees a severity only if the message names it, and a log message can imitate the counts in its summary.
 - Phase 10 or 15: the evidence queries have a 10-second limit. It could be reached at roughly 1.5 million error logs, or 30,000 very long ones, in the window and the period before it.
 - Before a hosted model such as Gemini gets real telemetry: accepted data terms, an AI setting per organization, and scrubbing of every outgoing prompt.
 - Phase 10: with only harmless evidence, `qwen3.5:4b` gave a `moderate` cause in 2 of 2 tests instead of none. Rules in code must catch this.
@@ -115,6 +116,10 @@ The plan's own list of later work is in its last section. These came up while bu
 
 - Quality seen in 5 demo runs on 2026-12-30: 5 of 5 name the exhausted connection pool as the first cause. But 3 of 5 blame it on more traffic, which no evidence shows, and 2 of 5 cite the harmless exchange-rate warning as `moderate` support for another cause. Phase 10's rules and Phase 14's measurements must cover both.
 - A cloud model is recognized by its name. One that was copied to another name with `ollama cp` is not refused.
+- `--wait` and the demo give up after a minute, but a model call may take 5. On a slow computer the demo can fail although nothing is wrong.
+- A web service that is not Ollama gives "internal error", or "not downloaded" if it answers 404.
+- The old variables `LANGCHAIN_TRACING` and `LANGCHAIN_HANDLER` make every investigation fail, without a leak. Compose does not pass them on.
+- `https` to Ollama works only with a publicly trusted certificate, because the settings for others are ignored together with the proxy settings.
 
 ## Documents
 
