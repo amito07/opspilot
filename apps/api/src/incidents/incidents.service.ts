@@ -4,9 +4,19 @@ import { recordAudit } from '../audit/audit.js'
 import type { Database } from '../database/schema.js'
 import { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
+import { invalidField } from '../http/input.js'
 import { type Page, toPage } from '../http/page.js'
 import { addComment, type Comment } from './comments.js'
-import { cleanTitle, createIncident, lockIncident, type Severity, type Status, TRANSITIONS } from './incidents.js'
+import {
+  checkWindow,
+  insertIncident,
+  lockIncident,
+  MAX_TITLE,
+  scrubVisible,
+  type Severity,
+  type Status,
+  TRANSITIONS,
+} from './incidents.js'
 import { readTimeline } from './timeline.js'
 
 export interface Incident {
@@ -55,12 +65,14 @@ export class IncidentsService {
     callerId: string,
     input: { environmentId: string; title: string; severity: Severity; from: Date; to: Date },
   ): Promise<Incident> {
-    const id = await createIncident(this.tenants, {
-      organizationId,
-      actor: { type: 'user', id: callerId },
-      ...input,
+    const title = cleanVisibleTitle(input.title)
+    checkWindow(input.from, input.to)
+    return this.tenants.run(organizationId, async (trx) => {
+      const actor = { type: 'user', id: callerId } as const
+      const id = await insertIncident(trx, { organizationId, actor, ...input, title })
+      // In the same transaction. If this fails, the incident must not exist, or a retry would make a second one.
+      return readIncident(trx, id)
     })
-    return this.find(organizationId, id)
   }
 
   /** Changes everything that is given, or nothing. */
@@ -71,7 +83,7 @@ export class IncidentsService {
     input: { title?: string; severity?: Severity; status?: Status },
   ): Promise<Incident> {
     const { severity, status } = input
-    const title = input.title === undefined ? undefined : cleanTitle(input.title)
+    const title = input.title === undefined ? undefined : cleanVisibleTitle(input.title)
     return this.tenants.run(organizationId, async (trx) => {
       const incident = await lockIncident(trx, incidentId)
       if (!incident) throw new NotFoundException()
@@ -120,6 +132,12 @@ export class IncidentsService {
   timeline(organizationId: string, incidentId: string, page: Page) {
     return readTimeline(this.tenants, { organizationId, incidentId, page })
   }
+}
+
+function cleanVisibleTitle(text: string): string {
+  const title = scrubVisible(text, MAX_TITLE)
+  if (title === null) throw invalidField('title', `must have 1 to ${MAX_TITLE} characters once secrets are removed`)
+  return title
 }
 
 function selectIncidents(trx: Transaction<Database>) {

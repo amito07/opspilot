@@ -9,7 +9,8 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,62}$/
 // different emails would look the same.
 const EMAIL = /^[^@\s\p{C}\p{DI}\u2800]+@[^@\s\p{C}\p{DI}\u2800]+$/u
 
-const VISIBLE = /[^\s\p{C}\p{DI}\u2800]/u
+/** Matches a text that has at least one character to see. */
+export const VISIBLE = /[^\s\p{C}\p{DI}\u2800]/u
 // Control characters, line breaks, half of a pair, and the characters that change the text direction, which could
 // make a name look like another. Other undrawn characters stay, because some languages and emoji need them.
 const NOT_IN_A_NAME = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u

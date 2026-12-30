@@ -4,6 +4,7 @@ import { type Actor, recordAudit } from '../audit/audit.js'
 import type { Database } from '../database/schema.js'
 import type { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
+import { VISIBLE } from '../http/input.js'
 import { lockOrganization } from '../members/members.service.js'
 import { scrub } from '../redaction/scrub.js'
 
@@ -41,71 +42,72 @@ export async function findPlace(
   return place.id
 }
 
+export interface NewIncident {
+  organizationId: string
+  actor: Actor
+  environmentId: string
+  title: string
+  severity: Severity
+  from: Date
+  to: Date
+}
+
 /** Returns the new incident's ID. */
-export async function createIncident(
-  tenants: TenantDatabase,
-  input: {
-    organizationId: string
-    actor: Actor
-    environmentId: string
-    title: string
-    severity: Severity
-    from: Date
-    to: Date
-  },
-): Promise<string> {
-  const { organizationId, actor, severity, from, to } = input
+export async function createIncident(tenants: TenantDatabase, input: NewIncident): Promise<string> {
   const title = cleanTitle(input.title)
-  checkWindow(from, to)
+  checkWindow(input.from, input.to)
+  return tenants.run(input.organizationId, (trx) => insertIncident(trx, { ...input, title }))
+}
 
-  return tenants.run(organizationId, async (trx) => {
-    const place = await trx
-      .selectFrom('service_environments')
-      .select(['id as environmentId', 'service_id as serviceId'])
-      // By the database's clock. The minute allows for the clock of the computer that `to` comes from.
-      .select(sql<boolean>`${to}::timestamptz > now() + interval '1 minute'`.as('endsInFuture'))
-      .where('id', '=', input.environmentId)
-      .executeTakeFirst()
-    if (!place) throw new NotFoundException()
-    // An investigation compares the window with an equally long period, so all of it must have passed.
-    if (place.endsInFuture) {
-      throw invalid(
-        'to',
-        'The window must not end in the future. For an ongoing incident, use the current time as the end',
-      )
-    }
+/** `createIncident` within a transaction. The title must be clean and the window checked. */
+export async function insertIncident(trx: Transaction<Database>, input: NewIncident): Promise<string> {
+  const { organizationId, actor, title, severity, from, to } = input
+  const place = await trx
+    .selectFrom('service_environments')
+    .select(['id as environmentId', 'service_id as serviceId'])
+    // By the database's clock. The minute allows for the clock of the computer that `to` comes from.
+    .select(sql<boolean>`${to}::timestamptz > now() + interval '1 minute'`.as('endsInFuture'))
+    .where('id', '=', input.environmentId)
+    .executeTakeFirst()
+  if (!place) throw new NotFoundException()
+  // An investigation compares the window with an equally long period, so all of it must have passed.
+  if (place.endsInFuture) {
+    throw invalid(
+      'to',
+      'The window must not end in the future. For an ongoing incident, use the current time as the end',
+    )
+  }
 
-    // Until this ends, nobody else in the organization can take the same number.
-    await lockOrganization(trx, organizationId)
-    const { highest } = await trx
-      .selectFrom('incidents')
-      .select((select) => select.fn.max('number').as('highest'))
-      .executeTakeFirstOrThrow()
-    const number = (highest ?? 0) + 1
-    const { id } = await trx
-      .insertInto('incidents')
-      .values({
-        organization_id: organizationId,
-        number,
-        service_id: place.serviceId,
-        environment_id: place.environmentId,
-        title,
-        severity,
-        window_start: from,
-        window_end: to,
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow()
-    await recordAudit(trx, {
-      organizationId,
-      actor,
-      action: 'incident.created',
-      targetId: id,
-      incidentId: id,
-      details: { number, severity },
+  // Until this ends, nobody else in the organization can take the same number.
+  await lockOrganization(trx, organizationId)
+  const { highest } = await trx
+    .selectFrom('incidents')
+    .select((select) => select.fn.max('number').as('highest'))
+    .executeTakeFirstOrThrow()
+  const number = (highest ?? 0) + 1
+  const { id } = await trx
+    .insertInto('incidents')
+    .values({
+      organization_id: organizationId,
+      number,
+      service_id: place.serviceId,
+      environment_id: place.environmentId,
+      title,
+      severity,
+      window_start: from,
+      window_end: to,
     })
-    return id
+    .returning('id')
+    .executeTakeFirstOrThrow()
+  await recordAudit(trx, {
+    organizationId,
+    actor,
+    action: 'incident.created',
+    targetId: id,
+    incidentId: id,
+    details: { number, severity },
   })
+  return id
 }
 
 /**
@@ -179,6 +181,12 @@ export function scrubWithin(text: string, maxLength: number): string | null {
   // Counts characters as Postgres does. `length` would count an emoji twice.
   const length = [...scrubbed].length
   return length >= 1 && length <= maxLength ? scrubbed : null
+}
+
+/** `scrubWithin`, but also null if what is left cannot be seen. The operator command allows that. */
+export function scrubVisible(text: string, maxLength: number): string | null {
+  const scrubbed = scrubWithin(text, maxLength)
+  return scrubbed !== null && VISIBLE.test(scrubbed) ? scrubbed : null
 }
 
 /** Like `invalidField`, but with the whole sentence, which the operator command prints as it is. */

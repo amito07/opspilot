@@ -2,7 +2,7 @@ import { NotFoundException } from '@nestjs/common'
 import { recordAudit } from '../audit/audit.js'
 import type { TenantDatabase } from '../database/tenant-database.js'
 import { invalidField } from '../http/input.js'
-import { scrubWithin } from './incidents.js'
+import { scrubVisible } from './incidents.js'
 
 // The same limit as in 0011_incident_management.sql.
 export const MAX_COMMENT = 4000
@@ -19,7 +19,7 @@ export async function addComment(
   input: { organizationId: string; authorId: string; incidentId: string; body: string },
 ): Promise<Comment> {
   const { organizationId, authorId } = input
-  const body = scrubWithin(input.body, MAX_COMMENT)
+  const body = scrubVisible(input.body, MAX_COMMENT)
   if (body === null) throw invalidField('body', `must have 1 to ${MAX_COMMENT} characters once secrets are removed`)
 
   return tenants.run(organizationId, async (trx) => {

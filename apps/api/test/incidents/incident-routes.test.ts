@@ -106,6 +106,25 @@ test('an engineer creates an incident, and a viewer reads it', async () => {
   })
 })
 
+test('an incident whose answer fails does not exist', async () => {
+  const workspace = await addWorkspace()
+  const { id, engineer, service } = workspace
+  const before = await stateOf(id)
+  const query = Reflect.get(Client.prototype, 'query') as (this: Client, ...values: unknown[]) => unknown
+  let failures = 0
+  const failing = function (this: Client, ...values: unknown[]) {
+    if (typeof values[0] !== 'string' || !values[0].includes('from "incidents" as "i"')) return query.apply(this, values)
+    failures++
+    return Promise.reject(new Error('The connection is lost'))
+  }
+  vi.spyOn(Client.prototype, 'query').mockImplementation(failing)
+  await send('post', 'incidents', engineer.cookie, incidentIn(service)).expect(500)
+  vi.restoreAllMocks()
+  // Otherwise the client tries again and makes a second one.
+  expect(failures).toBe(1)
+  expect(await stateOf(id)).toEqual(before)
+})
+
 test('ten incidents created at the same moment get ten numbers without gaps', async () => {
   const workspace = await addWorkspace()
   const { id, engineer, service } = workspace
@@ -126,6 +145,8 @@ test('ten incidents created at the same moment get ten numbers without gaps', as
 const GROWS = (maxLength: number) => 'a@b.co '.repeat(Math.ceil(maxLength / 17) + 1)
 // Written as text, so that it is only removed by scrubbing.
 const VANISHES = '\\u001b[0m'
+// U+2800 is drawn as a blank, but it is no white space, so trimming leaves it.
+const LEAVES_A_BLANK = `${VANISHES}\u2800`
 
 const BAD_TITLES = [
   undefined,
@@ -139,6 +160,7 @@ const BAD_TITLES = [
   'planted\0',
   GROWS(200),
   VANISHES,
+  LEAVES_A_BLANK,
 ]
 
 test('refuses invalid input', async () => {
@@ -183,7 +205,7 @@ test('refuses invalid input', async () => {
   }
   for (const environmentId of [undefined, null, 7]) await refusedNew({ environmentId }, 'environmentId')
   const long = 'x'.repeat(4001)
-  for (const body of [undefined, null, 7, '', ' \n ', long, 'planted\0', GROWS(4000), VANISHES]) {
+  for (const body of [undefined, null, 7, '', ' \n ', long, 'planted\0', GROWS(4000), VANISHES, LEAVES_A_BLANK]) {
     await refused('post', `incidents/${incident.id}/comments`, { body }, 'body')
   }
 
