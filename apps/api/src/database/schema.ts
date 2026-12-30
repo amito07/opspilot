@@ -54,7 +54,8 @@ export interface IntegrationCredentialsTable {
   service_id: string
   environment_id: string
   key_id: string
-  secret_hash: Buffer
+  /** The API role may write it but not read it. */
+  secret_hash: ColumnType<never, Buffer, never>
   capabilities: string[]
   created_at: Generated<Date>
   expires_at: OptionalDate

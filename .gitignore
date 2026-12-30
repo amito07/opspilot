@@ -9,5 +9,7 @@ coverage/
 .env
 .env.*
 !.env.example
+# A signed-in session, see README.md.
+cookies.txt
 .superpowers/
 .claude/settings.local.json

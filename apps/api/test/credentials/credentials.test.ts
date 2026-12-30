@@ -171,6 +171,29 @@ test('a revoked key stops working at once', async () => {
   expect(after.entries.filter((entry) => entry.action === 'credential.revoked')).toHaveLength(1)
 })
 
+test('two revocations at the same moment leave one time and one entry', async () => {
+  const workspace = await addWorkspace()
+  const credential = await create(workspace)
+  const client = new Client({ connectionString: testUrls.admin })
+  await client.connect()
+  try {
+    // Holds both back until each of them is on the way.
+    await client.query('begin')
+    await client.query('select from organizations where id = $1 for no key update', [workspace.id])
+    const responses = Promise.all([1, 2].map(() => revoke(workspace, credential.id).then((answer) => answer)))
+    await waitUntilBlocked('', 2)
+    await client.query('commit')
+    const [first, second] = await responses
+    expect([first!.status, second!.status]).toEqual([200, 200])
+    expect((first!.body as Credential).revokedAt).toMatch(/^\d{4}-.*Z$/)
+    expect(second!.body).toEqual(first!.body)
+  } finally {
+    await client.end()
+  }
+  const { entries } = await stateOf(workspace.id)
+  expect(entries.filter((entry) => entry.action === 'credential.revoked')).toHaveLength(1)
+})
+
 test('rotation keeps the other key working', async () => {
   const workspace = await addWorkspace()
   const [old, replacement] = [await create(workspace), await create(workspace)]

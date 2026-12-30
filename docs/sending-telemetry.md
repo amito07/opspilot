@@ -153,7 +153,7 @@ JSON
 
 The credential decides the organization, service and environment, so you do not need to send them.
 
-- Leave out `serviceId`. It is an internal ID that no command shows yet, and a wrong one refuses the whole request.
+- Leave out `serviceId`. The credential already decides it, and a wrong one refuses the whole request.
 - You can send `environment`, next to `records` or inside a record. It must be exactly the name given to `create-credential`.
 - Never send `organizationId`.
 
