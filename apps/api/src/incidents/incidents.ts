@@ -1,59 +1,92 @@
-import { sql } from 'kysely'
+import { NotFoundException } from '@nestjs/common'
+import { sql, type Transaction } from 'kysely'
 import { type Actor, recordAudit } from '../audit/audit.js'
+import type { Database } from '../database/schema.js'
 import type { TenantDatabase } from '../database/tenant-database.js'
+import { ApiError } from '../http/api-error.js'
+import { lockOrganization } from '../members/members.service.js'
 import { scrub } from '../redaction/scrub.js'
 
 export const SEVERITIES = ['sev1', 'sev2', 'sev3', 'sev4'] as const
 export type Severity = (typeof SEVERITIES)[number]
 
+export const STATUSES = ['open', 'investigating', 'resolved', 'closed'] as const
+export type Status = (typeof STATUSES)[number]
+
+/** The statuses that a member can set, by the current one. Starting an investigation follows a rule of its own. */
+export const TRANSITIONS: Record<Status, Status[]> = {
+  open: ['investigating', 'resolved'],
+  investigating: ['resolved'],
+  resolved: ['closed', 'open'],
+  closed: ['open'],
+}
+
 // The same limits as in 0005_investigations.sql.
-const MAX_TITLE = 200
+export const MAX_TITLE = 200
 const MAX_WINDOW_MS = 6 * 60 * 60 * 1000
+
+/** The ID of the environment with these names, for the operator command. */
+export async function findPlace(
+  trx: Transaction<Database>,
+  { service, environment }: { service: string; environment: string },
+): Promise<string> {
+  const place = await trx
+    .selectFrom('service_environments as e')
+    .innerJoin('services as s', 's.id', 'e.service_id')
+    .select('e.id')
+    .where('s.name', '=', service)
+    .where('e.name', '=', environment)
+    .executeTakeFirst()
+  if (!place) throw new Error('The organization has no service with that name and environment')
+  return place.id
+}
 
 /** Returns the new incident's ID. */
 export async function createIncident(
   tenants: TenantDatabase,
   input: {
     organizationId: string
-    service: string
-    environment: string
+    actor: Actor
+    environmentId: string
     title: string
     severity: Severity
     from: Date
     to: Date
-    actor: Actor
   },
 ): Promise<string> {
-  const { organizationId, service, environment, severity, from, to, actor } = input
-  const title = readTitle(input.title)
-  const length = to.getTime() - from.getTime()
-  // Written so that it also refuses NaN, which an invalid date gives.
-  if (!(length > 0 && length <= MAX_WINDOW_MS)) {
-    throw new Error('The window must end after it starts and last at most 6 hours')
-  }
+  const { organizationId, actor, severity, from, to } = input
+  const title = cleanTitle(input.title)
+  checkWindow(from, to)
 
   return tenants.run(organizationId, async (trx) => {
     const place = await trx
-      .selectFrom('service_environments as e')
-      .innerJoin('services as s', 's.id', 'e.service_id')
-      .select(['e.id as environmentId', 's.id as serviceId'])
+      .selectFrom('service_environments')
+      .select(['id as environmentId', 'service_id as serviceId'])
       // By the database's clock. The minute allows for the clock of the computer that `to` comes from.
       .select(sql<boolean>`${to}::timestamptz > now() + interval '1 minute'`.as('endsInFuture'))
-      .where('s.name', '=', service)
-      .where('e.name', '=', environment)
+      .where('id', '=', input.environmentId)
       .executeTakeFirst()
-    if (!place) throw new Error('The organization has no service with that name and environment')
+    if (!place) throw new NotFoundException()
     // An investigation compares the window with an equally long period, so all of it must have passed.
     if (place.endsInFuture) {
-      throw new Error(
+      throw invalid(
+        'to',
         'The window must not end in the future. For an ongoing incident, use the current time as the end',
       )
     }
 
+    // Until this ends, nobody else in the organization can take the same number.
+    await lockOrganization(trx, organizationId)
+    const { highest } = await trx
+      .selectFrom('incidents')
+      .select((select) => select.fn.max('number').as('highest'))
+      .executeTakeFirstOrThrow()
+    const number = (highest ?? 0) + 1
     const { id } = await trx
       .insertInto('incidents')
       .values({
         organization_id: organizationId,
+        number,
         service_id: place.serviceId,
         environment_id: place.environmentId,
         title,
@@ -69,10 +102,25 @@ export async function createIncident(
       action: 'incident.created',
       targetId: id,
       incidentId: id,
-      details: { severity },
+      details: { number, severity },
     })
     return id
   })
+}
+
+/**
+ * Reads an incident and keeps others from changing it until the transaction ends. Not the stronger `for update`,
+ * because a new comment or investigation that only points to the incident need not wait.
+ */
+export async function lockIncident(trx: Transaction<Database>, incidentId: string) {
+  const incident = await trx
+    .selectFrom('incidents')
+    .select(['id', 'title', 'severity', 'status'])
+    .where('id', '=', incidentId)
+    .forNoKeyUpdate()
+    .executeTakeFirst()
+  // The table allows no other status.
+  return incident && { ...incident, status: incident.status as Status }
 }
 
 /** Queues an investigation for the worker. Returns its ID. */
@@ -83,12 +131,7 @@ export async function startInvestigation(
   const { organizationId, incidentId, actor } = input
   return tenants.run(organizationId, async (trx) => {
     // Locked, so that nobody closes the incident in the meantime.
-    const incident = await trx
-      .selectFrom('incidents')
-      .select('status')
-      .where('id', '=', incidentId)
-      .forUpdate()
-      .executeTakeFirst()
+    const incident = await lockIncident(trx, incidentId)
     if (!incident) throw new Error('No incident has that ID')
     if (incident.status === 'closed') throw new Error('The incident is closed')
 
@@ -114,11 +157,31 @@ export async function startInvestigation(
   })
 }
 
-function readTitle(text: string): string {
-  // Trimmed again, because scrubbing can remove an invisible character that stood before a space.
-  const title = scrub(text.trim()).trim()
-  // Counts characters as Postgres does. `length` would count an emoji twice.
-  const length = [...title].length
-  if (length < 1 || length > MAX_TITLE) throw new Error(`The title must be 1 to ${MAX_TITLE} characters`)
+/** The title as it is stored: scrubbed, and still of an allowed length. */
+export function cleanTitle(text: string): string {
+  const title = scrubWithin(text, MAX_TITLE)
+  if (title === null) throw invalid('title', `The title must be 1 to ${MAX_TITLE} characters`)
   return title
+}
+
+export function checkWindow(from: Date, to: Date): void {
+  const length = to.getTime() - from.getTime()
+  // Written so that it also refuses NaN, which an invalid date gives.
+  if (!(length > 0 && length <= MAX_WINDOW_MS)) {
+    throw invalid('to', 'The window must end after it starts and last at most 6 hours')
+  }
+}
+
+/** The scrubbed text, or null if that leaves nothing or more than `maxLength` characters. A label can be longer. */
+export function scrubWithin(text: string, maxLength: number): string | null {
+  // Trimmed again, because scrubbing can remove an invisible character that stood before a space.
+  const scrubbed = scrub(text.trim()).trim()
+  // Counts characters as Postgres does. `length` would count an emoji twice.
+  const length = [...scrubbed].length
+  return length >= 1 && length <= maxLength ? scrubbed : null
+}
+
+/** Like `invalidField`, but with the whole sentence, which the operator command prints as it is. */
+function invalid(field: string, message: string): ApiError {
+  return new ApiError(400, 'invalid_request', message, { field })
 }

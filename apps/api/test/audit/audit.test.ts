@@ -7,7 +7,7 @@ import type { Role } from '../../src/auth/session.js'
 import { createToken } from '../../src/auth/token.js'
 import { TenantDatabase } from '../../src/database/tenant-database.js'
 import { configureApp } from '../../src/http/configure-app.js'
-import { createIncident, startInvestigation } from '../../src/incidents/incidents.js'
+import { createIncident, findPlace, startInvestigation } from '../../src/incidents/incidents.js'
 import { createInvite } from '../../src/members/invites.service.js'
 import { createOperatorReset } from '../../src/members/password-resets.service.js'
 import { createCredential, createOrganization } from '../../src/operator/operator.js'
@@ -125,6 +125,23 @@ async function addService({ admin }: Workspace) {
   return response.body as { id: string; environments: { id: string }[] }
 }
 
+/** Its entries and those of its service are in the log after this. */
+async function addIncident(workspace: Workspace): Promise<string> {
+  const { environments } = await addService(workspace)
+  const response = await send('post', 'incidents', workspace.admin.cookie, incidentIn(environments[0]!.id)).expect(201)
+  return (response.body as { id: string }).id
+}
+
+function incidentIn(environmentId: string) {
+  return {
+    environmentId,
+    title: 'planted title',
+    severity: 'sev2',
+    from: '2026-12-28T10:00:00Z',
+    to: '2026-12-28T10:30:00Z',
+  }
+}
+
 function newEmail(): string {
   return `${randomName()}@example.com`
 }
@@ -136,6 +153,8 @@ interface Change {
   actorId?: () => string | Promise<string>
   /** Read after the request, which may be what creates the target. */
   target: (body: { id: string }) => string
+  /** For a change to an incident. */
+  incident?: (body: { id: string }) => string
   details: Record<string, unknown>
 }
 
@@ -231,6 +250,37 @@ const CHANGES: Record<string, (workspace: Workspace) => Change | Promise<Change>
       details: { serviceId: id, environmentId },
     }
   },
+  'POST v1/incidents': async (workspace) => {
+    const { environments } = await addService(workspace)
+    return {
+      request: () => send('post', 'incidents', workspace.admin.cookie, incidentIn(environments[0]!.id)),
+      action: 'incident.created',
+      target: (body) => body.id,
+      incident: (body) => body.id,
+      details: { number: 1, severity: 'sev2' },
+    }
+  },
+  'PATCH v1/incidents/:id': async (workspace) => {
+    const id = await addIncident(workspace)
+    const body = { title: 'planted again', severity: 'sev1' }
+    return {
+      request: () => send('patch', `incidents/${id}`, workspace.admin.cookie, body),
+      action: 'incident.updated',
+      target: () => id,
+      incident: () => id,
+      details: { fields: ['title', 'severity'], severity: { from: 'sev2', to: 'sev1' } },
+    }
+  },
+  'POST v1/incidents/:id/comments': async (workspace) => {
+    const id = await addIncident(workspace)
+    return {
+      request: () => send('post', `incidents/${id}/comments`, workspace.admin.cookie, { body: 'planted comment' }),
+      action: 'incident.commented',
+      target: (body) => body.id,
+      incident: () => id,
+      details: {},
+    }
+  },
 }
 
 /** The routes that anyone may call, because the link is what gives the right. */
@@ -275,11 +325,12 @@ const PUBLIC_CHANGES: Record<string, (workspace: Workspace) => Change | Promise<
 describe('every change by a member leaves one entry', () => {
   test.each(Object.entries({ ...CHANGES, ...PUBLIC_CHANGES }))('%s', async (_route, prepare) => {
     const workspace = await addWorkspace()
-    const { request, action, actorId, target, details } = await prepare(workspace)
+    const { request, action, actorId, target, incident, details } = await prepare(workspace)
     const before = await entriesOf(workspace.id)
 
     const response = await request()
     expect(response.ok).toBe(true)
+    const body = response.body as { id: string }
 
     const after = await entriesOf(workspace.id)
     expect(after.slice(0, before.length)).toEqual(before)
@@ -289,11 +340,12 @@ describe('every change by a member leaves one entry', () => {
         actor_type: 'user',
         actor_id: actorId ? await actorId() : workspace.admin.id,
         action,
-        target_id: target(response.body as { id: string }),
-        incident_id: null,
+        target_id: target(body),
+        incident_id: incident ? incident(body) : null,
         details,
       },
     ])
+    expect(JSON.stringify(after)).not.toContain('planted')
   })
 })
 
@@ -344,10 +396,14 @@ describe('the changes by the operator', () => {
     return row!.id
   }
 
-  async function addIncident(organizationId: string) {
+  function placeIn(organizationId: string): Promise<string> {
+    return operator.run(organizationId, (trx) => findPlace(trx, place))
+  }
+
+  async function addOperatorIncident(organizationId: string) {
     return createIncident(operator, {
       organizationId,
-      ...place,
+      environmentId: await placeIn(organizationId),
       title: 'planted title',
       severity: 'sev2',
       from: new Date('2026-12-28T10:00:00Z'),
@@ -407,14 +463,14 @@ describe('the changes by the operator', () => {
     const id = await createOrganization(operator, randomName())
     await createCredential(operator, { organizationId: id, ...place, capabilities: ['logs'] })
     const before = (await entriesOf(id)).length
-    const incidentId = await addIncident(id)
+    const incidentId = await addOperatorIncident(id)
     const start = () => startInvestigation(operator, { organizationId: id, incidentId, actor: OPERATOR })
     const investigationIds = [await start(), await start()]
 
     const entries = (await entriesOf(id)).slice(before)
     expect(entries).toEqual(
       [
-        { action: 'incident.created', target_id: incidentId, details: { severity: 'sev2' } },
+        { action: 'incident.created', target_id: incidentId, details: { number: 1, severity: 'sev2' } },
         { action: 'investigation.started', target_id: investigationIds[0], details: {} },
         { action: 'incident.status_changed', target_id: incidentId, details: { from: 'open', to: 'investigating' } },
         { action: 'investigation.started', target_id: investigationIds[1], details: {} },
@@ -433,7 +489,7 @@ describe('the changes by the operator', () => {
     const actor = { type: 'user', id: admin.id } as const
     const incidentId = await createIncident(operator, {
       organizationId: id,
-      ...place,
+      environmentId: await placeIn(id),
       title: 'Payment API latency',
       severity: 'sev1',
       from: new Date('2026-12-28T10:00:00Z'),

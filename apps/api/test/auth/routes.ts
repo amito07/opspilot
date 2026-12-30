@@ -27,6 +27,12 @@ export const ROUTES = {
   'POST v1/services/:id/credentials': 'admin',
   'GET v1/services/:id/credentials': 'admin',
   'POST v1/credentials/:id/revoke': 'admin',
+  'POST v1/incidents': 'engineer',
+  'GET v1/incidents': 'viewer',
+  'GET v1/incidents/:id': 'viewer',
+  'PATCH v1/incidents/:id': 'engineer',
+  'GET v1/incidents/:id/timeline': 'viewer',
+  'POST v1/incidents/:id/comments': 'engineer',
   'POST v1/ingestion/logs': 'credential',
   'POST v1/ingestion/metrics': 'credential',
 }

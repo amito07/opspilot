@@ -17,6 +17,7 @@ const TABLES = [
   'investigation_reports',
   'jobs',
   'investigations',
+  'incident_comments',
   'incidents',
   'metric_samples',
   'application_logs',

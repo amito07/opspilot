@@ -14,6 +14,9 @@ const VISIBLE = /[^\s\p{C}\p{DI}\u2800]/u
 // make a name look like another. Other undrawn characters stay, because some languages and emoji need them.
 const NOT_IN_A_NAME = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u
 
+// The same, but for a tab or a line break.
+const NOT_IN_A_TEXT = new RegExp(`(?![\\t\\n])${NOT_IN_A_NAME.source}`, 'u')
+
 /** The error for one field. `rule` completes the sentence, and must not contain input. */
 export function invalidField(field: string, rule: string): ApiError {
   return new ApiError(400, 'invalid_request', `${field} ${rule}`, { field })
@@ -50,6 +53,16 @@ export function readName(value: unknown, field: string, maxLength: number): stri
     if (Array.from(name).length <= maxLength && VISIBLE.test(name) && !NOT_IN_A_NAME.test(name)) return name
   }
   throw invalidField(field, `must have 1 to ${maxLength} characters, all on one line`)
+}
+
+/** A text of 1 to `maxLength` characters, without the spaces around it. It may have tabs and line breaks. */
+export function readText(value: unknown, field: string, maxLength: number): string {
+  // The length comes first, as in `readName`.
+  if (typeof value === 'string' && value.length <= maxLength * 4) {
+    const text = value.replaceAll('\r\n', '\n').trim().normalize('NFC')
+    if (Array.from(text).length <= maxLength && VISIBLE.test(text) && !NOT_IN_A_TEXT.test(text)) return text
+  }
+  throw invalidField(field, `must have 1 to ${maxLength} characters, and no control characters`)
 }
 
 /** The name of a service or environment, which senders write in their requests. */

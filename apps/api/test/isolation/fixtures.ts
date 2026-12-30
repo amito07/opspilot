@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomInt } from 'node:crypto'
 
 export type Write = 'insert' | 'update' | 'delete'
 export type Grant = 'select' | Write
@@ -165,6 +165,8 @@ export const fixtures: Record<string, Fixture> = {
       organization_id: organizationId,
       service_id: ids.services,
       environment_id: ids.service_environments,
+      // Random, or a second row for one organization would break the unique key instead of what a test is about.
+      number: randomInt(1, 2 ** 31),
       title: randomName(),
       severity: 'sev2',
       window_start: new Date('2026-01-01T10:00:00Z'),
@@ -172,8 +174,35 @@ export const fixtures: Record<string, Fixture> = {
     }),
     change: () => ({ title: randomName() }),
     bulkChange: () => ({ title: randomName() }),
-    grants: { opspilot_api: [], opspilot_worker: ['select'] },
-    insertable: { opspilot_api: [], opspilot_worker: [] },
+    grants: { opspilot_api: ['select', 'insert', 'update'], opspilot_worker: ['select'] },
+    insertable: {
+      opspilot_api: [
+        'organization_id',
+        'number',
+        'service_id',
+        'environment_id',
+        'title',
+        'severity',
+        'window_start',
+        'window_end',
+      ],
+      opspilot_worker: [],
+    },
+    updatable: { opspilot_api: ['title', 'severity', 'status'], opspilot_worker: [] },
+  },
+  incident_comments: {
+    tenantColumn: 'organization_id',
+    parents: ['incidents'],
+    row: (organizationId, ids) => ({
+      organization_id: organizationId,
+      incident_id: ids.incidents,
+      author_id: ids.user,
+      body: randomName(),
+    }),
+    change: () => ({ body: randomName() }),
+    bulkChange: () => ({ body: randomName() }),
+    grants: { opspilot_api: ['select', 'insert'], opspilot_worker: [] },
+    insertable: { opspilot_api: ['organization_id', 'incident_id', 'author_id', 'body'], opspilot_worker: [] },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   investigations: {

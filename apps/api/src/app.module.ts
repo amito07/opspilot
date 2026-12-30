@@ -7,6 +7,7 @@ import { CredentialsModule } from './credentials/credentials.module.js'
 import { DatabaseModule } from './database/database.module.js'
 import { HealthController } from './health/health.controller.js'
 import { ErrorFilter } from './http/error.filter.js'
+import { IncidentsModule } from './incidents/incidents.module.js'
 import { IngestionModule } from './ingestion/ingestion.module.js'
 import { MembersModule } from './members/members.module.js'
 import { ServicesModule } from './services/services.module.js'
@@ -23,6 +24,7 @@ export class AppModule {
         AuditModule,
         ServicesModule,
         CredentialsModule,
+        IncidentsModule,
         IngestionModule,
       ],
       controllers: [HealthController],

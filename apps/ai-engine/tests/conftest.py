@@ -118,8 +118,9 @@ class Telemetry:
         incident_id = insert_id(
             self.admin,
             "insert into incidents (organization_id, service_id, environment_id, title, severity, "
-            "window_start, window_end) values (%s, %s, %s, %s, 'sev2', %s, %s) returning id",
-            [*self.place, title, START, END],
+            "window_start, window_end, number) select %s, %s, %s, %s, 'sev2', %s, %s, "
+            "coalesce(max(number), 0) + 1 from incidents where organization_id = %s returning id",
+            [*self.place, title, START, END, organization_id],
         )
         investigation_id = insert_id(
             self.admin,

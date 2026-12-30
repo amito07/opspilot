@@ -19,6 +19,9 @@ afterAll(async () => {
 test.each([
   ['a title of 201 characters with its spaces', 'incidents', 'title', ` ${'x'.repeat(200)}`],
   ['a title of only spaces', 'incidents', 'title', '   '],
+  ['incident number 0', 'incidents', 'number', 0],
+  ['an empty comment', 'incident_comments', 'body', ''],
+  ['a comment of 4001 characters', 'incident_comments', 'body', 'x'.repeat(4001)],
   ['evidence of no records', 'investigation_evidence', 'record_count', 0],
   ['position 0', 'investigation_hypotheses', 'position', 0],
   ['schema version 0', 'investigation_reports', 'schema_version', 0],

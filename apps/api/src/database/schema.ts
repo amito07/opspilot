@@ -90,6 +90,8 @@ export interface MetricSamplesTable extends TelemetryTable {
 export interface IncidentsTable {
   id: Generated<string>
   organization_id: string
+  /** Counts up from 1 in each organization. */
+  number: number
   service_id: string
   environment_id: string
   title: string
@@ -97,6 +99,15 @@ export interface IncidentsTable {
   status: Generated<string>
   window_start: Date
   window_end: Date
+  created_at: Generated<Date>
+}
+
+export interface IncidentCommentsTable {
+  id: Generated<string>
+  organization_id: string
+  incident_id: string
+  author_id: string
+  body: string
   created_at: Generated<Date>
 }
 
@@ -196,6 +207,7 @@ export interface Database {
   application_logs: ApplicationLogsTable
   metric_samples: MetricSamplesTable
   incidents: IncidentsTable
+  incident_comments: IncidentCommentsTable
   investigations: InvestigationsTable
   investigation_evidence: InvestigationEvidenceTable
   investigation_hypotheses: InvestigationHypothesesTable

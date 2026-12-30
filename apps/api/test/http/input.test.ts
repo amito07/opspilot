@@ -1,7 +1,7 @@
 import { NotFoundException } from '@nestjs/common'
 import { expect, test } from 'vitest'
 import { ApiError } from '../../src/http/api-error.js'
-import { readBody, readEmail, readId, readName, readSlug } from '../../src/http/input.js'
+import { readBody, readEmail, readId, readName, readSlug, readText } from '../../src/http/input.js'
 
 function errorOf(read: () => unknown): unknown {
   try {
@@ -88,6 +88,31 @@ test.each([
 ])('refuses a name that is empty, too long or not plain text (%#)', (value) => {
   const error = errorOf(() => readName(value, 'name', 80))
   expect(error).toMatchObject({ error: { code: 'invalid_request', details: { field: 'name' } } })
+  expect(JSON.stringify(error)).not.toContain('planted')
+})
+
+test('reads a text with tabs and line breaks, without the spaces around it', () => {
+  expect(readText(' \r\n Zoe\u0308:\r\n\tpool is full\n\nraised it \n', 'body', 80)).toBe(
+    'Zo\u00eb:\n\tpool is full\n\nraised it',
+  )
+  expect(readText('😀'.repeat(80), 'body', 80)).toBe('😀'.repeat(80))
+})
+
+test.each([
+  undefined,
+  ['planted'],
+  '',
+  ' \r\n\t ',
+  '\u200b\u2800',
+  'x'.repeat(81),
+  'planted\0',
+  'planted\rtext',
+  'planted\u001b[0m',
+  'planted\u202etext',
+  'planted\ud800',
+])('refuses a text that is empty, too long or not plain (%#)', (value) => {
+  const error = errorOf(() => readText(value, 'body', 80))
+  expect(error).toMatchObject({ error: { code: 'invalid_request', details: { field: 'body' } } })
   expect(JSON.stringify(error)).not.toContain('planted')
 })
 

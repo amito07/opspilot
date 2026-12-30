@@ -7,7 +7,15 @@ import { expiryAfter, isExpiryDays } from '../credentials/credentials.service.js
 import { TenantDatabase, UUID } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
 import { readEmail, readSlug } from '../http/input.js'
-import { createIncident, SEVERITIES, type Severity, startInvestigation } from '../incidents/incidents.js'
+import {
+  checkWindow,
+  cleanTitle,
+  createIncident,
+  findPlace,
+  SEVERITIES,
+  type Severity,
+  startInvestigation,
+} from '../incidents/incidents.js'
 import { formatReport, loadInvestigation } from '../incidents/report.js'
 import { toMilliseconds } from '../ingestion/records.js'
 import { createInvite } from '../members/invites.service.js'
@@ -96,17 +104,25 @@ function readCommand(
     return (tenants) => showReport(tenants, { organizationId, investigationId }, values.wait ? waiting : undefined)
   }
   if (command === 'create-incident') {
-    const input = {
-      organizationId,
+    const place = {
       service: readName('service', required('service')),
       environment: readName('environment', required('environment')),
+    }
+    const input = {
+      organizationId,
       title: required('title'),
       severity: readSeverity(required('severity')),
       from: readTime('from', required('from')),
       to: readTime('to', required('to')),
       actor: OPERATOR,
     }
-    return (tenants) => createIncident(tenants, input)
+    // `createIncident` checks these too, but only after the search for the environment has connected.
+    cleanTitle(input.title)
+    checkWindow(input.from, input.to)
+    return async (tenants) => {
+      const environmentId = await tenants.run(organizationId, (trx) => findPlace(trx, place))
+      return createIncident(tenants, { ...input, environmentId })
+    }
   }
 
   const input = {

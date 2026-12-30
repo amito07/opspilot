@@ -3,7 +3,7 @@ import { Client, Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
 import { OPERATOR } from '../../src/audit/audit.js'
 import { TenantDatabase } from '../../src/database/tenant-database.js'
-import { createIncident, startInvestigation } from '../../src/incidents/incidents.js'
+import { createIncident, findPlace, startInvestigation } from '../../src/incidents/incidents.js'
 import { createCredential, createOrganization } from '../../src/operator/operator.js'
 import { randomName } from '../isolation/fixtures.js'
 import { testUrls } from '../test-database.js'
@@ -36,10 +36,11 @@ async function newOrganization(): Promise<string> {
   return id
 }
 
-type Input = Parameters<typeof createIncident>[1]
+type Input = Parameters<typeof createIncident>[1] & Parameters<typeof findPlace>[1]
 
-function newIncident(changes: Partial<Input> = {}): Promise<string> {
-  return createIncident(tenants, {
+/** Finds the environment by its names first, as the operator command does. */
+async function newIncident(changes: Partial<Input> = {}): Promise<string> {
+  const { service, environment, ...input }: Omit<Input, 'environmentId'> = {
     organizationId,
     service: 'payment-service',
     environment: 'production',
@@ -49,7 +50,9 @@ function newIncident(changes: Partial<Input> = {}): Promise<string> {
     to: new Date('2026-12-28T10:30:00Z'),
     actor: OPERATOR,
     ...changes,
-  })
+  }
+  const environmentId = await tenants.run(input.organizationId, (trx) => findPlace(trx, { service, environment }))
+  return createIncident(tenants, { ...input, environmentId })
 }
 
 async function rowsOf(table: 'incidents' | 'investigations' | 'jobs') {
@@ -79,6 +82,17 @@ test('stores an incident for an existing service and environment', async () => {
       window_end: new Date('2026-12-28T10:30:00Z'),
     },
   ])
+})
+
+test('numbers incidents from 1 in each organization', async () => {
+  for (let count = 0; count < 3; count++) await newIncident()
+  const other = await newOrganization()
+  await newIncident({ organizationId: other })
+  const numbersOf = async (id: string) =>
+    (await admin.query<{ number: number }>('select number from incidents where organization_id = $1 order by id', [id]))
+      .rows
+  expect(await numbersOf(organizationId)).toEqual([{ number: 1 }, { number: 2 }, { number: 3 }])
+  expect(await numbersOf(other)).toEqual([{ number: 1 }])
 })
 
 const PLACE = 'The organization has no service with that name and environment'
