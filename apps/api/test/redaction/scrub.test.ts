@@ -2,6 +2,19 @@ import { expect, test } from 'vitest'
 import { scrub } from '../../src/redaction/scrub.js'
 import { PLANTED } from './planted-secrets.js'
 
+/**
+ * The milliseconds that the fastest of several runs takes. A slow pattern slows every run, but a busy computer only
+ * some of them, so this notices the first and not the second.
+ */
+function fastestRun(text: string, runs = 64): number {
+  const times = Array.from({ length: runs }, () => {
+    const started = performance.now()
+    scrub(text)
+    return performance.now() - started
+  })
+  return Math.min(...times)
+}
+
 test.each(PLANTED)('removes $name', ({ text, secret }) => {
   expect(text).toContain(secret)
   expect(scrub(`before ${text}`)).not.toContain(secret)
@@ -30,9 +43,7 @@ test('returns text that Postgres can store', () => expect(scrub('a\u0000b\ud800c
 test('stays fast on hostile input', () => {
   for (const piece of ['a', 'select ', 'eyJ', 'password', '1 ', 'x.', '/', '-----BEGIN PRIVATE KEY', 'http://']) {
     const text = piece.repeat(Math.floor(16_000 / piece.length))
-    const started = performance.now()
-    for (let i = 0; i < 64; i++) scrub(text) // about one full request
-    expect(performance.now() - started, piece).toBeLessThan(1000)
+    expect(64 * fastestRun(text), piece).toBeLessThan(1000) // about one full request
   }
 })
 
@@ -195,23 +206,13 @@ test.each([
   ['', '{cookie: (1[=4111 '],
 ])('stays fast on %j followed by many %j', (start, piece) => {
   const text = (start + piece.repeat(16_000)).slice(0, 16_000)
-  const started = performance.now()
-  for (let i = 0; i < 64; i++) scrub(text)
-  expect(performance.now() - started).toBeLessThan(1000)
+  expect(64 * fastestRun(text)).toBeLessThan(1000)
 })
 
 test.each(['cookie:[a= ', '{cookie: (1[=4111 ', 'authorization: (a ', 'password=[', 'select a, ', 'delete from a '])(
   'takes time in proportion to the length of many %j',
   (piece) => {
-    const fastest = (length: number) => {
-      const text = piece.repeat(length).slice(0, length)
-      const times = Array.from({ length: 15 }, () => {
-        const started = performance.now()
-        scrub(text)
-        return performance.now() - started
-      })
-      return Math.min(...times)
-    }
+    const fastest = (length: number) => fastestRun(piece.repeat(length).slice(0, length), 15)
     // Four times the length takes 4 times as long when linear, and 16 times when quadratic.
     expect(fastest(64_000)).toBeLessThan(fastest(16_000) * 8 + 30)
   },
@@ -269,9 +270,7 @@ test.each([
   ['', 'cookie:a`:`'],
 ])('is fast for %j followed by many %j', (start, piece) => {
   const text = (start + piece.repeat(16_000)).slice(0, 16_000)
-  const started = performance.now()
-  for (let i = 0; i < 64; i++) scrub(text)
-  expect(performance.now() - started).toBeLessThan(1000)
+  expect(64 * fastestRun(text)).toBeLessThan(1000)
 })
 
 test.each([
