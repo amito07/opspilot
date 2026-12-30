@@ -64,7 +64,8 @@ export class InvestigationsController {
     const { decision, note } = readBody(body, ['decision', 'note'])
     return this.investigations.review(session.organizationId!, session.userId, hypothesisId, {
       decision: readChoice(decision, 'decision', DECISIONS),
-      note: note === undefined ? null : readText(note, 'note', MAX_NOTE),
+      // Null too, because that is how a review without a note is returned.
+      note: note === undefined || note === null ? null : readText(note, 'note', MAX_NOTE),
     })
   }
 }

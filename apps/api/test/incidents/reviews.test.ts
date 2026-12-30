@@ -70,12 +70,15 @@ test('an engineer reviews a hypothesis', async () => {
     { decision: 'accepted' },
     { decision: 'rejected', note: ' The pool was\r\n\tnot full ' },
     { decision: 'confirmed', note: '😀'.repeat(2000) },
+    // As the API returns a review without a note.
+    { decision: 'accepted', note: null },
   ]) {
     added.push((await review(engineer, result, body).expect(201)).body as Review)
   }
-  const notes = [null, 'The pool was\n\tnot full', '😀'.repeat(2000)]
+  const decisions = ['accepted', 'rejected', 'confirmed', 'accepted']
+  const notes = [null, 'The pool was\n\tnot full', '😀'.repeat(2000), null]
   expect(added).toEqual(
-    ['accepted', 'rejected', 'confirmed'].map((decision, index) => ({
+    decisions.map((decision, index) => ({
       id: expect.any(String) as string,
       decision,
       note: notes[index],
@@ -86,7 +89,7 @@ test('an engineer reviews a hypothesis', async () => {
   expect(await reviewsIn(result, viewer)).toEqual([added.toReversed(), []])
   const before = await stored(id)
   expect(before.entries).toEqual(
-    ['accepted', 'rejected', 'confirmed'].map((decision) => ({
+    decisions.map((decision) => ({
       actor_id: engineer.id,
       target_id: result.hypotheses[0],
       incident_id: incident.id,
@@ -103,7 +106,7 @@ test('an engineer reviews a hypothesis', async () => {
     ['decision', {}],
     ['decision', { decision: 'planted' }],
     ['decision', { decision: ['accepted'] }],
-    ...[null, 7, '', ' \n ', 'planted\0', 'x'.repeat(2001), grows, vanishes, `${vanishes}\u2800`].map(
+    ...[7, '', ' \n ', 'planted\0', 'x'.repeat(2001), grows, vanishes, `${vanishes}\u2800`].map(
       (note) => ['note', { decision: 'accepted', note }] as const,
     ),
   ] as const) {
