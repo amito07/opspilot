@@ -1,0 +1,185 @@
+import { expect, test } from 'vitest'
+import { scrubWritten } from '../../src/redaction/scrub.js'
+import { PLANTED_IN_WRITTEN } from './planted-secrets.js'
+import { SHAPES } from './shapes.js'
+
+// Built from pieces so that secret scanners ignore this file.
+const MIXED = 'a1B2c3D4e5F6' + 'g7H8i9J0k1L2'
+const HASH = '3a51b73f0c9d4e8b' + 'a2c65d7e8f9012b3c4d5e6f7'
+const WEBHOOK = 'https://hooks.slack.com/services/T000/B000/'
+
+test.each([
+  'Ran UPDATE settings SET pool = 100 on production. Root cause: pool too small. Ada owns the follow-up.',
+  'https://github.com/acme/app/pull/1234',
+  `https://github.com/acme/app/commit/${HASH}`,
+  'https://github.com/acme/app/issues/12#issuecomment-1234567890',
+  'https://grafana.example.com/d/0193f0c2-7f4e-7c1a-9d55-0a1b2c3d4e5f/pool?from=2026-12-30T10:00:00Z&to=now',
+  'https://wiki.example.com/2026-12-30-postmortem-payments',
+  'https://localhost:3000/@acme/app?tab=logs',
+  'See /runbooks/pool?step=3#raise-the-limit (or runbooks/1234).',
+  'https://status.example.com/?monkey=1&statuscode=503&encode=x&signatures=2',
+  "It didn't help, and that's why Ada's fix is next.",
+  'select a plan from the list, then restart "payment-service"',
+])('keeps %j', (text) => expect(scrubWritten(text)).toBe(text))
+
+test.each([
+  ['https://bob:hunter2@host/a?b=1#c', 'https://host/a?b=1#c'],
+  ['https://bob:pa/hunter2@host/a', 'https://host/a'],
+  ['https://bob:pa?hunter2@host/a', 'https://host/a'],
+  ['https://bob:12?hunter2@host/a', 'https://host/a'],
+  [String.raw`https:\/\/bob:hunter2@host\/a`, String.raw`https:\/\/host\/a`],
+  ['https://a.example/login?next=https://bob:hunter2@host/b', 'https://a.example/login?next=https://host/b'],
+  [
+    'https://a.example/login?next=https%3A%2F%2Fbob%3Ahunter2%40host%2Fb',
+    'https://a.example/login?next=https%3A%2F%2Fhost%2Fb',
+  ],
+  [`${WEBHOOK}${MIXED}`, `${WEBHOOK}[redacted:token]`],
+  [`hooks.slack.com/services/T000/B000/${MIXED}.`, 'hooks.slack.com/services/T000/B000/[redacted:token].'],
+  [`/hooks/${MIXED}/run`, '/hooks/[redacted:token]/run'],
+  [`https://host/a?state=${MIXED}&b=1#${MIXED}`, 'https://host/a?state=[redacted:token]&b=1#[redacted:token]'],
+  ['https://host/0123456789abcdeg', 'https://host/[redacted:token]'],
+])('removes credentials and tokens from the link %j', (text, expected) => {
+  expect(scrubWritten(text)).toBe(expected)
+  expect(scrubWritten(expected)).toBe(expected)
+})
+
+test.each([
+  ...['sig', 'signature', 'code', 'key', 'auth', 'ticket', 'CODE', 'X-Amz-Signature', 'x_signature'],
+  ...['X-Amz-Credential', 'X-Amz-Security-Token', 'token', 'access_token', 'password'],
+])('removes the value of the parameter %s', (name) => {
+  const removed = `${name}=[redacted:secret]`
+  for (const place of ['https://host/a?b=1&', 'https://host/a#', '/reset?', 'reset?', 'see &amp;']) {
+    expect(scrubWritten(`${place}${name}=${HASH}&to=now`)).toBe(`${place}${removed}&to=now`)
+  }
+  // What ends the sentence and not the link stays.
+  expect(scrubWritten(`(https://host/a?${name === 'token' ? 'sig' : name}=ab12).`)).toContain('=[redacted:secret]')
+})
+
+test('keeps the end of the sentence after a removed parameter', () =>
+  expect(scrubWritten('Open (https://host/a?code=ab12), then <https://host/b?sig=ab12>.')).toBe(
+    'Open (https://host/a?code=[redacted:secret]), then <https://host/b?sig=[redacted:secret]>.',
+  ))
+
+test.each([
+  [
+    "Ran UPDATE users SET name = 'Ada Smith' WHERE id = 7. That's done, and it didn't fail.",
+    "Ran UPDATE users SET name = '[redacted:value]' WHERE id = 7. That's done, and it didn't fail.",
+  ],
+  [
+    "insert into users (name, city) values ('O''Brien', 'Bob\\'s town', '')",
+    "insert into users (name, city) values ('[redacted:value]', '[redacted:value]', '[redacted:value]')",
+  ],
+  [
+    'SELECT "name" FROM "users" WHERE "name" = "Ada ""A"" Smith" OR a <>"Bob" OR b != "C" OR c<"D" OR d > "E"',
+    'SELECT "name" FROM "users" WHERE "name" = "[redacted:value]" OR a <>"[redacted:value]" OR b != "[redacted:value]" OR c<"[redacted:value]" OR d > "[redacted:value]"',
+  ],
+  [
+    "DELETE FROM users WHERE name = 'Ada Smith\nThen the pool recovered.",
+    "DELETE FROM users WHERE name = '[redacted:value]\nThen the pool recovered.",
+  ],
+  [
+    "DELETE FROM a WHERE b = 'Ada\nDELETE FROM a WHERE b = 'Bob\nDone.",
+    "DELETE FROM a WHERE b = '[redacted:value]\nDELETE FROM a WHERE b = '[redacted:value]\nDone.",
+  ],
+  [
+    "The word 'pool' stays. SELECT * FROM users WHERE name = 'Ada\nSmith' LIMIT 5; The \"pool\" was full.",
+    "The word 'pool' stays. SELECT * FROM users WHERE name = '[redacted:value]' LIMIT 5; The \"pool\" was full.",
+  ],
+  // A value that ends in a backslash must not turn what follows inside out.
+  [
+    "DELETE FROM a WHERE dir = 'C:\\' AND name = 'Ada' AND b = 1",
+    "DELETE FROM a WHERE dir = '[redacted:value]' AND b = 1",
+  ],
+  [
+    "DELETE FROM a WHERE dir = 'C:\\' AND phone = '+49 123' AND b = 1",
+    "DELETE FROM a WHERE dir = '[redacted:value]' AND b = 1",
+  ],
+  ["DELETE FROM a WHERE b = N'Ada' OR b = E'Bob'", "DELETE FROM a WHERE b = N'[redacted:value]' OR b = E'[redacted:value]'"],
+  ["delete%20from%20a%20where%20b%3D'Ada'", "delete%20from%20a%20where%20b%3D'[redacted:value]'"],
+  ['delete%20from%20a%20where%20b%3D%27Ada%27', 'delete%20from%20a%20where%20b%3D%27[redacted:value]%27'],
+  [
+    String.raw`{"query":"delete from a where b = \"Ada\" or b = \u0027Bob\u0027"}`,
+    String.raw`{"query":"delete from a where b = \"[redacted:value]\" or b = \u0027[redacted:value]\u0027"}`,
+  ],
+  // The label that says more stays.
+  [
+    "update users set password = 'x y', email = 'ada@example.com'",
+    "update users set password = '[redacted:secret]', email = '[redacted:email]'",
+  ],
+])('blanks only the quoted values of %j', (text, expected) => {
+  expect(scrubWritten(text)).toBe(expected)
+  expect(scrubWritten(expected)).toBe(expected)
+})
+
+test.each(PLANTED_IN_WRITTEN)('removes $name', ({ text, secret }) => {
+  const scrubbed = scrubWritten(`before ${text}`)
+  expect(scrubbed).not.toContain(secret)
+  expect(scrubbed).toMatch(/^before /)
+  expect(scrubWritten(scrubbed)).toBe(scrubbed)
+})
+
+// The value of a parameter whose name says nothing about a secret.
+const KEPT = ["/search?name=O'Brien,planted"]
+const REMOVED = SHAPES.filter((shape) => !KEPT.includes(shape))
+
+test('removes the secret from every shape, alone and next to another', () => {
+  expect(REMOVED).toHaveLength(SHAPES.length - KEPT.length)
+  for (const first of REMOVED) {
+    expect(scrubWritten(first), first).not.toContain('planted')
+    if (first.includes('cut off')) continue // its open quote may end inside the second text
+    for (const second of REMOVED) {
+      const text = `${first}\n${second}`
+      const scrubbed = scrubWritten(text)
+      expect(scrubbed, text).not.toContain('planted')
+      expect(scrubWritten(scrubbed), text).toBe(scrubbed)
+    }
+  }
+})
+
+test('scrubbing twice is the same as scrubbing once, for any mix of pieces', () => {
+  const pieces = [
+    "'", "''", '"', '= "', "\\'", '\\', 'a', ' ', '\n', 'delete from a ', 'SELECT ', 'from ', 'update a set b = ', '%27',
+    '\\u0027', 'N', 'password=', '?code=', '&sig=', '#', '/', 'https://', 'bob:pa', '@', '%40', '%3A%2F%2F', MIXED, '[', ']',
+    '4111 1111 1111 1111', 'ada@example.com', '=', ',', '(', ')', 'eyJhbGciOiJI', '.', '1',
+  ]
+  let seed = 1
+  for (let count = 0; count < 30_000; count++) {
+    let text = count % 2 ? 'delete from a where ' : ''
+    for (let length = 0; length < 12; length++) {
+      seed = (seed * 48_271) % 2_147_483_647
+      text += pieces[seed % pieces.length]
+    }
+    const once = scrubWritten(text)
+    expect(scrubWritten(once), JSON.stringify(text)).toBe(once)
+  }
+})
+
+test.each([
+  ['', '?code='],
+  ['?code=', '\\'],
+  ['https://a?', ')'],
+  ['https://a?code=', ')'],
+  ['', 'http://?'],
+  ['', '%3A%2F%2Fa'],
+  ['', '&a-signature'],
+  ['a/', 'a1b2c3d4e5f6g7h8'],
+  ['a/', 'a1b2c3d4e5f6g7 '],
+  ['delete from a; ', "'a\n"],
+  ['delete from a; ', "''\n"],
+  ['delete from a; ', '="a\n'],
+  ['delete from a; ', ' "'],
+  ['delete from a; ', '\\'],
+  ['delete from a; ', "'\\"],
+  ['delete from a; ', '%27a\n'],
+  ['delete from a; =', ' '],
+])('stays fast on %j followed by many %j', (start, piece) => {
+  // The longest comment, all in characters that count as two. The labels make some of these texts six times longer.
+  const text = (start + piece.repeat(8000)).slice(0, 8000)
+  const times = Array.from({ length: 64 }, () => {
+    const started = performance.now()
+    scrubWritten(text)
+    return performance.now() - started
+  })
+  // About one full request, judged by the fastest run as in scrub.test.ts.
+  expect(64 * Math.min(...times)).toBeLessThan(1000)
+})

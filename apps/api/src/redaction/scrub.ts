@@ -1,7 +1,8 @@
 import { redactCardNumbers } from './card-numbers.js'
 import { removeInvisible } from './invisible.js'
+import { redactLinks, redactLinkTokens } from './links.js'
 import { redactAuthorization, redactNamedSecrets } from './named-secrets.js'
-import { redactSql } from './sql.js'
+import { redactSql, redactSqlValues } from './sql.js'
 import { redactConnectionStrings, redactUrls } from './urls.js'
 
 /**
@@ -13,12 +14,24 @@ import { redactConnectionStrings, redactUrls } from './urls.js'
  *   secret follows. Otherwise the same text would be read again for every match.
  */
 export function scrub(text: string): string {
+  return repeat(STEPS, text)
+}
+
+/**
+ * Like `scrub`, but for text that people write, such as comments. They cannot be edited, so a link or the words after
+ * a query must not disappear. Links lose only credentials and what looks like a secret, and SQL its quoted values.
+ */
+export function scrubWritten(text: string): string {
+  return repeat(WRITTEN_STEPS, text)
+}
+
+function repeat(steps: ((text: string) => string)[], text: string): string {
   let result = text
   // A replacement can join what was separate, such as the groups of a card number inside a URL. Repeating
   // until nothing changes removes that too, and makes scrubbing twice the same as scrubbing once.
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     const before = result
-    for (const step of STEPS) result = step(result)
+    for (const step of steps) result = step(result)
     if (result === before) return result
   }
   return '[redacted:unstable]'
@@ -41,6 +54,22 @@ const STEPS = [
   redactEmails,
   redactCardNumbers,
   redactSql,
+]
+
+const WRITTEN_STEPS = [
+  removeInvisible,
+  redactPrivateKeys,
+  redactConnectionStrings,
+  redactLinks,
+  redactAuthorization,
+  redactNamedSecrets,
+  redactJwts,
+  redactKnownTokens,
+  // Not with the links above, or it would cut a JWT or a known token into pieces and leave some of them.
+  redactLinkTokens,
+  redactEmails,
+  redactCardNumbers,
+  redactSqlValues,
 ]
 
 // A key that was cut off has no END line. Then everything after BEGIN goes.

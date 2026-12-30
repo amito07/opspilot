@@ -9,6 +9,9 @@ const END = '-----END ' + 'PRIVATE KEY-----'
 
 const token = (name: string, secret: string) => ({ name, text: `using ${secret} now`, secret })
 
+/** Kept in text that people write: a query whose name says nothing about a secret, and a fragment. */
+const KEPT_IN_WRITTEN = ['a URL query', 'a URL fragment']
+
 export const PLANTED: { name: string; text: string; secret: string }[] = [
   { name: 'a private key', text: `${BEGIN}\n${KEY_BODY}\n${END}\nafter`, secret: KEY_BODY },
   { name: 'a private key that was cut off', text: `${BEGIN}\n${KEY_BODY}\nMIIE`, secret: KEY_BODY },
@@ -52,3 +55,6 @@ export const PLANTED: { name: string; text: string; secret: string }[] = [
   { name: 'a name split by a control character', text: `pass\u0000word=${PASSWORD}`, secret: PASSWORD },
   { name: 'a name split by half of a surrogate pair', text: `pass\ud800word=${PASSWORD}`, secret: PASSWORD },
 ]
+
+/** What `scrubWritten` must remove. */
+export const PLANTED_IN_WRITTEN = PLANTED.filter(({ name }) => !KEPT_IN_WRITTEN.includes(name))

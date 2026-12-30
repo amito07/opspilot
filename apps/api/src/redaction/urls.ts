@@ -23,7 +23,7 @@ function replaceBetween(word: string, start: number, end: number): string {
 }
 
 // Some JSON writers escape "/" as "\/". A second URL in the same word is matched on its own.
-const SLASH = String.raw`\\*\/`
+export const SLASH = String.raw`\\*\/`
 const ABSOLUTE = new RegExp(
   String.raw`((?:https?|wss?):${SLASH}${SLASH})` +
     String.raw`((?:(?!(?:https?|wss?):)[^\s"/?#\\])*)` + // user, password, host and port
@@ -46,12 +46,16 @@ export function redactUrls(text: string): string {
 }
 
 function redactUrl(url: string, scheme: string, authority: string, path: string): string {
-  // "user:pa/ss@host": what looks like a port is the start of a password that contains a slash.
-  if (!authority.includes('@') && !authority.startsWith('[') && /:\d{0,5}[^\d\s)\]}>'`,;.:]/.test(authority)) {
-    const end = url.lastIndexOf('@')
-    if (end > 0) return redactUrls(scheme + url.slice(end + 1))
-  }
+  const end = findPasswordEnd(url, authority)
+  if (end > 0) return redactUrls(scheme + url.slice(end + 1))
   return scheme + authority.slice(authority.lastIndexOf('@') + 1) + replaceIds(path)
+}
+
+/** The "@" in "user:pa/ss@host", where what looks like a port is the start of a password that contains a slash, or -1. */
+export function findPasswordEnd(url: string, authority: string): number {
+  const isPassword =
+    !authority.includes('@') && !authority.startsWith('[') && /:\d{0,5}[^\d\s)\]}>'`,;.:]/.test(authority)
+  return isPassword ? url.lastIndexOf('@') : -1
 }
 
 const SEGMENT = /[\w%~+=$!-]+(?:\.[\w%~+=$!-]+)*/g

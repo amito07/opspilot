@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { scrub } from '../../src/redaction/scrub.js'
 import { PLANTED } from './planted-secrets.js'
+import { SHAPES } from './shapes.js'
 
 /**
  * The milliseconds that the fastest of several runs takes. A slow pattern slows every run, but a busy computer only
@@ -46,82 +47,6 @@ test('stays fast on hostile input', () => {
     expect(64 * fastestRun(text), piece).toBeLessThan(1000) // about one full request
   }
 })
-
-// Common log shapes. Each contains "planted" where the secret is.
-const SHAPES = [
-  // Quoting and escaping
-  String.raw`{"password":"a\"planted b","status":500}`,
-  String.raw`{"msg":"{\"password\":\"two planted words\",\"user\":\"bob\"}","status":500}`,
-  `password="correct horse planted" user=bob`,
-  `password='it's planted' user=bob`,
-  `password:"cut off planted`,
-  `"{""password"":""planted"",""status"":503}"`, // JSON in a CSV file
-  `password: "cut off, then {"password":"planted b"}`,
-  // Names and separators
-  'PASSWORD   = planted',
-  'password=\u00a0planted',
-  'password=ab,planted;c user=bob',
-  'Server=db;User Id=sa;Password=planted;Timeout=3',
-  '{"user"=>{"password"=>"planted"}}',
-  "credentials: { user: 'x', nested: { a: 1 }, pass: 'planted' }",
-  'mysql --user root --password planted app',
-  'login with password "planted"',
-  '<ns:Password type="text">two planted</ns:Password>',
-  '\u001b[31mpassword\u001b[0m=planted',
-  String.raw`\u001b[31mpassword\u001b[0m=planted`,
-  // Header dumps
-  "{ authorization: 'Bearer planted', 'x-api-key': 'planted', cookie: 'a=planted; b=planted' }",
-  "rawHeaders: ['Authorization', 'Bearer planted', 'X-Api-Key', 'planted', 'Cookie', 'a=planted; b=planted']",
-  'Host: x\nCookie: a=planted; b=planted\nAccept: */*',
-  'AUTHORIZATION: bEaReR planted',
-  'Authorization: Digest username="planted", response="planted"\nHost: x',
-  'Authorization: SSWS 00planted',
-  'Authorization: Splunk 8a7b6c5d-planted',
-  'Authorization: Bot MTk4planted.Cl2F',
-  'Authorization: GenieKey planted-1',
-  'Authorization: SharedKey acct:planted=',
-  'Authorization: Bearer "planted"',
-  'Authorization: Custom id="a b", mac="planted"',
-  'headers={Authorization=SSWS 00planted, Accept=*/*}',
-  // Passwords in camelCase names
-  '{"smtpPass":"planted"}',
-  'userPass: planted',
-  // URLs
-  'user=bob&password=planted&action=login',
-  'user%5Bpassword%5D%3Dplanted',
-  'https%3A%2F%2Fhost%2Freset%3Fcode%3Dplanted',
-  String.raw`"url":"/reset?a=1\u0026code=planted"`,
-  String.raw`"url":"https:\/\/host\/reset?code=planted"`,
-  "/search?name=O'Brien,planted",
-  'https://bob:pa/planted@host/a',
-  'http://a.example,http://bob:planted@b.example',
-  'mongodb+srv://a:p@planted/x@host/db',
-  'root:planted@tcp(127.0.0.1:3306)/app',
-  '{"path":"/reset/0123456789abcdefplanted"}',
-  // Email addresses
-  'planted%40example.com',
-  String.raw`planted\u0040example.com`,
-  'jürgen.planted@example.de',
-  // SQL
-  String.raw`{"query":"SELECT\n  id\nFROM users WHERE name = 'planted'"}`,
-  "select+*+from+users+where+name='planted'",
-  "SELECT set_config('app.user', 'planted')",
-  "select distinct name from users where name = 'planted'",
-  "select top 5 u.name from users u where name = 'planted'",
-  "select count(*) as total from users where name = 'planted'",
-  "Select id as key from users where name = 'planted'",
-  String.raw`{"query":"select \"name\" from \"users\" where \"name\" = 'planted'"}`,
-  "SELECT CASE WHEN name = 'planted' THEN 1 END FROM users",
-  "update only app.users as u set name = 'planted'",
-  'update "app"."users" set "name" = \'planted\'',
-  String.raw`{"query":"update users\nset name='planted'"}`,
-  "insert ignore into users (name) values ('planted')",
-  "insert or replace into users values ('planted')",
-  "INSERT/* x */INTO `users` SET name = 'planted'",
-  "insert into users select 'planted'",
-  "delete from app.users u where u.name = 'planted'",
-  "delete from users using teams where name = 'planted'",
-]
 
 test.each(SHAPES)('removes the secret from %j', (text) => expect(scrub(text)).not.toContain('planted'))
 
