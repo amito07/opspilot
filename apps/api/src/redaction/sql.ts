@@ -75,8 +75,8 @@ function pattern(words: string): RegExp {
 }
 
 // A quote after a letter or digit is an apostrophe, as in "didn't". Except after N'x' and similar prefixes of SQL,
-// and after an escaped line break or space.
-const NO_APOSTROPHE = String.raw`(?:(?<![\p{L}\p{N}\\])|(?<=(?<![\p{L}\p{N}_])[nebx]|\\[rt]|%[0-9a-f]{2}))`
+// and after an escaped line break or space. After ")" or ";" no value can stand, so there it ends a quoted statement.
+const NO_APOSTROPHE = String.raw`(?:(?<![\p{L}\p{N}\\);])|(?<=(?<![\p{L}\p{N}_])[nebx]|\\[rt]|%[0-9a-f]{2}))`
 // Double quotes hold a value only after a comparison. Elsewhere they name a column, or quote prose.
 const COMPARISON = String.raw`(?:[=<>]|%3[c-e])(?:\s|\+|%20)*`
 // Each quote with the backslashes before it, because JSON inside a text escapes them. Or a quote as a URL or JSON
@@ -85,9 +85,9 @@ const OPENING_QUOTE = new RegExp(
   [
     String.raw`${NO_APOSTROPHE}\\*'`,
     String.raw`(?<!\\)\\*"(?<=${COMPARISON}\\*")`,
-    '%27',
+    '(?<![);])%27',
     String.raw`%22(?<=${COMPARISON}%22)`,
-    String.raw`(?<!\\)\\+u0027`,
+    String.raw`(?<![\\);])\\+u0027`,
   ].join('|'),
   'giu',
 )

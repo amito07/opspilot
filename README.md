@@ -235,7 +235,7 @@ Titles, comments and notes are scrubbed before they are stored, more gently than
 - **Links stay,** with numbers, IDs, dates and commit hashes. Removed from them are a user name and password, long mixed runs of letters and digits, as in a webhook link, and the values of parameters such as `code`, `key` or `signature`.
 - **A pasted SQL query stays,** but its values in single quotes become `[redacted:value]`. So do values in double quotes directly after a comparison such as `=`.
 
-Everything else in a query is stored, such as a name or phone number without quotes. Leave personal data out: scrubbing cannot catch everything, and a comment cannot be edited or deleted.
+Everything else in a query is stored, such as a name or phone number without quotes, in curly quotes, or in double quotes elsewhere, as in `VALUES ("Ada")`. Leave personal data out: scrubbing cannot catch everything, and a comment cannot be edited or deleted.
 
 Delete `cookies.txt` when you are done.
 
