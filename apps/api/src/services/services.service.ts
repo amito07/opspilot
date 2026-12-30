@@ -101,7 +101,7 @@ export class ServicesService {
         return work(trx)
       })
     } catch (error) {
-      // Found by the database, because the operator command adds services without waiting for the lock.
+      // The database finds every taken name, including one that the operator command adds without waiting for the lock.
       if (errorCode(error) === '23505') throw new ApiError(409, 'name_taken', 'That name is already in use')
       throw error
     }

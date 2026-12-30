@@ -169,6 +169,35 @@ test('two admins create the same service at the same moment', async () => {
   expect(entries).toHaveLength(1)
 })
 
+test('an admin who is demoted while their change waits gets 403', async () => {
+  const { id } = await addOrganization()
+  const user = await addMember(id, 'admin')
+  const cookie = await signIn(http, user.email, user.password)
+  const before = await stateOf(id)
+  const client = new Client({ connectionString: testUrls.admin })
+  await client.connect()
+  try {
+    // Holds the change back after the guard has let it through.
+    await client.query('begin')
+    await client.query('select from organizations where id = $1 for no key update', [id])
+    const response = send('post', 'services', cookie, { name: 'search', environments: ['production'] }).then(
+      (answer) => answer,
+    )
+    await waitUntilBlocked('')
+    await client.query(`update organization_members set role = 'viewer' where organization_id = $1 and user_id = $2`, [
+      id,
+      user.id,
+    ])
+    await client.query('commit')
+    const answer = await response
+    expect(answer.status).toBe(403)
+    expect(answer.body).toEqual(errorBody('forbidden'))
+  } finally {
+    await client.end()
+  }
+  expect(await stateOf(id)).toEqual(before)
+})
+
 test('a new environment is added once', async () => {
   const { id, admin } = await addWorkspace()
   const service = await create(admin, 'search')
