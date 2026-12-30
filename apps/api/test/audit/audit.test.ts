@@ -401,6 +401,31 @@ describe('the changes by the operator', () => {
   })
 })
 
+test.each([
+  ['API', testUrls.api, 'user'],
+  ['worker', testUrls.worker, 'system'],
+])('the %s can write no other kind of actor than its own', async (_app, url, own) => {
+  const { id, admin } = await addWorkspace()
+  const client = new Client({ connectionString: url })
+  await client.connect()
+  try {
+    await client.query(`select set_config('app.org_id', $1, false)`, [id])
+    const write = (kind: string) =>
+      client.query(
+        `insert into audit_events (organization_id, actor_type, actor_id, action, target_id)
+         values ($1, $2, $3, 'organization.renamed', $1)`,
+        [id, kind, kind === 'user' ? admin.id : null],
+      )
+    for (const kind of ['user', 'operator', 'system'].filter((name) => name !== own)) {
+      await expect(write(kind), kind).rejects.toMatchObject({ code: '42501' })
+    }
+    await write(own)
+  } finally {
+    await client.end()
+  }
+  expect(await entriesOf(id)).toMatchObject([{ actor_type: own }])
+})
+
 interface Page {
   events: {
     id: string

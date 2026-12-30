@@ -69,9 +69,10 @@ Add an entry for the table to [fixtures.ts](../test/isolation/fixtures.ts), afte
 | `change` | New values for an update, in columns the app roles may update if there are any |
 | `bulkChange` | The same, but safe to write to many rows: no unique column if another can be updated |
 | `grants` | Exactly what the SQL grants each app role, listed in this order: `select`, `insert`, `update`, `delete` |
+| `insertable` | Exactly the columns each app role may set in a new row, or `'all'` for a grant on the whole table |
 | `updatable` | Exactly the columns each app role may update |
 | `hidden` | The columns that a role with `select` still cannot read, if there are any |
-| `appRow` | The row an app role inserts, if it may set fewer columns than `row` does |
+| `appRow` | The row an app role inserts, if it may set fewer columns than `row` does, or other values |
 
 ## Changing existing rows
 

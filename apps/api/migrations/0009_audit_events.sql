@@ -21,6 +21,13 @@ alter table audit_events force row level security;
 create policy tenant_isolation on audit_events
   using (organization_id = app.current_org_id());
 
+-- Each app writes only its own kind of entry. The operator command and the functions below run as the owner, whom
+-- these do not limit.
+create policy user_required on audit_events as restrictive for insert to opspilot_api
+  with check (actor_type = 'user');
+create policy system_required on audit_events as restrictive for insert to opspilot_worker
+  with check (actor_type = 'system');
+
 -- Without `id` and `created_at`, so that an app cannot choose an entry's place in the log.
 grant select, insert (organization_id, actor_type, actor_id, action, target_id, incident_id, details)
   on audit_events to opspilot_api;

@@ -3,6 +3,8 @@ import { randomBytes } from 'node:crypto'
 export type Write = 'insert' | 'update' | 'delete'
 export type Grant = 'select' | Write
 
+export type Role = 'opspilot_api' | 'opspilot_worker'
+
 export interface Fixture {
   /** The column that says which organization a row belongs to. */
   tenantColumn: 'id' | 'organization_id'
@@ -16,17 +18,22 @@ export interface Fixture {
   bulkChange(): Record<string, unknown>
   /** What each app role is granted. Checked against the database. */
   grants: { opspilot_api: Grant[]; opspilot_worker: Grant[] }
+  /** The columns each app role may set in a new row. Checked against the database. */
+  insertable: { opspilot_api: string[] | 'all'; opspilot_worker: string[] | 'all' }
   /** The columns each app role may update. Checked against the database. */
   updatable: { opspilot_api: string[]; opspilot_worker: string[] }
   /** Columns that a role with `select` must still not read. */
   hidden?: { opspilot_api?: string[]; opspilot_worker?: string[] }
-  /** The row an app role inserts, if it may set fewer columns than `row` does. */
-  appRow?(organizationId: string, ids: Record<string, string>): Record<string, unknown>
+  /** The row an app role inserts, if it may set fewer columns than `row` does, or other values. */
+  appRow?(organizationId: string, ids: Record<string, string>, role: Role): Record<string, unknown>
 }
 
 export function randomName(): string {
   return `test-${randomBytes(8).toString('hex')}`
 }
+
+// Without `id` and `created_at`, which decide an entry's place in the log.
+const AUDIT_COLUMNS = ['organization_id', 'actor_type', 'actor_id', 'action', 'target_id', 'incident_id', 'details']
 
 /** One entry for every table in `public`, parents before the tables that point to them. */
 export const fixtures: Record<string, Fixture> = {
@@ -37,6 +44,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ name: randomName() }),
     bulkChange: () => ({ name: randomName() }),
     grants: { opspilot_api: ['select', 'update'], opspilot_worker: ['select'] },
+    insertable: { opspilot_api: [], opspilot_worker: [] },
     updatable: { opspilot_api: ['name'], opspilot_worker: [] },
   },
   organization_members: {
@@ -46,6 +54,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ role: 'admin' }),
     bulkChange: () => ({ role: 'admin' }),
     grants: { opspilot_api: ['select', 'update', 'delete'], opspilot_worker: [] },
+    insertable: { opspilot_api: [], opspilot_worker: [] },
     updatable: { opspilot_api: ['role'], opspilot_worker: [] },
   },
   invites: {
@@ -61,6 +70,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ replaced_at: new Date() }),
     bulkChange: () => ({ replaced_at: new Date() }),
     grants: { opspilot_api: ['select', 'insert', 'update'], opspilot_worker: [] },
+    insertable: { opspilot_api: ['organization_id', 'email', 'role', 'token_hash', 'created_by'], opspilot_worker: [] },
     updatable: { opspilot_api: ['replaced_at'], opspilot_worker: [] },
     hidden: { opspilot_api: ['token_hash'] },
   },
@@ -71,6 +81,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ name: randomName() }),
     bulkChange: () => ({ updated_at: new Date(0) }),
     grants: { opspilot_api: ['select', 'insert', 'update'], opspilot_worker: ['select'] },
+    insertable: { opspilot_api: 'all', opspilot_worker: [] },
     updatable: { opspilot_api: ['name', 'updated_at'], opspilot_worker: [] },
   },
   service_environments: {
@@ -80,6 +91,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ name: randomName() }),
     bulkChange: () => ({ name: randomName() }),
     grants: { opspilot_api: ['select', 'insert'], opspilot_worker: ['select'] },
+    insertable: { opspilot_api: 'all', opspilot_worker: [] },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   integration_credentials: {
@@ -96,6 +108,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ revoked_at: new Date() }),
     bulkChange: () => ({ revoked_at: new Date() }),
     grants: { opspilot_api: [], opspilot_worker: [] },
+    insertable: { opspilot_api: [], opspilot_worker: [] },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   application_logs: {
@@ -112,6 +125,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ message: randomName() }),
     bulkChange: () => ({ message: randomName() }),
     grants: { opspilot_api: ['insert'], opspilot_worker: ['select'] },
+    insertable: { opspilot_api: 'all', opspilot_worker: [] },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   metric_samples: {
@@ -129,6 +143,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ name: randomName() }),
     bulkChange: () => ({ name: randomName() }),
     grants: { opspilot_api: ['insert'], opspilot_worker: ['select'] },
+    insertable: { opspilot_api: 'all', opspilot_worker: [] },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   incidents: {
@@ -146,6 +161,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ title: randomName() }),
     bulkChange: () => ({ title: randomName() }),
     grants: { opspilot_api: [], opspilot_worker: ['select'] },
+    insertable: { opspilot_api: [], opspilot_worker: [] },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   investigations: {
@@ -155,6 +171,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ status: 'failed', error_code: randomName(), started_at: new Date(), finished_at: new Date() }),
     bulkChange: () => ({ status: 'failed' }),
     grants: { opspilot_api: [], opspilot_worker: ['select', 'update'] },
+    insertable: { opspilot_api: [], opspilot_worker: [] },
     updatable: { opspilot_api: [], opspilot_worker: ['status', 'error_code', 'started_at', 'finished_at'] },
   },
   investigation_evidence: {
@@ -173,6 +190,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ summary: randomName() }),
     bulkChange: () => ({ summary: randomName() }),
     grants: { opspilot_api: [], opspilot_worker: ['select', 'insert'] },
+    insertable: { opspilot_api: [], opspilot_worker: 'all' },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   investigation_hypotheses: {
@@ -188,6 +206,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ statement: randomName() }),
     bulkChange: () => ({ statement: randomName() }),
     grants: { opspilot_api: [], opspilot_worker: ['select', 'insert'] },
+    insertable: { opspilot_api: [], opspilot_worker: 'all' },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   hypothesis_evidence: {
@@ -203,6 +222,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ relation: 'contradicts' }),
     bulkChange: () => ({ relation: 'contradicts' }),
     grants: { opspilot_api: [], opspilot_worker: ['select', 'insert'] },
+    insertable: { opspilot_api: [], opspilot_worker: 'all' },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   investigation_reports: {
@@ -217,6 +237,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ content: { changed: true } }),
     bulkChange: () => ({ content: { changed: true } }),
     grants: { opspilot_api: [], opspilot_worker: ['select', 'insert'] },
+    insertable: { opspilot_api: [], opspilot_worker: 'all' },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   jobs: {
@@ -231,6 +252,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ status: 'failed', finished_at: new Date() }),
     bulkChange: () => ({ finished_at: new Date() }),
     grants: { opspilot_api: [], opspilot_worker: ['select', 'update'] },
+    insertable: { opspilot_api: [], opspilot_worker: [] },
     updatable: { opspilot_api: [], opspilot_worker: ['status', 'finished_at'] },
   },
   audit_events: {
@@ -245,9 +267,18 @@ export const fixtures: Record<string, Fixture> = {
       incident_id: ids.incidents,
       details: { fields: ['severity'] },
     }),
+    appRow: (organizationId, ids, role) => ({
+      organization_id: organizationId,
+      ...(role === 'opspilot_api' ? { actor_type: 'user', actor_id: ids.user } : { actor_type: 'system' }),
+      action: 'incident.updated',
+      target_id: ids.incidents,
+      incident_id: ids.incidents,
+      details: {},
+    }),
     change: () => ({ details: {} }),
     bulkChange: () => ({ details: {} }),
     grants: { opspilot_api: ['select', 'insert'], opspilot_worker: ['insert'] },
+    insertable: { opspilot_api: AUDIT_COLUMNS, opspilot_worker: AUDIT_COLUMNS },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
 }

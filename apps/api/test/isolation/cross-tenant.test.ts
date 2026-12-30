@@ -63,7 +63,7 @@ describe.each(ROLES)('as %s', (role) => {
     test('an unfiltered delete reaches only its own rows', () => checks.unfilteredDeleteStaysInside(tenants, table))
     test('cannot insert for another organization', () => checks.cannotInsertForAnother(tenants, table))
     test('has exactly the grants its fixture lists', () => checks.hasListedGrants(tenants, table))
-    test('can update and read exactly the columns its fixture lists', () => checks.hasListedColumns(tenants, table))
+    test('can insert, update and read exactly the columns its fixture lists', () => checks.hasListedColumns(tenants, table))
     const writes = fixture.grants[role].filter((grant): grant is Write => grant !== 'select')
     test.each(writes)('can %s its own row', (write) => checks.canWriteOwnRow(tenants, table, write))
   })
@@ -126,6 +126,16 @@ describe('against a deliberately changed database', () => {
       failure: "expected 1 to be '42501'",
     },
     {
+      // The table also limits the kind of actor. That must not be what refuses the row.
+      name: 'an insert policy open to all, behind a narrowing one',
+      table: 'audit_events',
+      prepare: '',
+      policy: 'for insert with check (true)',
+      used: fixtures,
+      check: checks.cannotInsertForAnother,
+      failure: "expected 1 to be '42501'",
+    },
+    {
       name: 'an update policy open to all',
       table: 'services',
       prepare: '',
@@ -166,6 +176,7 @@ describe('against a deliberately changed database', () => {
       change: () => ({ body: randomName() }),
       bulkChange: () => ({ body: randomName() }),
       grants: { opspilot_api: ['select'], opspilot_worker: [] },
+      insertable: { opspilot_api: [], opspilot_worker: [] },
       updatable: { opspilot_api: [], opspilot_worker: [] },
     }
     tenants = await checks.connectTenants(urlsFor(database), 'opspilot_worker', { ...fixtures, notes })
