@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { NestExpressApplication } from '@nestjs/platform-express'
+import { sql } from 'kysely'
 import { Client, Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { OPERATOR } from '../../src/audit/audit.js'
@@ -7,7 +8,7 @@ import type { Role } from '../../src/auth/session.js'
 import { createToken } from '../../src/auth/token.js'
 import { TenantDatabase } from '../../src/database/tenant-database.js'
 import { configureApp } from '../../src/http/configure-app.js'
-import { createIncident, findPlace, startInvestigation } from '../../src/incidents/incidents.js'
+import { createIncident, findPlace, insertInvestigation, startInvestigation } from '../../src/incidents/incidents.js'
 import { createInvite } from '../../src/members/invites.service.js'
 import { createOperatorReset } from '../../src/members/password-resets.service.js'
 import { createCredential, createOrganization } from '../../src/operator/operator.js'
@@ -528,6 +529,36 @@ describe('the changes by the operator', () => {
     expect(entries.map(({ actor_type, actor_id }) => [actor_type, actor_id])).toEqual(
       Array(3).fill(['user', admin.id]),
     )
+  })
+
+  test('a change that waited for another one has the later time', async () => {
+    const id = await createOrganization(operator, randomName())
+    await createCredential(operator, { organizationId: id, ...place, capabilities: ['logs'] })
+    const input = { organizationId: id, incidentId: await addOperatorIncident(id), actor: OPERATOR, idempotencyKey: null }
+    const [firstId, secondId] = await operator.run(id, async (second) => {
+      const { rows } = await sql<{ pid: number }>`select pg_backend_pid() as pid`.execute(second)
+      // It begins after the second one, and gets the lock before it.
+      const { firstId, waiting } = await operator.run(id, async (first) => {
+        const { id: firstId } = await insertInvestigation(first, input)
+        const waiting = insertInvestigation(second, input)
+        const blocked = `select wait_event_type = 'Lock' as blocked from pg_stat_activity where pid = $1`
+        await expect.poll(() => queryAsAdmin(blocked, [rows[0]!.pid]), { timeout: 3000 }).toEqual([{ blocked: true }])
+        // In an object, because a promise by itself would be awaited before the lock is released.
+        return { firstId, waiting }
+      })
+      return [firstId, (await waiting).id]
+    })
+
+    // Compared by the database, because a Date has only milliseconds.
+    const started = await queryAsAdmin(
+      `select target_id, created_at >= lag(created_at) over (order by id) as in_order from audit_events
+       where organization_id = $1 and action = 'investigation.started' order by id`,
+      [id],
+    )
+    expect(started).toEqual([
+      { target_id: firstId, in_order: null },
+      { target_id: secondId, in_order: true },
+    ])
   })
 
   test('a password reset belongs to no organization, so neither its link nor its use leaves an entry', async () => {
