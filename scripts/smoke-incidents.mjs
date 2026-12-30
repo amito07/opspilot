@@ -38,6 +38,13 @@ const FINISHED = ['completed', 'inconclusive', 'failed', 'cancelled']
 const marker = `smoke-${randomBytes(4).toString('hex')}`
 const planted = new Map()
 
+// What the search for secrets at the end needs, also if the run fails before that.
+let startedAt
+/** Answers that must not hold a planted password, by their name. */
+const shownTexts = {}
+/** Texts that the API said it stored. */
+const storedTexts = []
+
 /** A text with a password in it, and what must be stored of it. */
 function plant(where) {
   const password = secret(`a password in ${where}`, randomBytes(16).toString('hex'))
@@ -126,6 +133,7 @@ async function waitForEnd(person, investigationId) {
 
 async function readReport(viewer, investigationId, isInconclusive) {
   const { status, text, json } = await call(viewer, 'GET', `investigations/${investigationId}/report`)
+  if (status === 200) shownTexts['the report'] = text
   const { hypotheses = [], evidence = [] } = json ?? {}
   const labels = evidence.map(({ label }) => label)
   check(
@@ -146,12 +154,11 @@ async function readReport(viewer, investigationId, isInconclusive) {
     opened.push(isDeepStrictEqual({ id, label, source, summary, recordCount }, item) && sourceIds.length > 0)
   }
   check(`the viewer opens each of the ${evidence.length} evidence items`, opened.length > 0 && opened.every(Boolean))
-  return { text, hypotheses, evidence }
+  // Without a default, so that a report that was not read does not look like one without a hypothesis.
+  return { hypotheses: json?.hypotheses, evidence }
 }
 
-/** Reviews the first hypothesis. The model may have found none. */
 async function reviewHypothesis({ engineer, viewer }, { incidentId, investigationId, hypothesis }) {
-  if (!hypothesis) return console.log('NOTE the model found no hypothesis, so none is reviewed')
   const note = plant('a review note')
   const path = `hypotheses/${hypothesis.id}/reviews`
   const { status, json } = await call(engineer, 'POST', path, { decision: 'accepted', note: note.sent })
@@ -172,6 +179,19 @@ async function changeStatus(engineer, incidentId, from, to) {
   const { status, json } = await call(engineer, 'PATCH', `incidents/${incidentId}`, { status: to })
   check(`the engineer sets the incident to ${to}`, status === 200 && json.status === to)
   expectChange('incident.status_changed', user(engineer), incidentId, { from, to }, incidentId)
+}
+
+/** The control for `checkShutOut`: the same IDs work for the organization's own admin. */
+async function checkOwnAccess(admin, { service, credential }) {
+  const found = await call(admin, 'GET', `services/${service.id}`)
+  const listed = await call(admin, 'GET', `services/${service.id}/credentials`)
+  check(
+    'the admin of the first organization reads the service and its credentials',
+    found.status === 200 &&
+      found.json?.id === service.id &&
+      listed.status === 200 &&
+      isDeepStrictEqual(listed.json?.credentials?.map(({ id }) => id), [credential.id]),
+  )
 }
 
 /** Everything that an admin of another organization tries gives the answer for something that does not exist. */
@@ -215,19 +235,19 @@ async function checkShutOut(outsider, { service, credential, incidentId, investi
 
 async function checkTimeline(viewer, incidentId, comment) {
   const { status, text, json } = await call(viewer, 'GET', `incidents/${incidentId}/timeline?limit=100`)
-  const entries = json?.entries?.toReversed().map(({ action, actor, details, ...rest }) => {
-    return { action, actor, details, ...('comment' in rest ? { comment: rest.comment } : {}) }
+  const entries = json?.entries?.toReversed().map(({ action, actor, targetId, details, ...rest }) => {
+    return { action, actor, targetId, details, ...('comment' in rest ? { comment: rest.comment } : {}) }
   })
   const expected = changes
     .filter((change) => change.incidentId === incidentId)
-    .map(({ action, actor: { type, name }, details }) => {
-      return { action, actor: { type, name }, details, ...(action === 'incident.commented' ? { comment } : {}) }
+    .map(({ action, actor: { type, name }, targetId, details }) => {
+      return { action, actor: { type, name }, targetId, details, ...(action === 'incident.commented' ? { comment } : {}) }
     })
   check(
     `the viewer sees all ${expected.length} steps of the incident in order, without an email`,
     status === 200 && isDeepStrictEqual(entries, expected) && !text.includes('@'),
   )
-  return text
+  if (status === 200) shownTexts['the timeline'] = text
 }
 
 async function checkAuditLog({ admin, engineer, viewer }) {
@@ -243,9 +263,25 @@ async function checkAuditLog({ admin, engineer, viewer }) {
   check('neither the engineer nor the viewer can read it', answers.every((answer) => refused(answer, 403, 'forbidden')))
 }
 
+/** Runs before the clean-up, also after a run that failed early, and then checks only what exists by then. */
+async function searchForLeaks() {
+  // Then the run has made nothing that could leak.
+  if (startedAt === undefined) return
+  checkForLeaks(planted, shownTexts)
+  // The texts are no secrets, but no log may have them either.
+  checkForLeaks(new Map([...secrets, ['a text by a person', marker]]), await readLogs(startedAt))
+  const { stdout: dump } = await compose(['exec', '-T', 'postgres', 'pg_dump', '-U', 'opspilot', '-d', 'opspilot'])
+  if (storedTexts.length > 0) {
+    check('the search finds the stored texts in the database', storedTexts.every((text) => dump.includes(text)))
+  }
+  // Emails are stored as they are, everything else only as a hash or not at all.
+  const hidden = new Map([...secrets].filter(([name]) => !name.startsWith('an email')))
+  checkForLeaks(hidden, { 'the database': dump })
+}
+
 async function main(toRemove) {
-  const startedAt = await readClock()
   await readWebOrigin()
+  startedAt = await readClock()
   const [admin, engineer, viewer, outsider] = ['admin', 'engineer', 'viewer', 'outsider'].map(newPerson)
 
   const first = await setUpOrganization('Incident smoke test', admin, toRemove)
@@ -278,6 +314,7 @@ async function main(toRemove) {
     'the engineer creates an incident, and its title is stored without the password',
     incidentStatus === 201 && incident.number === 1 && incident.status === 'open' && incident.title === title.stored,
   )
+  if (incident?.title === title.stored) storedTexts.push(title.stored)
   // Without one, every later check would only repeat this failure.
   if (incidentStatus !== 201) return
   const incidentId = incident.id
@@ -298,8 +335,9 @@ async function main(toRemove) {
   expectChange('investigation.finished', SYSTEM, investigationId, { status: outcome }, incidentId)
 
   const report = await readReport(viewer, investigationId, outcome === 'inconclusive')
-  const [hypothesis] = report.hypotheses
-  await reviewHypothesis({ engineer, viewer }, { incidentId, investigationId, hypothesis })
+  const hypothesis = report.hypotheses?.[0]
+  if (hypothesis) await reviewHypothesis({ engineer, viewer }, { incidentId, investigationId, hypothesis })
+  else if (report.hypotheses) console.log('NOTE the model found no hypothesis, so none is reviewed')
 
   const comment = plant('a comment')
   const commented = await call(engineer, 'POST', `incidents/${incidentId}/comments`, { body: comment.sent })
@@ -307,6 +345,7 @@ async function main(toRemove) {
     'the engineer comments, and the comment is stored without the password',
     commented.status === 201 && commented.json.body === comment.stored,
   )
+  if (commented.json?.body === comment.stored) storedTexts.push(comment.stored)
   expectChange('incident.commented', user(engineer), commented.json?.id, {}, incidentId)
 
   await changeStatus(engineer, incidentId, 'investigating', 'resolved')
@@ -315,11 +354,12 @@ async function main(toRemove) {
   const late = await call(engineer, 'POST', `incidents/${incidentId}/investigations`, {}, { headers })
   check('a closed incident cannot be investigated', refused(late, 409, 'incident_closed'))
 
-  const timeline = await checkTimeline(viewer, incidentId, comment.stored)
+  await checkTimeline(viewer, incidentId, comment.stored)
 
   // Before the credential is revoked, so that a revocation by the outsider would show.
   const evidenceId = report.evidence[0]?.id
   const own = { service, credential, incidentId, investigationId, evidenceId, hypothesisId: hypothesis?.id }
+  await checkOwnAccess(admin, own)
   await checkShutOut(outsider, own)
 
   const [record] = tellStory(start).logs
@@ -339,17 +379,7 @@ async function main(toRemove) {
     'the second organization has exactly the expected rows',
     isDeepStrictEqual(await countRows(second.id), onlyRows(inSecond)),
   )
-
-  checkForLeaks(planted, { 'the report and the timeline': report.text + timeline })
-  // The texts are no secrets, but no log may have them either.
-  checkForLeaks(new Map([...secrets, ['a text by a person', marker]]), await readLogs(startedAt))
-  const { stdout: dump } = await compose(['exec', '-T', 'postgres', 'pg_dump', '-U', 'opspilot', '-d', 'opspilot'])
-  const texts = [title, comment].map(({ stored }) => stored)
-  check('the search finds the stored texts in the database', texts.every((text) => dump.includes(text)))
-  // Emails are stored as they are, everything else only as a hash or not at all.
-  const hidden = new Map([...secrets].filter(([name]) => !name.startsWith('an email')))
-  checkForLeaks(hidden, { 'the database': dump })
 }
 
 // The investigation alone may take 90 seconds.
-await run(main, { limitMs: 180_000 })
+await run(main, { limitMs: 180_000, lastChecks: searchForLeaks })

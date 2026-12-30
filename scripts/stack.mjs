@@ -5,6 +5,7 @@ import { resolve as resolvePath } from 'node:path'
 
 const API = 'http://127.0.0.1:3001/v1'
 const ROOT = resolvePath(import.meta.dirname, '..')
+const LAST_CHECKS_MS = 60_000
 const LOGGING_SERVICES = ['api', 'ai-engine', 'postgres']
 // Children first, which is the order to delete in.
 const TABLES = [
@@ -291,21 +292,33 @@ export async function invite(admin, email, role) {
   return { id: json?.id, token, ok: status === 201 && TOKEN.test(token) }
 }
 
-/** Runs a script's `main`, then removes the organizations left in the set it was given. Sets the exit code. */
-export async function run(main, { limitMs }) {
-  working = AbortSignal.any([ctrlC.signal, AbortSignal.timeout(limitMs)])
+/**
+ * Runs a script's `main`, then removes the organizations left in the set it was given. Sets the exit code.
+ * `lastChecks` runs before the removal, also if `main` failed or took too long, but not after Ctrl+C.
+ */
+export async function run(main, { limitMs, lastChecks }) {
   const toRemove = new Set()
   try {
-    await main(toRemove)
-  } catch (error) {
-    const needsHint = !ctrlC.signal.aborted && !(error instanceof CommandError)
-    const hint = needsHint ? '. Is the stack running? Start it with pnpm stack:up' : ''
-    const reason = ctrlC.signal.aborted ? 'interrupted' : describe(error)
-    check(`the run was completed (${reason})${hint}`, false)
+    await attempt('the run was', () => main(toRemove), limitMs)
+    // With a time limit of its own, because `main` may have used up the first one.
+    if (lastChecks && !ctrlC.signal.aborted) await attempt('the last checks were', lastChecks, LAST_CHECKS_MS)
   } finally {
     await cleanUp(toRemove)
   }
   process.exitCode = failures === 0 ? 0 : 1
+}
+
+/** Runs a part of a script. If it throws, that is one failed check. */
+async function attempt(name, work, limitMs) {
+  working = AbortSignal.any([ctrlC.signal, AbortSignal.timeout(limitMs)])
+  try {
+    await work()
+  } catch (error) {
+    const needsHint = !ctrlC.signal.aborted && !(error instanceof CommandError)
+    const hint = needsHint ? '. Is the stack running? Start it with pnpm stack:up' : ''
+    const reason = ctrlC.signal.aborted ? 'interrupted' : describe(error)
+    check(`${name} completed (${reason})${hint}`, false)
+  }
 }
 
 /** Deletes organizations by exact ID, with everything stored under them and the accounts that are only in them. */
