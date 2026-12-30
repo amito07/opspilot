@@ -4,78 +4,32 @@
 import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import {
+  call,
   check,
   checkForLeaks,
   compose,
   countRows,
   createOrganization,
+  invite,
+  join,
+  newPassword,
+  newPerson,
   onlyRows,
   operator,
   readClock,
   readLogs,
-  request,
+  readWebOrigin,
+  refused,
   run,
+  secret,
+  secrets,
+  TOKEN,
 } from './stack.mjs'
-
-const TOKEN = /^[\w-]{43}$/
-const COOKIE = /^(__Host-opspilot_session=([\w-]{43})); Path=\/; HttpOnly; Secure; SameSite=Lax$/
-
-const secrets = new Map()
-/** Remembers a value that must not be in any log. The number keeps two with the same name apart. */
-function secret(name, value) {
-  if (value) secrets.set(`${name} (${secrets.size + 1})`, value)
-  return value
-}
-
-function newPassword() {
-  return secret('a password', randomBytes(16).toString('hex'))
-}
-
-function newPerson(name) {
-  const email = secret('an email', `${name}-${randomBytes(8).toString('hex')}@example.com`)
-  return { name: `Smoke ${name}`, email, password: newPassword(), cookie: undefined, hasAccount: false }
-}
-
-// Set in `main`, from the running API.
-let webOrigin
-
-/** Sends a request as this person, and keeps the session cookie that comes back, as a browser would. */
-async function call(person, method, path, body, origin = webOrigin) {
-  const headers = {}
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
-  if (person?.cookie) headers.Cookie = person.cookie
-  if (method !== 'GET' && origin) headers.Origin = origin
-  const answer = await request(path, { method, headers, body: typeof body === 'string' ? body : JSON.stringify(body) })
-  const [, cookie, token] = COOKIE.exec(answer.headers.getSetCookie()[0] ?? '') ?? []
-  if (cookie && person) {
-    person.cookie = cookie
-    secret('a session cookie', token)
-  }
-  return { ...answer, gaveCookie: cookie !== undefined, code: answer.json?.error?.code }
-}
-
-function refused(answer, status, code) {
-  return answer.status === status && answer.code === code
-}
-
-/** Accepts an invite as somebody without an account. */
-async function join(person, token) {
-  const { name, password } = person
-  const { status, gaveCookie } = await call(person, 'POST', `invites/${token}/accept`, { name, password })
-  person.hasAccount = status === 200
-  return person.hasAccount && gaveCookie
-}
 
 /** Without an account, this sends nothing, so the check of the answer fails. The removal would miss the attempt. */
 async function logIn(person, password = person.password) {
   if (!person.hasAccount) return {}
   return call(person, 'POST', 'auth/login', { email: person.email, password })
-}
-
-async function invite(admin, email, role) {
-  const { status, json } = await call(admin, 'POST', 'invites', { email, role })
-  const token = secret('an invite token', json?.token)
-  return { token, ok: status === 201 && TOKEN.test(token) }
 }
 
 async function issueReset(admin, memberId) {
@@ -141,7 +95,7 @@ async function findWrong(routes, person, expectedStatus, code, origin) {
   const wrong = []
   for (const item of routes) {
     const [method, path] = item.route.split(' ')
-    const answer = await call(person, method, item.path ?? path, item.body, origin)
+    const answer = await call(person, method, item.path ?? path, item.body, { origin })
     secret('a link token', answer.json?.token)
     if (answer.status !== expectedStatus(item) || (code && answer.code !== code)) wrong.push(item.route)
   }
@@ -163,7 +117,7 @@ async function isShutOut(admin, otherId, otherMemberIds) {
 
 async function main(toRemove) {
   const startedAt = await readClock()
-  webOrigin = (await compose(['exec', '-T', 'api', 'printenv', 'WEB_ORIGIN'])).stdout.trim()
+  await readWebOrigin()
 
   const first = await createOrganization('Login smoke test', toRemove)
   const second = await createOrganization('Login smoke test, second', toRemove)

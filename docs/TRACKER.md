@@ -1,6 +1,6 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 6. Its plan is waiting for approval. Phase 11 was built before it, so that a local AI model is used from now on.
+**Now:** Phase 6. It is built and waits for its final review. Phase 11 was built before it, so that a local AI model is used from now on.
 **Progress:** 6 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
@@ -14,7 +14,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 3 | First ingestion | Accept logs and metrics safely | A batch sent with a credential is stored under the right organization, and planted secrets are nowhere in the database or app logs | 🟢 |
 | 4 | First investigation | Prove the full path with a fake AI model | One command sends telemetry, creates an incident, runs an investigation and prints a report with evidence links | 🟢 |
 | 5 | Login and roles | People sign in with the right permissions | Admin, engineer and viewer tests pass, including invites and safe password resets | 🟢 |
-| 6 | Services and incidents | Manage services, credentials and incidents by API | Full create-to-close incident flow passes, with an audit entry for each change | ⬜ |
+| 6 | Services and incidents | Manage services, credentials and incidents by API | Full create-to-close incident flow passes, with an audit entry for each change | 🟡 |
 | 7 | Full ingestion | Handle deployments, limits, duplicates and old data | Tests pass for bad records, repeats, quotas and 14-day cleanup | ⬜ |
 | 8 | Simulator | Realistic incidents on demand | All 7 scenarios load through the public API, and no answers leak into the telemetry | ⬜ |
 | 9 | Reliable jobs | Investigations survive failures | Tests pass for a killed worker, retries, cancellation and duplicate starts | ⬜ |
@@ -64,7 +64,6 @@ None of these exposes another organization's data today.
 
 - Redaction cannot catch everything. The known gaps are listed in `docs/sending-telemetry.md`, and senders must filter at the source.
 - Redaction sometimes removes harmless text, for example "delete from cart failed" or "select plan.pdf from the list".
-- Phase 6: a command or screen to revoke a credential. Until then only its expiry stops it. Leave `secret_hash` out of the API role's grant.
 - Phase 7: the partitioned tables need a new primary key that includes the timestamp, so both telemetry tables must be rebuilt.
 - Phase 7: large batches still use a lot of processor time, so quotas matter.
 - Before outside customers: the API reads up to 1 MB before it checks the credential, so requests without one need their own limit.
@@ -76,10 +75,9 @@ None of these exposes another organization's data today.
 
 The plan's own list of later work is in its last section. These came up while building.
 
-- Phase 6: endpoints must check that an ID is a UUID before using it, because a Postgres error repeats it. An investigation started while Ollama is away is queued and then fails; decide whether the API should say so at once.
-- Phase 6: the isolation tests do not compare which columns a role may update.
-- Phase 6: hypothesis reviews. The report also has no timeline yet, and there are no follow-up investigations.
 - Phase 9: an investigation stays `running` if its worker is killed, if the database is down when a failure is saved, or if shutdown takes over 8 seconds. A connection that goes silent during a job is noticed only at the 8-minute limit; consider `idle_in_transaction_session_timeout`.
+- Phase 10: the report has no timeline yet, and there are no follow-up investigations.
+- Phase 10: service dependencies. Only the agent will read them, so Phase 6 left them out.
 - Phase 10: rank evidence by severity and change, not only by count. Today a rare fatal error can be cut, and a new metric is cut first. The report says when something was cut.
 - Phase 10: show the severity, escape quotes in log summaries, and say when a service went silent during the window. This was meant to come before a real model reads the evidence, but since Phase 11 one does. Until then, the model sees a severity only if the message names it, and a log message can imitate the counts in its summary.
 - Phase 10 or 15: the evidence queries have a 10-second limit. It could be reached at roughly 1.5 million error logs, or 30,000 very long ones, in the window and the period before it.
@@ -97,7 +95,6 @@ The plan's own list of later work is in its last section. These came up while bu
 - Phase 12, required before outside customers: change your own password. An admin who used a reset link themselves knows that user's password, and could use it in every organization the user joins later. Ask for the current password: today, whoever has an admin's open session can reset that admin's own password without it.
 - Before outside customers: an invite link shows the admin who holds it whether that email has an account. Only email delivery closes this.
 - Before outside customers: a migration that stops the API role from reopening a replaced invite. No code does that today.
-- Phase 6: audit entries. Until then, changes to members, invites and password resets leave none.
 - Phase 12: a list of open invites. Until then, a mistaken invite is cancelled by inviting the same email again, or by waiting 72 hours.
 - Phase 12: check the session cookie in Firefox and Safari. Chrome and Edge store it on `http://localhost` and send it back.
 - Phase 15: a login limit per network address in the reverse proxy. Today there is only the limit per email. The limit on password hashing protects ingestion, but a flood can still block logins, invites and resets.

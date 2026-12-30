@@ -122,7 +122,7 @@ Python worker (LangGraph) --redacted context--> Ollama (local model)
 - **Access:** `organizations`, `users`, `organization_members`, `sessions`, `invites`
 - **Services:** `services`, `service_environments`, `service_dependencies`, `integration_credentials`
 - **Telemetry:** `application_logs`, `metric_samples`, `deployment_events`, `ingestion_rejections`
-- **Incidents:** `incidents`, `incident_events`, `incident_comments`
+- **Incidents:** `incidents`, `incident_comments`. The timeline of an incident comes from its entries in `audit_events`, so it has no table of its own
 - **AI:** `investigations`, `investigation_steps`, `investigation_evidence`, `investigation_hypotheses`, `hypothesis_evidence` (`supports`/`contradicts`), `hypothesis_reviews`, `investigation_reports`, `llm_calls`
 - **System:** `jobs`, `audit_events`, `ingestion_usage`
 
@@ -251,6 +251,7 @@ POST   /members/:id/password-reset                    POST /password-resets/:tok
 GET    /members               PATCH /members/:id      DELETE /members/:id
 GET    /organization          PATCH /organization
 POST   /services              GET /services           GET|PATCH /services/:id
+POST   /services/:id/environments
 PUT    /services/:id/dependencies
 POST   /services/:id/credentials                      GET /services/:id/credentials
 POST   /credentials/:id/revoke

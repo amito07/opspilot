@@ -20,6 +20,7 @@ On Linux, Ollama listens only on the computer's own address, which containers ca
 | `pnpm smoke` | Check that the running apps answer and can reach the database |
 | `pnpm smoke:ingest` | Send test data with fake secrets, check that it is stored correctly and that no secret is, then remove it |
 | `pnpm smoke:login` | Check sign-in, roles, invites and password resets with test accounts, then remove them |
+| `pnpm smoke:incidents` | Take a test incident from its creation to its end, check the report, the audit log and that another organization sees nothing, then remove it |
 | `pnpm demo` | Send an incident's telemetry, have it investigated, print and check the report, then remove it. See [Demo](#demo) |
 | `pnpm check` | Run linting, type checks and tests. Starts its own test database in Docker |
 | `pnpm db:test` | Recreate the test databases, for running one app's tests on its own |
@@ -54,7 +55,7 @@ If the AI engine does not start, `docker compose logs ai-engine` says why. An ol
 
 ## Sign in
 
-People join an organization with an invite. Each has a role there: a `viewer` reads, an `engineer` will also work on incidents, and an `admin` also manages members.
+People join an organization with an invite. Each has a role there: a `viewer` reads, an `engineer` also works on incidents, and an `admin` also manages members, services and credentials.
 
 **The pages for signing in and for opening links arrive in Phase 12.** Until then, an invite or a password reset is only a token, and you send the requests below yourself. They are for Bash; on Windows, use Git Bash. The stack must be running.
 
@@ -147,7 +148,92 @@ curl "$API/password-resets/$TOKEN" -H "Origin: $ORIGIN" -H "Content-Type: applic
 
 ## Investigate an incident
 
-These commands work in Bash and PowerShell, with the stack running. The service must have [a credential](docs/sending-telemetry.md#create-a-credential) and have sent its logs and metrics. The AI model writes the report, and it can be wrong, as the [demo](#demo) explains.
+An engineer or an admin does this through the API. The screens for it arrive in Phases 12 and 13. The service must have [a credential](docs/sending-telemetry.md#create-a-credential) and have sent its logs and metrics. The AI model writes the report, and it can be wrong, as the [demo](#demo) explains.
+
+The requests are for Bash; on Windows, use Git Bash. First [sign in](#accept-an-invite-and-sign-in), which puts the session in `cookies.txt` and sets `API` and `ORIGIN`.
+
+### Create the incident
+
+List the services. Each has its environments, and you need the ID of the one that has the problem:
+
+```bash
+curl -b cookies.txt "$API/services"
+```
+
+Create the incident. The answer has its `id`, and a `number` that counts up from 1 in your organization:
+
+```bash
+curl -b cookies.txt "$API/incidents" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  --data '{ "environmentId": "<environment ID>", "title": "Payments are slow", "severity": "sev2", "from": "2026-12-28T10:00:00Z", "to": "2026-12-28T10:30:00Z" }'
+```
+
+- `from` and `to` are the window to investigate. A time needs a zone: `Z` for UTC, or an offset such as `2026-12-28T12:00:00+02:00`.
+- The window is at most 6 hours long and must have ended. For an ongoing incident, use the current time as `to`.
+- The window is compared with the baseline, the equally long period just before it. In the example, that is 09:30 to 10:00.
+- `severity` is `sev1`, `sev2`, `sev3` or `sev4`.
+- The window, the service and the environment cannot change later. Create a new incident instead.
+
+### Investigate it and read the report
+
+Start an investigation. The answer has its `id`, which is not the incident's:
+
+```bash
+curl -b cookies.txt "$API/incidents/<incident ID>/investigations" -H "Origin: $ORIGIN" \
+  -H "Content-Type: application/json" -H "Idempotency-Key: payments-1" --data '{}'
+```
+
+`Idempotency-Key` is a text of your choice, with 1 to 200 visible ASCII characters and no spaces. If you send the same request again, for example after a timeout, the same key gives you the same investigation and starts no second one. Use a new key for each new investigation.
+
+Ask for its status until it is `completed`, `inconclusive` or `failed`. `inconclusive` means that the report has no hypothesis. A failed investigation has no report, and `errorCode` says why:
+
+```bash
+curl -b cookies.txt "$API/investigations/<investigation ID>"
+```
+
+Read the report. Each hypothesis names the evidence for and against it by its label, such as `E1`. The list `evidence` has the ID for each label, which opens it:
+
+```bash
+curl -b cookies.txt "$API/investigations/<investigation ID>/report"
+curl -b cookies.txt "$API/investigations/<investigation ID>/evidence/<evidence ID>"
+```
+
+### Review, comment and close
+
+Say what you think of a hypothesis: `accepted`, `rejected` or `confirmed`. The `note` is optional. The report shows every review, the newest first:
+
+```bash
+curl -b cookies.txt "$API/hypotheses/<hypothesis ID>/reviews" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  --data '{ "decision": "accepted", "note": "The pool was too small" }'
+```
+
+Comment on the incident:
+
+```bash
+curl -b cookies.txt "$API/incidents/<incident ID>/comments" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  --data '{ "body": "We doubled the size of the pool" }'
+```
+
+Set it to `resolved`, and then in the same way to `closed`:
+
+```bash
+curl -b cookies.txt -X PATCH "$API/incidents/<incident ID>" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  --data '{ "status": "resolved" }'
+```
+
+A closed incident still takes comments and reviews. For any other change, first set it to `open` again.
+
+The timeline shows what happened to the incident. An admin can also read the audit log, which has every change in the organization:
+
+```bash
+curl -b cookies.txt "$API/incidents/<incident ID>/timeline"
+curl -b cookies.txt "$API/audit-events"
+```
+
+Secrets are removed from titles, comments and notes like from [telemetry](docs/sending-telemetry.md#what-scrubbing-removes), with the same gaps. Delete `cookies.txt` when you are done.
+
+### With the operator command
+
+Whoever runs OpsPilot can also create an incident, investigate it and read the report without an account. These commands work in Bash and PowerShell, with the stack running. The rules for the window and the severity are the same.
 
 Create the incident. This prints its ID:
 
@@ -167,11 +253,7 @@ Show the report:
 pnpm operator show-report --organization <organization ID> --investigation <investigation ID> --wait
 ```
 
-- `--from` and `--to` are the window to investigate. A time needs a zone: `Z` for UTC, or an offset such as `2026-12-28T12:00:00+02:00`.
-- The window is at most 6 hours long and must have ended. For an ongoing incident, use the current time as `--to`.
-- The window is compared with the baseline, the equally long period just before it. In the example, that is 09:30 to 10:00.
-- `--severity` is `sev1`, `sev2`, `sev3` or `sev4`.
-- `--wait` waits up to a minute for the investigation to finish. Without it, the command shows the current state.
+`--wait` waits up to a minute for the investigation to finish. Without it, the command shows the current state.
 
 If the AI engine is killed during an investigation, that investigation stays `running` until Phase 9 adds recovery. Start a new one for the same incident.
 

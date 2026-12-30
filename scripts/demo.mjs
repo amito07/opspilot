@@ -12,17 +12,13 @@ import {
   operator,
   removalSql,
   run,
-  send,
   sql,
   UUID,
 } from './stack.mjs'
+import { findWindow, POOL_ERROR, sendStory, tellStory } from './story.mjs'
 
 const { keep } = parseArgs({ options: { keep: { type: 'boolean' } } }).values
 
-const MINUTE_MS = 60_000
-const PERIOD_MINUTES = 30
-const POOL_SIZE = 100
-const POOL_ERROR = 'unable to acquire connection'
 const PLACE = ['--service', 'payment-service', '--environment', 'production']
 // The sentences that show-report ends a failed or unfinished investigation with. They hold no data.
 const REPORT_FAILURE =
@@ -33,45 +29,6 @@ async function readModel() {
   const { stdout } = await compose(['exec', '-T', 'ai-engine', 'printenv', 'LLM_PROVIDER', 'OLLAMA_MODEL'])
   const [provider, name] = stdout.trim().split(/\r?\n/)
   return { isFake: provider === 'fake', name }
-}
-
-/** What the payment service sent: a quiet period, then one in which its connection pool fills up. */
-function tellStory(incidentStart) {
-  const logs = []
-  const metrics = []
-  for (let minute = -PERIOD_MINUTES; minute < PERIOD_MINUTES; minute++) {
-    const at = (second) => new Date(incidentStart + minute * MINUTE_MS + second * 1000).toISOString()
-    const log = (second, severity, message, attributes = {}) =>
-      logs.push({ timestamp: at(second), severity, message, attributes: { 'http.route': '/pay', ...attributes } })
-    const gauge = (name, unit, value) => metrics.push({ timestamp: at(0), name, type: 'gauge', unit, value })
-
-    // 0 while it is quiet, then up to 1 in 20 minutes.
-    const trouble = Math.min(Math.max(minute / 20, 0), 1)
-    gauge('db.client.connection.used', '{connection}', Math.round(20 + 78 * trouble))
-    gauge('db.client.connection.max', '{connection}', POOL_SIZE)
-    gauge('http.server.request.duration.p95', 'ms', Math.round(200 + 3800 * trouble ** 2))
-
-    log(5, 'info', 'Payment accepted', { 'http.response.status_code': 200 })
-    // Harmless: as frequent before the incident as during it.
-    if (minute % 10 === 0) log(15, 'warn', 'Exchange rates are 2 minutes old, using the cached ones')
-    if (minute === 16) log(20, 'warn', `Connection pool is almost full: 82 of ${POOL_SIZE} in use`)
-    // One more error in each of the last minutes, up to 13.
-    for (let error = 0; error <= minute - 17; error++) {
-      log(25 + 2 * error, 'error', `${POOL_ERROR} from pool within 3000 ms`, {
-        'http.response.status_code': 503,
-        'db.client.connection.pool.name': 'payments',
-      })
-    }
-  }
-  return { logs, metrics }
-}
-
-async function sendStory(key, story) {
-  for (const [path, records] of Object.entries(story)) {
-    const { status, json } = await send(path, key, JSON.stringify({ records }))
-    const stored = { accepted: records.length, rejected: [] }
-    check(`all ${records.length} ${path} are accepted`, status === 202 && isDeepStrictEqual(json, stored))
-  }
 }
 
 /** Reads the result from the database, because the printed report could hide a mistake. */
@@ -134,10 +91,7 @@ async function main(toRemove) {
   const organization = ['--organization', organizationId]
   const key = await operator(['create-credential', ...organization, ...PLACE, '--capabilities', 'logs,metrics'], KEY)
 
-  // The containers' own clock, because the one on this computer can differ. A whole minute reads better.
-  const now = Number(await sql('select extract(epoch from now()) * 1000'))
-  const end = Math.floor(now / MINUTE_MS) * MINUTE_MS
-  const start = end - PERIOD_MINUTES * MINUTE_MS
+  const { start, end } = await findWindow()
   await sendStory(key, tellStory(start))
 
   const window = ['--from', new Date(start).toISOString(), '--to', new Date(end).toISOString()]

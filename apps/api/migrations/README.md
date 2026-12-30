@@ -74,6 +74,17 @@ Add an entry for the table to [fixtures.ts](../test/isolation/fixtures.ts), afte
 | `hidden` | The columns that a role with `select` still cannot read, if there are any |
 | `appRow` | The row an app role inserts, if it may set fewer columns than `row` does, or other values |
 
+## Recording a change
+
+Every change that a person, the operator command or the worker makes in an organization leaves one entry in `audit_events`. A password reset by the operator leaves none, because it belongs to an account and not to an organization. In the API and the operator command, call `recordAudit` from [audit.ts](../src/audit/audit.ts):
+
+- in the transaction of the change, so that neither exists without the other
+- only if something changed
+- without a title, comment, note, key or token in `details`. Only entries about members, invites and password resets hold an email
+- with `incidentId` if the change is about an incident. That also puts it in the incident's timeline
+
+A new kind of entry needs a name in `AuditAction`. A new route that changes something also goes into the table in [audit.test.ts](../test/audit/audit.test.ts), which checks its entry. The worker writes its own entries, in [investigation.py](../../ai-engine/app/investigation.py).
+
 ## Changing existing rows
 
 Forced row-level security also applies to `opspilot_migrator`, which owns the tables. No organization is set during a migration, so a `select`, `update` or `delete` on a protected table finds no rows and reports no error. The exceptions are the tables with a policy for the owner, but do not rely on that for a change.

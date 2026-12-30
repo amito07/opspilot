@@ -1,9 +1,10 @@
 // What the scripts that use the running stack share.
 import { spawn } from 'node:child_process'
-import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { resolve as resolvePath } from 'node:path'
 
 const API = 'http://127.0.0.1:3001/v1'
-const ROOT = join(import.meta.dirname, '..')
+const ROOT = resolvePath(import.meta.dirname, '..')
 const LOGGING_SERVICES = ['api', 'ai-engine', 'postgres']
 // Children first, which is the order to delete in.
 const TABLES = [
@@ -39,6 +40,8 @@ const ALL_TABLES = [...TABLES, ...Object.keys(ACCOUNT_TABLES)]
 export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const ACCOUNT = /^[0-9a-f-]{36} [0-9a-f]{64}$/
 export const KEY = /^opk_[0-9a-f]{16}_([\w-]{43})$/
+export const TOKEN = /^[\w-]{43}$/
+const COOKIE = /^(__Host-opspilot_session=([\w-]{43})); Path=\/; HttpOnly; Secure; SameSite=Lax$/
 
 /** An error whose message is safe to print. */
 export class SafeError extends Error {}
@@ -229,6 +232,63 @@ export function checkForLeaks(secrets, places) {
     const leaked = [...secrets].filter(([, value]) => searched.includes(value.toLowerCase())).map(([name]) => name)
     check(`none of ${secrets.size} secrets is in ${place}${leaked.length ? `, found ${leaked.join(', ')}` : ''}`, !leaked.length)
   }
+}
+
+export const secrets = new Map()
+/** Remembers a value that must not be in any log. The number keeps two with the same name apart. */
+export function secret(name, value) {
+  if (value) secrets.set(`${name} (${secrets.size + 1})`, value)
+  return value
+}
+
+export function newPassword() {
+  return secret('a password', randomBytes(16).toString('hex'))
+}
+
+export function newPerson(name) {
+  const email = secret('an email', `${name}-${randomBytes(8).toString('hex')}@example.com`)
+  return { name: `Smoke ${name}`, email, password: newPassword(), cookie: undefined, hasAccount: false }
+}
+
+// Set by `readWebOrigin`.
+let webOrigin
+
+/** Asks the running API which website it accepts changes from. Run this before the first `call`. */
+export async function readWebOrigin() {
+  webOrigin = (await compose(['exec', '-T', 'api', 'printenv', 'WEB_ORIGIN'])).stdout.trim()
+}
+
+/** Sends a request as this person, and keeps the session cookie that comes back, as a browser would. */
+export async function call(person, method, path, body, { origin = webOrigin, headers: extra } = {}) {
+  const headers = { ...extra }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  if (person?.cookie) headers.Cookie = person.cookie
+  if (method !== 'GET' && origin) headers.Origin = origin
+  const answer = await request(path, { method, headers, body: typeof body === 'string' ? body : JSON.stringify(body) })
+  const [, cookie, token] = COOKIE.exec(answer.headers.getSetCookie()[0] ?? '') ?? []
+  if (cookie && person) {
+    person.cookie = cookie
+    secret('a session cookie', token)
+  }
+  return { ...answer, gaveCookie: cookie !== undefined, code: answer.json?.error?.code }
+}
+
+export function refused(answer, status, code) {
+  return answer.status === status && answer.code === code
+}
+
+/** Accepts an invite as somebody without an account. */
+export async function join(person, token) {
+  const { name, password } = person
+  const { status, gaveCookie } = await call(person, 'POST', `invites/${token}/accept`, { name, password })
+  person.hasAccount = status === 200
+  return person.hasAccount && gaveCookie
+}
+
+export async function invite(admin, email, role) {
+  const { status, json } = await call(admin, 'POST', 'invites', { email, role })
+  const token = secret('an invite token', json?.token)
+  return { id: json?.id, token, ok: status === 201 && TOKEN.test(token) }
 }
 
 /** Runs a script's `main`, then removes the organizations left in the set it was given. Sets the exit code. */

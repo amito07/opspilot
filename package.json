@@ -11,6 +11,7 @@
     "smoke": "node scripts/smoke.mjs",
     "smoke:ingest": "node scripts/smoke-ingest.mjs",
     "smoke:login": "node scripts/smoke-login.mjs",
+    "smoke:incidents": "node scripts/smoke-incidents.mjs",
     "demo": "node scripts/demo.mjs",
     "operator": "docker compose run --rm operator",
     "db:test": "docker compose up -d --wait postgres-test && pnpm --filter @opspilot/api build && node scripts/db-test.mjs",
