@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { scrubWritten } from '../../src/redaction/scrub.js'
 import { PLANTED_IN_WRITTEN } from './planted-secrets.js'
-import { SHAPES } from './shapes.js'
+import { LONG, SHAPES, UNUSUAL } from './shapes.js'
 
 // Built from pieces so that secret scanners ignore this file.
 const MIXED = 'a1B2c3D4e5F6' + 'g7H8i9J0k1L2'
@@ -133,6 +133,29 @@ test('removes the secret from every shape, alone and next to another', () => {
       expect(scrubbed, text).not.toContain('planted')
       expect(scrubWritten(scrubbed), text).toBe(scrubbed)
     }
+  }
+})
+
+// Again a parameter whose name says nothing about a secret.
+const isKept = (text: string) => text.startsWith('/search?aaa')
+
+test.each([...LONG, ...UNUSUAL].filter((text) => !isKept(text)))('removes the secret from the unusual text %#', (text) => {
+  const scrubbed = scrubWritten(text)
+  expect(scrubbed).not.toContain('hunter2')
+  expect(scrubbed).not.toContain('12345678')
+  expect(scrubWritten(scrubbed)).toBe(scrubbed)
+})
+
+test('reaches a stable result however deep a text is nested', () => {
+  for (const text of [
+    `pass${String.raw`\u001b[`.repeat(500)}${'0m'.repeat(500)}word=hunter2`,
+    String.raw`${'?'.repeat(50)}a\b=x`,
+    `Bearer ${'+'.repeat(50)}hunter2`,
+    `${'delete from "'.repeat(20)}insert into a values ('hunter2')`,
+    String.raw`${'?a'.repeat(50)}\b=x`,
+  ]) {
+    expect(scrubWritten(scrubWritten(text))).toBe(scrubWritten(text))
+    expect(scrubWritten(text)).not.toContain('hunter2')
   }
 })
 

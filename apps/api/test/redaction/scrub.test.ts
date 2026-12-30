@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { scrub } from '../../src/redaction/scrub.js'
 import { PLANTED } from './planted-secrets.js'
-import { SHAPES } from './shapes.js'
+import { LONG, SHAPES, UNUSUAL } from './shapes.js'
 
 /**
  * The milliseconds that the fastest of several runs takes. A slow pattern slows every run, but a busy computer only
@@ -171,16 +171,7 @@ test('turns unusual spaces into plain ones', () => {
   expect(scrub('login\u2003--password\u00a0hunter2')).toBe('login --password [redacted:secret]')
 })
 
-test.each([
-  `password${' '.repeat(100)}=${' '.repeat(100)}hunter2`,
-  `password_${'a'.repeat(200)}=hunter2`,
-  `/search?${'a'.repeat(300)}=hunter2`,
-  `<password hint="${'a'.repeat(500)}">hunter2</password>`,
-  `insert into ${'a'.repeat(300)} values ('hunter2')`,
-  `insert into /* ${'a'.repeat(300)} */ users values ('hunter2')`,
-  `pass\u001b[${'0;'.repeat(50)}mword=hunter2`,
-  `AKIA${'ABCDEFGH12345678'.repeat(3)}hunter2`.replace('hunter2', ' '),
-])('has no length limit that a secret could hide behind: %#', (text) => {
+test.each(LONG)('has no length limit that a secret could hide behind: %#', (text) => {
   const scrubbed = scrub(text)
   expect(scrubbed).not.toContain('hunter2')
   expect(scrubbed).not.toContain('12345678')
@@ -198,30 +189,7 @@ test.each([
   expect(64 * fastestRun(text)).toBeLessThan(1000)
 })
 
-test.each([
-  String.raw`{"error":"bad header Cookie: sid\u003dhunter2"}`,
-  String.raw`cookie=abc\hunter2`,
-  String.raw`Cookie: sid=abc\u0026hunter2`,
-  String.raw`Cookie: a=b; sid=abc\u0026hunter2`,
-  'JWT-signing key: hunter2',
-  'token-signing key=hunter2',
-  'secret_access key=hunter2',
-  'aws-secret-access key: hunter2',
-  'password-encryption key: hunter2',
-  'client_secret-encryption key=hunter2',
-  'session_id.api key=hunter2',
-  'Cookie: Bearer hunter2',
-  'Cookie: Digest a="b", c=hunter2',
-  'Authorization: a&b=hunter2 c',
-  `insert into "users"values ('hunter2')`,
-  `update "users"set name = 'hunter2'`,
-  `delete from [users]where name = 'hunter2'`,
-  'Cookie: a="hunter2"; b=1',
-  'Cookie: a="b"; c=hunter2',
-  '--session_id "session_id": hunter2',
-  'pass\u000bword=hunter2',
-  'opk_abcd\u000cefghhunter2',
-])('removes the secret behind an unusual name or character in %j', (text) =>
+test.each(UNUSUAL)('removes the secret behind an unusual name or character in %j', (text) =>
   expect(scrub(text)).not.toContain('hunter2'),
 )
 

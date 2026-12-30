@@ -73,3 +73,41 @@ export const SHAPES = [
   "delete from app.users u where u.name = 'planted'",
   "delete from users using teams where name = 'planted'",
 ]
+
+// Long parts between a name and its secret, which is "hunter2" or "12345678".
+export const LONG = [
+  `password${' '.repeat(100)}=${' '.repeat(100)}hunter2`,
+  `password_${'a'.repeat(200)}=hunter2`,
+  `/search?${'a'.repeat(300)}=hunter2`,
+  `<password hint="${'a'.repeat(500)}">hunter2</password>`,
+  `insert into ${'a'.repeat(300)} values ('hunter2')`,
+  `insert into /* ${'a'.repeat(300)} */ users values ('hunter2')`,
+  `pass\u001b[${'0;'.repeat(50)}mword=hunter2`,
+  `AKIA${'ABCDEFGH12345678'.repeat(3)}hunter2`.replace('hunter2', ' '),
+]
+
+// Unusual names and characters before the secret "hunter2".
+export const UNUSUAL = [
+  String.raw`{"error":"bad header Cookie: sid\u003dhunter2"}`,
+  String.raw`cookie=abc\hunter2`,
+  String.raw`Cookie: sid=abc\u0026hunter2`,
+  String.raw`Cookie: a=b; sid=abc\u0026hunter2`,
+  'JWT-signing key: hunter2',
+  'token-signing key=hunter2',
+  'secret_access key=hunter2',
+  'aws-secret-access key: hunter2',
+  'password-encryption key: hunter2',
+  'client_secret-encryption key=hunter2',
+  'session_id.api key=hunter2',
+  'Cookie: Bearer hunter2',
+  'Cookie: Digest a="b", c=hunter2',
+  'Authorization: a&b=hunter2 c',
+  `insert into "users"values ('hunter2')`,
+  `update "users"set name = 'hunter2'`,
+  `delete from [users]where name = 'hunter2'`,
+  'Cookie: a="hunter2"; b=1',
+  'Cookie: a="b"; c=hunter2',
+  '--session_id "session_id": hunter2',
+  'pass\u000bword=hunter2',
+  'opk_abcd\u000cefghhunter2',
+]
