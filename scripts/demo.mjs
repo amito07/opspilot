@@ -25,7 +25,15 @@ const POOL_SIZE = 100
 const POOL_ERROR = 'unable to acquire connection'
 const PLACE = ['--service', 'payment-service', '--environment', 'production']
 // The sentences that show-report ends a failed or unfinished investigation with. They hold no data.
-const REPORT_FAILURE = /^The investigation (failed (because|for) [a-z ]+\.|is still (queued|running))$/i
+const REPORT_FAILURE =
+  /^The investigation (failed (because|for) [a-z ]+\.( Is Ollama running\?)?|is still (queued|running))$/i
+
+/** The model that the running AI engine uses, which can differ from the settings since it was started. */
+async function readModel() {
+  const { stdout } = await compose(['exec', '-T', 'ai-engine', 'printenv', 'LLM_PROVIDER', 'OLLAMA_MODEL'])
+  const [provider, name] = stdout.trim().split(/\r?\n/)
+  return { isFake: provider === 'fake', name }
+}
 
 /** What the payment service sent: a quiet period, then one in which its connection pool fills up. */
 function tellStory(incidentStart) {
@@ -91,9 +99,13 @@ async function readResult(organizationId, investigationId) {
   )
 }
 
-function checkResult({ status, report, hypotheses, evidence }) {
+function checkResult({ status, report, hypotheses, evidence }, model) {
   check('the investigation is completed', status === 'completed')
-  check('the report is marked as test output', report?.testOutput === true)
+  if (model.isFake) {
+    check('the report is marked as test output', report?.testOutput === true && report.model === null)
+  } else {
+    check('the report names the model that wrote it', report?.testOutput === false && report.model === model.name)
+  }
 
   const cited = hypotheses.flatMap(({ evidenceIds }) => evidenceIds)
   const observed = report?.observations.map((observation) => observation.evidence) ?? []
@@ -114,6 +126,9 @@ function checkResult({ status, report, hypotheses, evidence }) {
 }
 
 async function main(toRemove) {
+  const model = await readModel()
+  console.log(model.isFake ? 'Using the fake model, which writes test output' : `Using the AI model ${model.name}`)
+
   const organizationId = await createOrganization('Demo', toRemove)
   const bystanderId = await createOrganization('Demo, unused', toRemove)
   const organization = ['--organization', organizationId]
@@ -139,7 +154,7 @@ async function main(toRemove) {
   const { stdout } = await compose(['run', '--rm', '-T', 'operator', ...showReport, '--wait'], options)
   process.stdout.write(`\n${stdout}\n`)
 
-  checkResult(await readResult(organizationId, investigationId))
+  checkResult(await readResult(organizationId, investigationId), model)
   check('the other new organization has no rows', isDeepStrictEqual(await countRows(bystanderId), onlyRows()))
 }
 

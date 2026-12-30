@@ -1,6 +1,6 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 11, built early so that a local AI model is used from now on. Its plan is waiting for approval. Phase 6 follows.
+**Now:** Phase 11, built early so that a local AI model is used from now on. It is built and being reviewed. Phase 6 follows.
 **Progress:** 5 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
@@ -19,7 +19,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 8 | Simulator | Realistic incidents on demand | All 7 scenarios load through the public API, and no answers leak into the telemetry | ⬜ |
 | 9 | Reliable jobs | Investigations survive failures | Tests pass for a killed worker, retries, cancellation and duplicate starts | ⬜ |
 | 10 | Investigation agent | A LangGraph agent with controlled tools, evidence rules and budgets | With the fake model, invented evidence is rejected, and scope and budget limits hold | ⬜ |
-| 11 | Local model | Investigate with a real AI model on this computer | `pnpm demo` prints a report written by `qwen3.5:4b`; a stopped Ollama or a missing model gives a clear message; telemetry goes only to Ollama | ⬜ |
+| 11 | Local model | Investigate with a real AI model on this computer | `pnpm demo` prints a report written by `qwen3.5:4b`; a stopped Ollama or a missing model gives a clear message; telemetry goes only to Ollama | 🟡 |
 | 12 | UI part 1 | Login, services and incident screens | A browser test signs in, creates a credential and creates an incident | ⬜ |
 | 13 | UI part 2 | Live progress and report review | A browser test goes from incident to an accepted hypothesis | ⬜ |
 | 14 | AI evaluation | Measure investigation quality | Every scenario is correct in at least 4 of 5 runs with the local model, with speed recorded | ⬜ |
@@ -108,6 +108,13 @@ The plan's own list of later work is in its last section. These came up while bu
 - A new reset link from the operator does not cancel the earlier ones. Using any of them cancels the rest.
 - Removing an organization with the scripts' clean-up fails, and changes nothing, if one of its accounts made a link in another organization that it has left.
 - Scrubbing can take part of an ID for a payment card number, in rare cases. An ingestion test failed once because of it and no longer sends IDs.
+
+## Phase 11 leftovers
+
+The plan's own list of later work is in its last section. These came up while building.
+
+- Quality seen in 5 demo runs on 2026-12-30: 5 of 5 name the exhausted connection pool as the first cause. But 3 of 5 blame it on more traffic, which no evidence shows, and 2 of 5 cite the harmless exchange-rate warning as `moderate` support for another cause. Phase 10's rules and Phase 14's measurements must cover both.
+- A cloud model is recognized by its name. One that was copied to another name with `ollama cp` is not refused.
 
 ## Documents
 

@@ -8,6 +8,9 @@ AI-assisted incident investigation. Progress is in [docs/TRACKER.md](docs/TRACKE
 - Node 26 (`fnm install 26`, then `fnm use 26` in this folder)
 - pnpm 12
 - uv, which installs Python 3.13 for you
+- [Ollama](https://ollama.com/download), running, with the AI model: `ollama pull qwen3.5:4b`. It downloads about 3.3 GB and needs about 5 GB of graphics memory while it works. Without it, use the [fake model](#settings)
+
+On Linux, Ollama listens only on the computer's own address, which containers cannot reach. Set `OLLAMA_HOST` for the Ollama service to the address of Docker's bridge, usually `172.17.0.1`. Do not use `0.0.0.0` without a firewall: anyone on your network could then use your Ollama, because it has no password.
 
 ## Commands
 
@@ -27,9 +30,11 @@ Before the first `pnpm check`, run `pnpm install`.
 
 ## Demo
 
-With the stack running, `pnpm demo` tells the story of a payment service: 30 quiet minutes, then 30 minutes in which its connection pool fills up, requests get slow and errors appear. It takes about half a minute.
+With the stack running, `pnpm demo` tells the story of a payment service: 30 quiet minutes, then 30 minutes in which its connection pool fills up, requests get slow and errors appear. It takes about half a minute, and a little longer the first time, while Ollama loads the model.
 
-**The report says nothing about a real incident.** The default model is a fake that never reads the evidence: it cites everything it is given, harmless warnings included. That is why the report starts with `TEST OUTPUT`. The evidence itself is real: it is counted from the stored logs and metrics.
+**A real AI model writes the report, and it can be wrong.** The first line names the model. It is a small one: it can miss the cause, and it can name a cause when there is none, for example when all the evidence is harmless. Treat each hypothesis as a suggestion, and check it against the evidence it cites. The evidence itself does not come from the model: it is counted from the stored logs and metrics.
+
+With `LLM_PROVIDER=fake` ([Settings](#settings)), the report starts with `TEST OUTPUT` and says nothing about the incident. The fake never reads the evidence, and cites everything it is given.
 
 - `Supports` and `Contradicts` list the evidence that a hypothesis cites. `91 x "...", 0 before` means 91 matching logs in the incident's window, and none in the equally long period before it. `#` stands for any number.
 - `Evidence` gives the ID of each item and of a few of the stored records behind it.
@@ -37,7 +42,15 @@ With the stack running, `pnpm demo` tells the story of a payment service: 30 qui
 
 `pnpm demo --keep` leaves the organization with the story in place, and prints the commands that show its report again and remove it.
 
-If you have an older `.env` that says `LLM_PROVIDER=gemini`, the investigation fails. Change it to `LLM_PROVIDER=fake` and run `pnpm stack:up`.
+If the investigation fails, the last lines say why:
+
+| Message | What to do |
+|---|---|
+| The AI model could not be reached | Start Ollama. On Linux, also check [`OLLAMA_HOST`](#you-need) |
+| The AI model is not downloaded in Ollama | `ollama pull qwen3.5:4b`, or the model in your `OLLAMA_MODEL` |
+| The AI model reported an error | Look at Ollama's own log. Often there is too little free memory |
+
+If the AI engine does not start, `docker compose logs ai-engine` says why. An older `.env` may still say `LLM_PROVIDER=gemini`, which no longer exists: remove that line.
 
 ## Sign in
 
@@ -134,7 +147,7 @@ curl "$API/password-resets/$TOKEN" -H "Origin: $ORIGIN" -H "Content-Type: applic
 
 ## Investigate an incident
 
-These commands work in Bash and PowerShell, with the stack running. The service must have [a credential](docs/sending-telemetry.md#create-a-credential) and have sent its logs and metrics. For now the report is test output, as in the [demo](#demo).
+These commands work in Bash and PowerShell, with the stack running. The service must have [a credential](docs/sending-telemetry.md#create-a-credential) and have sent its logs and metrics. The AI model writes the report, and it can be wrong, as the [demo](#demo) explains.
 
 Create the incident. This prints its ID:
 
@@ -177,7 +190,9 @@ Every app has `/health` (it is running) and `/ready` (it can reach the database)
 
 The defaults work without any setup. To change a setting, copy `.env.example` to `.env`, edit it, and run `pnpm stack:up` again. Git ignores `.env`.
 
-- `LLM_PROVIDER` is `fake` by default. `gemini` arrives in Phase 11: until then, every investigation fails with it, and `GEMINI_API_KEY` has no effect.
+- `LLM_PROVIDER` is `ollama` by default. `fake` needs no model and writes test output.
+- `OLLAMA_MODEL` is `qwen3.5:4b` by default. Download another model with `ollama pull` before you use it. Ollama's cloud models are refused, because Ollama would send your telemetry to its own servers.
+- `OLLAMA_BASE_URL` is `http://host.docker.internal:11434` by default: Ollama on this computer, as seen from a container. **Telemetry is sent to this address and to no other AI service**, so it stays on the computer that runs Ollama. Use only a computer that you trust with it, and `https` if it is not this one.
 - `WEB_ORIGIN` is `http://localhost:3000` by default. It is where people open the web app: scheme, host and port, without a path. The API accepts changes from people only with exactly this `Origin`.
 - `APP_MODE` is `development` by default. In `production`, the AI engine refuses to start with the fake model.
 - Passwords may use only letters, numbers, `-` and `_`. The defaults are for development, so real deployments must set their own.
