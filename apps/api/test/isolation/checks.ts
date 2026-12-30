@@ -57,6 +57,11 @@ function fixtureFor({ fixtures }: Tenants, table: string): Fixture {
   return fixture
 }
 
+/** The row an app role inserts. Without `appRow`, a missing column grant would refuse the write, not isolation. */
+function appRow(fixture: Fixture, organizationId: string, ids: Record<string, string>): Record<string, unknown> {
+  return fixture.appRow?.(organizationId, ids) ?? fixture.row(organizationId, ids)
+}
+
 function insert(table: string, row: Record<string, unknown>): Statement {
   const columns = Object.keys(row)
   return {
@@ -200,7 +205,7 @@ export async function cannotDeleteAnother(tenants: Tenants, table: string): Prom
 export async function cannotInsertForAnother(tenants: Tenants, table: string): Promise<void> {
   const { b } = tenants
   const before = await contentsOf(tenants, b)
-  expect(await attempt(tenants, insert(table, fixtureFor(tenants, table).row(b.id, b.rows)))).toBe('42501')
+  expect(await attempt(tenants, insert(table, appRow(fixtureFor(tenants, table), b.id, b.rows)))).toBe('42501')
   expect(await contentsOf(tenants, b)).toEqual(before)
 }
 
@@ -232,11 +237,26 @@ export async function hasListedGrants(tenants: Tenants, table: string): Promise<
   expect(GRANTS.filter((grant) => rows[0]![grant])).toEqual(fixtureFor(tenants, table).grants[tenants.role])
 }
 
+export async function hasListedColumns(tenants: Tenants, table: string): Promise<void> {
+  const { rows } = await tenants.admin.query<{ name: string; canRead: boolean; canUpdate: boolean }>(
+    `select attname as name, has_column_privilege($1, attrelid, attnum, 'select') as "canRead",
+       has_column_privilege($1, attrelid, attnum, 'update') as "canUpdate"
+     from pg_attribute where attrelid = $2::regclass and attnum > 0 and not attisdropped`,
+    [tenants.role, table],
+  )
+  const namesOf = (columns: typeof rows) => columns.map(({ name }) => name).sort()
+  const { updatable, hidden } = fixtureFor(tenants, table)
+  expect(namesOf(rows.filter(({ canUpdate }) => canUpdate))).toEqual([...updatable[tenants.role]].sort())
+  // Without `select`, every column is hidden, and the list of grants says so.
+  const unreadable = canSelect(tenants, table) ? rows.filter(({ canRead }) => !canRead) : []
+  expect(namesOf(unreadable)).toEqual([...(hidden?.[tenants.role] ?? [])].sort())
+}
+
 export async function canWriteOwnRow(tenants: Tenants, table: string, write: Write): Promise<void> {
   const fixture = fixtureFor(tenants, table)
   const organization = write === 'insert' ? await organizationWithout(tenants, table) : tenants.a
   const statements: Record<Write, () => Statement> = {
-    insert: () => insert(table, fixture.row(organization.id, organization.rows)),
+    insert: () => insert(table, appRow(fixture, organization.id, organization.rows)),
     update: () => update(table, organization.rows[table], fixture.change()),
     delete: () => remove(table, organization.rows[table]),
   }
@@ -248,7 +268,7 @@ export async function cannotAttach(tenants: Tenants, table: string, parent: stri
   const { a, b, role } = tenants
   const fixture = fixtureFor(tenants, table)
   const before = await contentsOf(tenants, b)
-  const row = fixture.row(a.id, { ...a.rows, [parent]: b.rows[parent]! })
+  const row = appRow(fixture, a.id, { ...a.rows, [parent]: b.rows[parent]! })
   // The foreign key refuses it, or the missing grant does where the role cannot insert at all.
   const refusal = fixture.grants[role].includes('insert') ? '23503' : '42501'
   expect(await attempt(tenants, insert(table, row))).toBe(refusal)

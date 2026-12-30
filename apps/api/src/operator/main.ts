@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { Pool } from 'pg'
+import { OPERATOR } from '../audit/audit.js'
 import { TenantDatabase, UUID } from '../database/tenant-database.js'
 import { readEmail } from '../http/input.js'
 import { createIncident, SEVERITIES, type Severity, startInvestigation } from '../incidents/incidents.js'
@@ -90,7 +91,7 @@ function readCommand(
   }
   if (command === 'start-investigation') {
     const incidentId = readId('incident', required('incident'))
-    return (tenants) => startInvestigation(tenants, { organizationId, incidentId })
+    return (tenants) => startInvestigation(tenants, { organizationId, incidentId, actor: OPERATOR })
   }
   if (command === 'show-report') {
     const investigationId = readId('investigation', required('investigation'))
@@ -105,6 +106,7 @@ function readCommand(
       severity: readSeverity(required('severity')),
       from: readTime('from', required('from')),
       to: readTime('to', required('to')),
+      actor: OPERATOR,
     }
     return (tenants) => createIncident(tenants, input)
   }

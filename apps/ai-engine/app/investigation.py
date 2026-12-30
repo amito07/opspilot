@@ -92,11 +92,16 @@ async def fail_investigation(
     A result can be saved although its COMMIT seemed to fail. Such an investigation stays as it is.
     """
     async with tenant_transaction(connection, organization_id):
-        await connection.execute(
+        cursor = await connection.execute(
             "update investigations set status = 'failed', error_code = %s, finished_at = now() "
-            "where organization_id = %s and id = %s and status in ('queued', 'running')",
+            "where organization_id = %s and id = %s and status in ('queued', 'running') "
+            "returning incident_id",
             [error_code, organization_id, investigation_id],
         )
+        changed = await cursor.fetchone()
+        if changed:
+            details = {"status": "failed", "errorCode": error_code}
+            await _record_end(connection, organization_id, investigation_id, changed[0], details)
         cursor = await connection.execute(
             "select status, error_code from investigations where organization_id = %s and id = %s",
             [organization_id, investigation_id],
@@ -182,13 +187,31 @@ async def _finish(
 ) -> None:
     cursor = await connection.execute(
         "update investigations set status = %s, finished_at = now() "
-        "where organization_id = %s and id = %s and status = 'running'",
+        "where organization_id = %s and id = %s and status = 'running' returning incident_id",
         [status, organization_id, investigation_id],
     )
-    if cursor.rowcount != 1:
+    changed = await cursor.fetchone()
+    if changed is None:
         raise RuntimeError("The investigation is no longer running")
     if not await _finish_job(connection, organization_id, investigation_id, status):
         raise RuntimeError("The job is not running")
+    await _record_end(connection, organization_id, investigation_id, changed[0], {"status": status})
+
+
+async def _record_end(
+    connection: AsyncConnection[Any],
+    organization_id: UUID,
+    investigation_id: UUID,
+    incident_id: UUID,
+    details: dict[str, str],
+) -> None:
+    """Add an entry to the audit log, in the transaction that ends the investigation."""
+    await connection.execute(
+        "insert into audit_events "
+        "(organization_id, actor_type, action, target_id, incident_id, details) "
+        "values (%s, 'system', 'investigation.finished', %s, %s, %s)",
+        [organization_id, investigation_id, incident_id, Jsonb(details)],
+    )
 
 
 async def _finish_job(

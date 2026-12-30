@@ -14,6 +14,7 @@ import { createCredential, createOrganization } from '../../src/operator/operato
 import { randomName } from '../isolation/fixtures.js'
 import { addMember, addUser, type Http, queryAsAdmin, signIn, startApp, WEB_ORIGIN } from '../test-app.js'
 import { testUrls } from '../test-database.js'
+import { ROUTES } from './routes.js'
 
 @Controller('access')
 class AccessController {
@@ -114,27 +115,6 @@ test('refuses a route that declares no access', async () => {
     expect((await get('undeclared', cookie).expect(403)).body).toEqual(errorBody('forbidden'))
   }
 })
-
-// Every route of the app. Read a change to this list as a change to who may do what.
-const ROUTES = {
-  'GET /health': 'public',
-  'GET /ready': 'public',
-  'POST v1/auth/login': 'public',
-  'POST v1/auth/logout': 'signed-in',
-  'GET v1/auth/me': 'signed-in',
-  'POST v1/auth/active-organization': 'signed-in',
-  'GET v1/organization': 'viewer',
-  'PATCH v1/organization': 'admin',
-  'GET v1/members': 'admin',
-  'PATCH v1/members/:id': 'admin',
-  'DELETE v1/members/:id': 'admin',
-  'POST v1/members/:id/password-reset': 'admin',
-  'POST v1/password-resets/:token': 'public',
-  'POST v1/invites': 'admin',
-  'POST v1/invites/:token/accept': 'public',
-  'POST v1/ingestion/logs': 'credential',
-  'POST v1/ingestion/metrics': 'credential',
-}
 
 test('every real route declares its access, and credential routes use CredentialGuard', () => {
   const reflector = new Reflector()

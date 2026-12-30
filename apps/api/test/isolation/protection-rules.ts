@@ -71,6 +71,9 @@ const ALLOWED_EXCEPTIONS = new Set<string>([
   // link's own account, after it has checked the rule for the link again.
   'opspilot_api can execute security definer function app.check_password_reset(bytea)',
   'opspilot_api can execute security definer function app.use_password_reset(bytea,text)',
+  // Names the people in the audit log, also those who have left. Returns only accounts with an entry in the current
+  // organization, which it filters by itself.
+  'opspilot_api can execute security definer function app.find_actors(uuid[])',
 ])
 
 const NOT_SYSTEM_SCHEMA = `n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'`

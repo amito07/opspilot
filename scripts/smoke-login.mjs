@@ -248,8 +248,18 @@ async function main(toRemove) {
     'identity.users': 3,
     'identity.sessions': 3,
     'identity.login_attempts': 1,
+    // The organization, 4 invites, 3 of them accepted, 3 reset links, and one of those used. The check of the roles
+    // also renames the organization and changes a role, but to the same values, which leaves no entry.
+    audit_events: 12,
   }
-  const inSecond = { organization_members: 2, invites: 2, 'identity.users': 2, 'identity.sessions': 2 }
+  // The audit log has the organization, and 2 invites that were both accepted.
+  const inSecond = {
+    organization_members: 2,
+    invites: 2,
+    'identity.users': 2,
+    'identity.sessions': 2,
+    audit_events: 5,
+  }
   check(
     'each organization has exactly the expected rows',
     isDeepStrictEqual(await countRows(first), onlyRows(expected)) &&

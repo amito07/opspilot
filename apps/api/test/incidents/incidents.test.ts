@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Client, Pool } from 'pg'
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest'
+import { OPERATOR } from '../../src/audit/audit.js'
 import { TenantDatabase } from '../../src/database/tenant-database.js'
 import { createIncident, startInvestigation } from '../../src/incidents/incidents.js'
 import { createCredential, createOrganization } from '../../src/operator/operator.js'
@@ -46,6 +47,7 @@ function newIncident(changes: Partial<Input> = {}): Promise<string> {
     severity: 'sev2',
     from: new Date('2026-12-28T10:00:00Z'),
     to: new Date('2026-12-28T10:30:00Z'),
+    actor: OPERATOR,
     ...changes,
   })
 }
@@ -143,7 +145,7 @@ test('scrubs the title', async () => {
 
 test('creates the investigation and its job together', async () => {
   const incidentId = await newIncident()
-  const id = await startInvestigation(tenants, { organizationId, incidentId })
+  const id = await startInvestigation(tenants, { organizationId, incidentId, actor: OPERATOR })
   expect(await rowsOf('investigations')).toMatchObject([{ id, incident_id: incidentId, status: 'queued' }])
   expect(await rowsOf('jobs')).toMatchObject([{ investigation_id: id, status: 'queued' }])
   expect(await rowsOf('incidents')).toMatchObject([{ status: 'investigating' }])
@@ -157,7 +159,7 @@ test('leaves neither behind when one of them fails', async () => {
     await broken.query('create temporary table jobs (organization_id uuid, investigation_id uuid, check (false))')
     await broken.query('grant insert on pg_temp.jobs to opspilot_migrator')
     await broken.query('set role opspilot_migrator')
-    const start = startInvestigation(new TenantDatabase(broken), { organizationId, incidentId })
+    const start = startInvestigation(new TenantDatabase(broken), { organizationId, incidentId, actor: OPERATOR })
     await expect(start).rejects.toMatchObject({ code: '23514', table: 'jobs' })
   } finally {
     await broken.end()
@@ -170,7 +172,7 @@ test('leaves neither behind when one of them fails', async () => {
 test.each(['investigating', 'resolved'])('investigates an incident that is %s', async (status) => {
   const incidentId = await newIncident()
   await admin.query('update incidents set status = $1 where id = $2', [status, incidentId])
-  await startInvestigation(tenants, { organizationId, incidentId })
+  await startInvestigation(tenants, { organizationId, incidentId, actor: OPERATOR })
   expect(await rowsOf('incidents')).toMatchObject([{ status: 'investigating' }])
   expect(await rowsOf('jobs')).toHaveLength(1)
 })
@@ -178,7 +180,7 @@ test.each(['investigating', 'resolved'])('investigates an incident that is %s', 
 test('refuses a closed incident', async () => {
   const incidentId = await newIncident()
   await admin.query(`update incidents set status = 'closed' where id = $1`, [incidentId])
-  await expect(startInvestigation(tenants, { organizationId, incidentId })).rejects.toThrow('The incident is closed')
+  await expect(startInvestigation(tenants, { organizationId, incidentId, actor: OPERATOR })).rejects.toThrow('The incident is closed')
   expect(await rowsOf('investigations')).toEqual([])
   expect(await rowsOf('incidents')).toMatchObject([{ status: 'closed' }])
 })
@@ -187,7 +189,7 @@ test('cannot start an investigation on another organization’s incident', async
   const incidentId = await newIncident()
   const other = await newOrganization()
   for (const id of [incidentId, randomUUID()]) {
-    await expect(startInvestigation(tenants, { organizationId: other, incidentId: id })).rejects.toThrow(
+    await expect(startInvestigation(tenants, { organizationId: other, incidentId: id, actor: OPERATOR })).rejects.toThrow(
       'No incident has that ID',
     )
   }

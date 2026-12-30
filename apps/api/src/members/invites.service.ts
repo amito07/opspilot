@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common'
 import { sql } from 'kysely'
 import type { Pool } from 'pg'
+import { OPERATOR, recordAudit } from '../audit/audit.js'
 import { hashPassword, readPassword } from '../auth/password.js'
 import type { Role } from '../auth/session.js'
 import { createToken, hashToken } from '../auth/token.js'
@@ -58,11 +59,19 @@ export async function createInvite(
     const members = await sql`select from app.list_members() where email = ${normalEmail}`.execute(trx)
     if (members.rows.length > 0) throw ALREADY_MEMBER
 
-    return trx
+    const invite = await trx
       .insertInto('invites')
       .values({ organization_id: organizationId, email: normalEmail, role, token_hash: hash, created_by: createdBy })
-      .returning(['id', 'expires_at'])
+      .returning(['id', 'email', 'expires_at'])
       .executeTakeFirstOrThrow()
+    await recordAudit(trx, {
+      organizationId,
+      actor: createdBy === null ? OPERATOR : { type: 'user', id: createdBy },
+      action: 'invite.created',
+      targetId: invite.id,
+      details: { role, email: invite.email },
+    })
+    return invite
   })
   return { id, token, expiresAt: expires_at }
 }

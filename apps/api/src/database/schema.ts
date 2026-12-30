@@ -166,6 +166,21 @@ export interface JobsTable {
   created_at: Generated<Date>
 }
 
+export interface AuditEventsTable {
+  /** Set by the database, like `created_at`. The app roles may not choose them. */
+  id: Generated<string>
+  organization_id: string
+  actor_type: 'user' | 'operator' | 'system'
+  /** Only for a user. */
+  actor_id: string | null
+  action: string
+  target_id: string
+  incident_id: string | null
+  /** Written as JSON text. */
+  details: ColumnType<Record<string, unknown>, string>
+  created_at: Generated<Date>
+}
+
 /**
  * The tables as Kysely sees them. The SQL migrations are the source of truth. The `identity` tables are
  * left out, because only the functions in 0006_accounts.sql and later files may use them.
@@ -186,4 +201,5 @@ export interface Database {
   hypothesis_evidence: HypothesisEvidenceTable
   investigation_reports: InvestigationReportsTable
   jobs: JobsTable
+  audit_events: AuditEventsTable
 }

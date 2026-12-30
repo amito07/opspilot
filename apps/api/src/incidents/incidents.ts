@@ -1,4 +1,5 @@
 import { sql } from 'kysely'
+import { type Actor, recordAudit } from '../audit/audit.js'
 import type { TenantDatabase } from '../database/tenant-database.js'
 import { scrub } from '../redaction/scrub.js'
 
@@ -20,9 +21,10 @@ export async function createIncident(
     severity: Severity
     from: Date
     to: Date
+    actor: Actor
   },
 ): Promise<string> {
-  const { organizationId, service, environment, severity, from, to } = input
+  const { organizationId, service, environment, severity, from, to, actor } = input
   const title = readTitle(input.title)
   const length = to.getTime() - from.getTime()
   // Written so that it also refuses NaN, which an invalid date gives.
@@ -61,6 +63,14 @@ export async function createIncident(
       })
       .returning('id')
       .executeTakeFirstOrThrow()
+    await recordAudit(trx, {
+      organizationId,
+      actor,
+      action: 'incident.created',
+      targetId: id,
+      incidentId: id,
+      details: { severity },
+    })
     return id
   })
 }
@@ -68,9 +78,9 @@ export async function createIncident(
 /** Queues an investigation for the worker. Returns its ID. */
 export async function startInvestigation(
   tenants: TenantDatabase,
-  input: { organizationId: string; incidentId: string },
+  input: { organizationId: string; incidentId: string; actor: Actor },
 ): Promise<string> {
-  const { organizationId, incidentId } = input
+  const { organizationId, incidentId, actor } = input
   return tenants.run(organizationId, async (trx) => {
     // Locked, so that nobody closes the incident in the meantime.
     const incident = await trx
@@ -88,7 +98,18 @@ export async function startInvestigation(
       .returning('id')
       .executeTakeFirstOrThrow()
     await trx.insertInto('jobs').values({ organization_id: organizationId, investigation_id: id }).execute()
-    await trx.updateTable('incidents').set({ status: 'investigating' }).where('id', '=', incidentId).execute()
+    await recordAudit(trx, { organizationId, actor, action: 'investigation.started', targetId: id, incidentId })
+    if (incident.status !== 'investigating') {
+      await trx.updateTable('incidents').set({ status: 'investigating' }).where('id', '=', incidentId).execute()
+      await recordAudit(trx, {
+        organizationId,
+        actor,
+        action: 'incident.status_changed',
+        targetId: incidentId,
+        incidentId,
+        details: { from: incident.status, to: 'investigating' },
+      })
+    }
     return id
   })
 }

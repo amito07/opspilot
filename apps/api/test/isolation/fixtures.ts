@@ -16,6 +16,12 @@ export interface Fixture {
   bulkChange(): Record<string, unknown>
   /** What each app role is granted. Checked against the database. */
   grants: { opspilot_api: Grant[]; opspilot_worker: Grant[] }
+  /** The columns each app role may update. Checked against the database. */
+  updatable: { opspilot_api: string[]; opspilot_worker: string[] }
+  /** Columns that a role with `select` must still not read. */
+  hidden?: { opspilot_api?: string[]; opspilot_worker?: string[] }
+  /** The row an app role inserts, if it may set fewer columns than `row` does. */
+  appRow?(organizationId: string, ids: Record<string, string>): Record<string, unknown>
 }
 
 export function randomName(): string {
@@ -31,6 +37,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ name: randomName() }),
     bulkChange: () => ({ name: randomName() }),
     grants: { opspilot_api: ['select', 'update'], opspilot_worker: ['select'] },
+    updatable: { opspilot_api: ['name'], opspilot_worker: [] },
   },
   organization_members: {
     tenantColumn: 'organization_id',
@@ -39,6 +46,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ role: 'admin' }),
     bulkChange: () => ({ role: 'admin' }),
     grants: { opspilot_api: ['select', 'update', 'delete'], opspilot_worker: [] },
+    updatable: { opspilot_api: ['role'], opspilot_worker: [] },
   },
   invites: {
     tenantColumn: 'organization_id',
@@ -53,6 +61,8 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ replaced_at: new Date() }),
     bulkChange: () => ({ replaced_at: new Date() }),
     grants: { opspilot_api: ['select', 'insert', 'update'], opspilot_worker: [] },
+    updatable: { opspilot_api: ['replaced_at'], opspilot_worker: [] },
+    hidden: { opspilot_api: ['token_hash'] },
   },
   services: {
     tenantColumn: 'organization_id',
@@ -61,6 +71,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ name: randomName() }),
     bulkChange: () => ({ updated_at: new Date(0) }),
     grants: { opspilot_api: ['select', 'insert', 'update'], opspilot_worker: ['select'] },
+    updatable: { opspilot_api: ['name', 'updated_at'], opspilot_worker: [] },
   },
   service_environments: {
     tenantColumn: 'organization_id',
@@ -69,6 +80,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ name: randomName() }),
     bulkChange: () => ({ name: randomName() }),
     grants: { opspilot_api: ['select', 'insert'], opspilot_worker: ['select'] },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   integration_credentials: {
     tenantColumn: 'organization_id',
@@ -84,6 +96,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ revoked_at: new Date() }),
     bulkChange: () => ({ revoked_at: new Date() }),
     grants: { opspilot_api: [], opspilot_worker: [] },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   application_logs: {
     tenantColumn: 'organization_id',
@@ -99,6 +112,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ message: randomName() }),
     bulkChange: () => ({ message: randomName() }),
     grants: { opspilot_api: ['insert'], opspilot_worker: ['select'] },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   metric_samples: {
     tenantColumn: 'organization_id',
@@ -115,6 +129,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ name: randomName() }),
     bulkChange: () => ({ name: randomName() }),
     grants: { opspilot_api: ['insert'], opspilot_worker: ['select'] },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   incidents: {
     tenantColumn: 'organization_id',
@@ -131,6 +146,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ title: randomName() }),
     bulkChange: () => ({ title: randomName() }),
     grants: { opspilot_api: [], opspilot_worker: ['select'] },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   investigations: {
     tenantColumn: 'organization_id',
@@ -139,6 +155,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ status: 'failed', error_code: randomName(), started_at: new Date(), finished_at: new Date() }),
     bulkChange: () => ({ status: 'failed' }),
     grants: { opspilot_api: [], opspilot_worker: ['select', 'update'] },
+    updatable: { opspilot_api: [], opspilot_worker: ['status', 'error_code', 'started_at', 'finished_at'] },
   },
   investigation_evidence: {
     tenantColumn: 'organization_id',
@@ -156,6 +173,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ summary: randomName() }),
     bulkChange: () => ({ summary: randomName() }),
     grants: { opspilot_api: [], opspilot_worker: ['select', 'insert'] },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   investigation_hypotheses: {
     tenantColumn: 'organization_id',
@@ -170,6 +188,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ statement: randomName() }),
     bulkChange: () => ({ statement: randomName() }),
     grants: { opspilot_api: [], opspilot_worker: ['select', 'insert'] },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   hypothesis_evidence: {
     tenantColumn: 'organization_id',
@@ -184,6 +203,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ relation: 'contradicts' }),
     bulkChange: () => ({ relation: 'contradicts' }),
     grants: { opspilot_api: [], opspilot_worker: ['select', 'insert'] },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   investigation_reports: {
     tenantColumn: 'organization_id',
@@ -197,6 +217,7 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ content: { changed: true } }),
     bulkChange: () => ({ content: { changed: true } }),
     grants: { opspilot_api: [], opspilot_worker: ['select', 'insert'] },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   jobs: {
     tenantColumn: 'organization_id',
@@ -210,5 +231,23 @@ export const fixtures: Record<string, Fixture> = {
     change: () => ({ status: 'failed', finished_at: new Date() }),
     bulkChange: () => ({ finished_at: new Date() }),
     grants: { opspilot_api: [], opspilot_worker: ['select', 'update'] },
+    updatable: { opspilot_api: [], opspilot_worker: ['status', 'finished_at'] },
+  },
+  audit_events: {
+    tenantColumn: 'organization_id',
+    parents: ['incidents'],
+    row: (organizationId, ids) => ({
+      organization_id: organizationId,
+      actor_type: 'user',
+      actor_id: ids.user,
+      action: 'incident.updated',
+      target_id: ids.incidents,
+      incident_id: ids.incidents,
+      details: { fields: ['severity'] },
+    }),
+    change: () => ({ details: {} }),
+    bulkChange: () => ({ details: {} }),
+    grants: { opspilot_api: ['select', 'insert'], opspilot_worker: ['insert'] },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
   },
 }

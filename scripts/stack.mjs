@@ -7,6 +7,7 @@ const ROOT = join(import.meta.dirname, '..')
 const LOGGING_SERVICES = ['api', 'ai-engine', 'postgres']
 // Children first, which is the order to delete in.
 const TABLES = [
+  'audit_events',
   'identity.password_resets',
   'invites',
   'organization_members',
@@ -124,9 +125,12 @@ export async function countRows(organizationId, options) {
   return JSON.parse(await sql(`select json_build_object(${counts.join(', ')})`, options))
 }
 
-/** What `countRows` gives for an organization with rows in no other tables than these. */
+/**
+ * What `countRows` gives for an organization with rows in no other tables than these. Without a number for the audit
+ * log, it has one entry: the creation of the organization.
+ */
 export function onlyRows(counts) {
-  return { ...Object.fromEntries(ALL_TABLES.map((table) => [table, 0])), organizations: 1, ...counts }
+  return { ...Object.fromEntries(ALL_TABLES.map((table) => [table, 0])), organizations: 1, audit_events: 1, ...counts }
 }
 
 /**

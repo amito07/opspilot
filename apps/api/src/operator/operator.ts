@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { OPERATOR, recordAudit } from '../audit/audit.js'
 import { createKey } from '../credentials/credential-key.js'
 import type { TenantDatabase } from '../database/tenant-database.js'
 
@@ -9,7 +10,10 @@ export type Capability = (typeof CAPABILITIES)[number]
 export async function createOrganization(tenants: TenantDatabase, name: string): Promise<string> {
   // Chosen here, because row-level security needs it before the row exists.
   const id = randomUUID()
-  await tenants.run(id, (trx) => trx.insertInto('organizations').values({ id, name }).execute())
+  await tenants.run(id, async (trx) => {
+    await trx.insertInto('organizations').values({ id, name }).execute()
+    await recordAudit(trx, { organizationId: id, actor: OPERATOR, action: 'organization.created', targetId: id })
+  })
   return id
 }
 
@@ -35,22 +39,25 @@ export async function createCredential(
       .executeTakeFirst()
     if (!organization) throw new Error('No organization has that ID')
 
-    await trx
+    // Nothing is returned for one that exists already.
+    const newService = await trx
       .insertInto('services')
       .values({ organization_id: organizationId, name: service })
       .onConflict((conflict) => conflict.columns(['organization_id', 'name']).doNothing())
-      .execute()
+      .returning('id')
+      .executeTakeFirst()
     const { id: serviceId } = await trx
       .selectFrom('services')
       .select('id')
       .where('name', '=', service)
       .executeTakeFirstOrThrow()
 
-    await trx
+    const newEnvironment = await trx
       .insertInto('service_environments')
       .values({ organization_id: organizationId, service_id: serviceId, name: environment })
       .onConflict((conflict) => conflict.columns(['organization_id', 'service_id', 'name']).doNothing())
-      .execute()
+      .returning('id')
+      .executeTakeFirst()
     const { id: environmentId } = await trx
       .selectFrom('service_environments')
       .select('id')
@@ -58,7 +65,25 @@ export async function createCredential(
       .where('name', '=', environment)
       .executeTakeFirstOrThrow()
 
-    await trx
+    if (newService) {
+      await recordAudit(trx, {
+        organizationId,
+        actor: OPERATOR,
+        action: 'service.created',
+        targetId: serviceId,
+        details: { name: service, environments: [environment] },
+      })
+    } else if (newEnvironment) {
+      await recordAudit(trx, {
+        organizationId,
+        actor: OPERATOR,
+        action: 'environment.created',
+        targetId: environmentId,
+        details: { serviceId, name: environment },
+      })
+    }
+
+    const { id: credentialId } = await trx
       .insertInto('integration_credentials')
       .values({
         organization_id: organizationId,
@@ -69,7 +94,15 @@ export async function createCredential(
         capabilities,
         expires_at: expiresAt,
       })
-      .execute()
+      .returning('id')
+      .executeTakeFirstOrThrow()
+    await recordAudit(trx, {
+      organizationId,
+      actor: OPERATOR,
+      action: 'credential.created',
+      targetId: credentialId,
+      details: { serviceId, environmentId, capabilities, expiresAt: expiresAt ?? null },
+    })
   })
   return key
 }

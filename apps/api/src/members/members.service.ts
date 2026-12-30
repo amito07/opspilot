@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
 import { sql, type Transaction } from 'kysely'
+import { recordAudit } from '../audit/audit.js'
 import { forbidden } from '../auth/access.guard.js'
 import type { Role } from '../auth/session.js'
 import type { Database } from '../database/schema.js'
@@ -21,7 +22,19 @@ export class MembersService {
   async renameOrganization(organizationId: string, callerId: string, name: string): Promise<void> {
     await this.tenants.run(organizationId, async (trx) => {
       await lockForAdmin(trx, organizationId, callerId)
-      await trx.updateTable('organizations').set({ name }).where('id', '=', organizationId).execute()
+      const { numUpdatedRows } = await trx
+        .updateTable('organizations')
+        .set({ name })
+        .where('id', '=', organizationId)
+        .where('name', '<>', name)
+        .executeTakeFirstOrThrow()
+      if (numUpdatedRows === 0n) return
+      await recordAudit(trx, {
+        organizationId,
+        actor: { type: 'user', id: callerId },
+        action: 'organization.renamed',
+        targetId: organizationId,
+      })
     })
   }
 
@@ -31,16 +44,33 @@ export class MembersService {
 
   async changeRole(organizationId: string, callerId: string, memberId: string, role: Role): Promise<Member> {
     return this.tenants.run(organizationId, async (trx) => {
-      const changedId = findMember(await lockForAdmin(trx, organizationId, callerId), memberId, role)
-      await trx.updateTable('organization_members').set({ role }).where('id', '=', changedId).execute()
-      return (await listMembers(trx)).find(({ id }) => id === changedId)!
+      const id = findMember(await lockForAdmin(trx, organizationId, callerId), memberId, role)
+      const member = await readMember(trx, id)
+      if (member.role === role) return member
+      await trx.updateTable('organization_members').set({ role }).where('id', '=', id).execute()
+      await recordAudit(trx, {
+        organizationId,
+        actor: { type: 'user', id: callerId },
+        action: 'member.role_changed',
+        targetId: id,
+        details: { from: member.role, to: role, email: member.email },
+      })
+      return { ...member, role }
     })
   }
 
   async remove(organizationId: string, callerId: string, memberId: string): Promise<void> {
     await this.tenants.run(organizationId, async (trx) => {
-      const removedId = findMember(await lockForAdmin(trx, organizationId, callerId), memberId, null)
-      await trx.deleteFrom('organization_members').where('id', '=', removedId).execute()
+      const id = findMember(await lockForAdmin(trx, organizationId, callerId), memberId, null)
+      const { role, email } = await readMember(trx, id)
+      await trx.deleteFrom('organization_members').where('id', '=', id).execute()
+      await recordAudit(trx, {
+        organizationId,
+        actor: { type: 'user', id: callerId },
+        action: 'member.removed',
+        targetId: id,
+        details: { role, email },
+      })
     })
   }
 }
@@ -49,6 +79,11 @@ async function listMembers(trx: Transaction<Database>): Promise<Member[]> {
   const { rows } = await sql<Member>`
     select id, email, name, role, created_at as "createdAt" from app.list_members()`.execute(trx)
   return rows
+}
+
+/** A member that `findMember` found. */
+async function readMember(trx: Transaction<Database>, memberId: string): Promise<Member> {
+  return (await listMembers(trx)).find(({ id }) => id === memberId)!
 }
 
 interface CurrentMember {

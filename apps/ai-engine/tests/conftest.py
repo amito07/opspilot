@@ -190,6 +190,7 @@ def telemetry(orgs) -> Iterator[Telemetry]:
         elsewhere = [other_environment, add_place(admin, orgs.a), add_place(admin, orgs.b)]
         yield Telemetry(admin, place, elsewhere)
         for table in (
+            "audit_events",
             "investigation_reports",
             "hypothesis_evidence",
             "investigation_hypotheses",

@@ -1,6 +1,7 @@
 import { Inject, Injectable, NotFoundException } from '@nestjs/common'
 import { sql } from 'kysely'
 import type { Pool } from 'pg'
+import { recordAudit } from '../audit/audit.js'
 import { hashPassword, readPassword } from '../auth/password.js'
 import { createToken, hashToken } from '../auth/token.js'
 import { PG_POOL } from '../database/database.module.js'
@@ -37,16 +38,29 @@ export class PasswordResetsService {
   /** The token cannot be read again. */
   async issue(organizationId: string, memberId: string, issuedBy: string): Promise<{ token: string; expiresAt: Date }> {
     const { token, hash } = createToken()
-    const { rows } = await this.tenants.run(organizationId, (trx) =>
-      sql<{ result: string; expiresAt: Date }>`
+    return this.tenants.run(organizationId, async (trx) => {
+      const { rows } = await sql<{ result: string; expiresAt: Date }>`
         select result, expires_at as "expiresAt"
-        from app.issue_password_reset(${memberId}, ${issuedBy}, ${hash})`.execute(trx),
-    )
-    const { result, expiresAt } = rows[0]!
-    if (result === 'not_found') throw new NotFoundException()
-    if (result === 'operator_reset_required') throw OPERATOR_REQUIRED
-    if (result !== 'ok') throw new Error('Unknown result of a password reset')
-    return { token, expiresAt }
+        from app.issue_password_reset(${memberId}, ${issuedBy}, ${hash})`.execute(trx)
+      const { result, expiresAt } = rows[0]!
+      if (result === 'not_found') throw new NotFoundException()
+      if (result === 'operator_reset_required') throw OPERATOR_REQUIRED
+      if (result !== 'ok') throw new Error('Unknown result of a password reset')
+
+      const members = await sql<{ id: string; email: string }>`
+        select id, email from app.list_members() where id = ${memberId}`.execute(trx)
+      const member = members.rows[0]
+      // Removed since the statement above. The link is rolled back, because it could not work.
+      if (!member) throw new NotFoundException()
+      await recordAudit(trx, {
+        organizationId,
+        actor: { type: 'user', id: issuedBy },
+        action: 'password_reset.created',
+        targetId: member.id,
+        details: { email: member.email },
+      })
+      return { token, expiresAt }
+    })
   }
 
   /** The link comes before the body, so that one that does not work always gets the same answer. */

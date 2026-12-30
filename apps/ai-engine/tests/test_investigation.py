@@ -57,6 +57,21 @@ def answer_with(*hypotheses: dict[str, object], **changes: object) -> str:
     )
 
 
+def audit_entries(telemetry, investigation_id: UUID) -> list[tuple[object, ...]]:
+    """The entries of the incident, and whether each names the investigation as its target."""
+    return telemetry.admin.execute(
+        "select a.actor_type, a.actor_id, a.action, a.target_id = v.id, a.details "
+        "from investigations v join audit_events a "
+        "on a.organization_id = v.organization_id and a.incident_id = v.incident_id "
+        "where v.id = %s order by a.id",
+        [investigation_id],
+    ).fetchall()
+
+
+def finished(**details: str) -> tuple[object, ...]:
+    return ("system", None, "investigation.finished", True, details)
+
+
 async def claim(worker: psycopg.AsyncConnection) -> None:
     await worker.execute("select from app.claim_job()")
 
@@ -370,3 +385,33 @@ async def test_a_failure_never_replaces_a_saved_result(worker, telemetry):
     outcome = await fail_investigation(worker, organization_id, investigation_id, "internal_error")
     assert outcome == ("completed", None)
     assert telemetry.status(investigation_id) == ("completed", None, "succeeded")
+
+
+async def test_records_the_end_of_an_investigation_once(worker, telemetry):
+    telemetry.log("pool empty")
+    investigation_id = telemetry.start_investigation()
+    await claim(worker)
+    organization_id = telemetry.place.organization_id
+    await investigate(worker, organization_id, investigation_id, FakeProvider())
+    assert audit_entries(telemetry, investigation_id) == [finished(status="completed")]
+    # Too late to change the result, so there is nothing to record.
+    await fail_investigation(worker, organization_id, investigation_id, "internal_error")
+    assert audit_entries(telemetry, investigation_id) == [finished(status="completed")]
+
+
+async def test_records_a_failure_once(worker, telemetry):
+    investigation_id = telemetry.start_investigation()
+    await claim(worker)
+    organization_id = telemetry.place.organization_id
+    for _ in range(2):
+        await fail_investigation(worker, organization_id, investigation_id, "timeout")
+        assert audit_entries(telemetry, investigation_id) == [
+            finished(status="failed", errorCode="timeout")
+        ]
+
+
+async def test_records_nothing_when_the_result_is_not_saved(worker, telemetry):
+    investigation_id = telemetry.start_investigation()  # never claimed
+    with pytest.raises(RuntimeError, match="job is not running"):
+        await investigate(worker, telemetry.place.organization_id, investigation_id, FakeProvider())
+    assert audit_entries(telemetry, investigation_id) == []

@@ -101,7 +101,8 @@ async function main(toRemove) {
   check('a malformed body is refused', brokenAnswer.status === 400 && brokenAnswer.json?.error?.code === 'invalid_body')
 
   const one = { integration_credentials: 1, service_environments: 1, services: 1 }
-  const expected = onlyRows({ metric_samples: 1, application_logs: messages.length, ...one })
+  // The audit log has the organization, the service with its environment, and the credential.
+  const expected = onlyRows({ metric_samples: 1, application_logs: messages.length, ...one, audit_events: 3 })
   check('the sending organization has exactly the expected rows', isDeepStrictEqual(await countRows(sender), expected))
   check('the other new organization has no rows', isDeepStrictEqual(await countRows(bystander), onlyRows()))
   const owners = await sql(
