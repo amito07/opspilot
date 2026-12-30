@@ -45,9 +45,13 @@ export function redactUrls(text: string): string {
     .replace(ANY_QUERY, '')
 }
 
+/** "user:pa/ss@host": what looks like a port is the start of a password that contains a slash. */
+export function startsPassword(authority: string): boolean {
+  return !authority.startsWith('[') && /:\d{0,5}[^\d\s)\]}>'`,;.:]/.test(authority)
+}
+
 function redactUrl(url: string, scheme: string, authority: string, path: string): string {
-  // "user:pa/ss@host": what looks like a port is the start of a password that contains a slash.
-  if (!authority.includes('@') && !authority.startsWith('[') && /:\d{0,5}[^\d\s)\]}>'`,;.:]/.test(authority)) {
+  if (!authority.includes('@') && startsPassword(authority)) {
     const end = url.lastIndexOf('@')
     if (end > 0) return redactUrls(scheme + url.slice(end + 1))
   }

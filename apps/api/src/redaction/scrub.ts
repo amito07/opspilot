@@ -68,7 +68,7 @@ const WRITTEN_STEPS = [
   redactKnownTokens,
   // Not with the links above, or it would cut a JWT or a known token into pieces and leave some of them.
   redactLinkTokens,
-  redactEmails,
+  redactWrittenEmails,
   redactCardNumbers,
   redactSqlValues,
 ]
@@ -117,4 +117,11 @@ const EMAIL =
 
 function redactEmails(text: string): string {
   return text.replace(EMAIL, '[redacted:email]')
+}
+
+// The ID of a chat in a link to a Teams message. "tacv2" and "v2" are cut before the digit.
+const TEAMS_CHAT = /(?:@|%40|\\u0040)thread\.(?:tacv|skype)$/i
+
+function redactWrittenEmails(text: string): string {
+  return text.replace(EMAIL, (email) => (TEAMS_CHAT.test(email) ? email : '[redacted:email]'))
 }

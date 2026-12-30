@@ -21,7 +21,9 @@ test.each([
   'https://localhost:3000/@acme/app?tab=logs',
   'https://acme.slack.com/archives/C024BE7LD/p1735552920123456',
   'https://logs.example.com/export/20261230T104200Z?until=20261230T114200Z',
-  'https://host/a?status_code=500&error-code=E17&country_code=DE&my[error_code]=5',
+  'https://host/a?status_code=500&error-code=E17&country_code=DE&my[error_code]=5&statusCode=500&error.code=5',
+  'https://teams.microsoft.com/l/message/19:9be3a1f0c4d24e5f8a7b6c5d4e3f2a1b@thread.tacv2/1735552920123?groupId=1',
+  'https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc%40thread.v2/0 and /l/chat/19%3Aabc%40thread.skype/0',
   "psql -c 'SELECT * FROM `orders`' on the replica took 5s. Ada watches it.",
   `psql -c 'SELECT * FROM "Orders"' on the replica took 5s. Ada watches it.`,
   "SELECT * FROM orders was slow, 'cause the index is gone. Ada adds it today.",
@@ -35,8 +37,8 @@ test.each([
 
 test.each([
   ['https://bob:hunter2@host/a?b=1#c', 'https://host/a?b=1#c'],
-  ['https://bob:pa/hunter2@host/a', 'https://host/a'],
-  ['https://bob:pa?hunter2@host/a', 'https://host/a'],
+  ['https://bob:pa/hunter2@host/a', 'https://[redacted:credentials]@host/a'],
+  ['https://bob:pa?hunter2@host/a', 'https://[redacted:credentials]@host/a'],
   ['https://bob:12?hunter2@host/a', 'https://[redacted:credentials]@host/a'],
   [String.raw`https:\/\/bob:hunter2@host\/a`, String.raw`https:\/\/host\/a`],
   ['https://a.example/login?next=https://bob:hunter2@host/b', 'https://a.example/login?next=https://host/b'],
@@ -51,12 +53,26 @@ test.each([
   ['https://host/a?next=https%253A%252F%252Fbob%253Ahunter2%2540host', 'https://host/a?next=https%253A%252F%252Fhost'],
   [
     'https://a.example/x?next=https%3A%2F%2Fbob%3Ahun%2Fter2%40host%2Fb',
-    'https://a.example/x?next=https%3A%2F%2Fhost%2Fb',
+    'https://a.example/x?next=https%3A%2F%2F[redacted:credentials]@host%2Fb',
   ],
   // Not certain to be a password, so the link must not seem to lead somewhere else.
   ['https://host:8080?to=team@acme.example', 'https://[redacted:credentials]@acme.example'],
   ['https://host:8080#x@y', 'https://[redacted:credentials]@y'],
   ['http://localhost:${PORT}/users?email=ada@b.example', 'http://[redacted:credentials]@b.example'],
+  ['https://host:$PORT/@acme/x', 'https://[redacted:credentials]@acme/x'],
+  [
+    'https://a.example/login?next=https://bob%3Ahunter2%40host/b',
+    'https://a.example/login?next=https://[redacted:credentials]@host/b',
+  ],
+  // An encoded separator belongs to the password. Only one at the level of the link itself ends the host.
+  ['curl https://elastic:%23hunter2@10.0.0.5:9200/_cat/indices', 'curl https://10.0.0.5:9200/_cat/indices'],
+  ['https://bob:%3Fhunter2@host/a', 'https://host/a'],
+  ['https://bob:%2Fhunter2@host/a', 'https://host/a'],
+  ['https://bob:12%2Fhunter2@host/a', 'https://host/a'],
+  ['https://bob:%24ecret%23x@host/a', 'https://host/a'],
+  ['https://ACME%2Fbob:hunter2@host/a', 'https://host/a'],
+  ['https://a.example/?u=https%3A%2F%2Fbob%3A%2523hunter2%40host', 'https://a.example/?u=https%3A%2F%2Fhost'],
+  ["https://a.example/?u=https%3A%2F%2Fbob%3Ahun'ter2%40host", 'https://a.example/?u=https%3A%2F%2Fhost'],
   // The whole address of a webhook is a secret, whatever its parts look like.
   [`${WEBHOOK}${MIXED}`, 'https://hooks.slack.com/services/[redacted:token]'],
   [`hooks.slack.com/services/T000/B000/${MIXED}.`, 'hooks.slack.com/services/[redacted:token].'],
@@ -67,6 +83,12 @@ test.each([
   ['https://discord.com/api/webhooks/1234/Ab-Cd_Ef', 'https://discord.com/api/webhooks/[redacted:token]'],
   ['https://discordapp.com/api/webhooks/1234/Ab-Cd_Ef', 'https://discordapp.com/api/webhooks/[redacted:token]'],
   ['(https://hooks.zapier.com/hooks/catch/123456/abcd12f/)', '(https://hooks.zapier.com/hooks/catch/[redacted:token])'],
+  ['https://hooks.zapier.com/hooks/standard/123/abcd', 'https://hooks.zapier.com/hooks/standard/[redacted:token]'],
+  ['https://hooks.slack-gov.com/services/T0/B0/abcd', 'https://hooks.slack-gov.com/services/[redacted:token]'],
+  [
+    `https://outlook.office.com/webhook/0193f0c2@x/IncomingWebhook/${HASH}/1`,
+    'https://outlook.office.com/webhook/[redacted:token]',
+  ],
   ['https://host/a?card=4111%201111%201111%201111&b=1', 'https://host/a?card=[redacted:card]&b=1'],
   ['https://host/a?card=4111+1111+1111+1111', 'https://host/a?card=[redacted:card]'],
   ['https://host/a?card=4111%2D1111%2D1111%2D1111', 'https://host/a?card=[redacted:card]'],
@@ -83,7 +105,8 @@ test.each([
   ...['sig', 'signature', 'code', 'key', 'auth', 'ticket', 'CODE', 'X-Amz-Signature', 'x_signature'],
   ...['X-Amz-Credential', 'X-Amz-Security-Token', 'auth_code', 'authorization_code'],
   ...['verification_code', 'reset-code', 'oauth_verifier', 'sid', 'session', 'hmac', 'sign', 'pw', 'user[code]'],
-  ...['code[]', 'user%5Bcode%5D', 'token', 'access_token', 'password'],
+  ...['authCode', 'resetCode', 'connect.sid', 'x_hmac', 'code[]', 'user%5Bcode%5D'],
+  ...['token', 'access_token', 'password'],
 ])('removes the value of the parameter %s', (name) => {
   const removed = `${name}=[redacted:secret]`
   for (const place of ['https://host/a?b=1&', 'https://host/a#', '/reset?', 'reset?', 'see &amp;']) {
@@ -91,6 +114,26 @@ test.each([
   }
   // What ends the sentence and not the link stays.
   expect(scrubWritten(`(https://host/a?${name === 'token' ? 'sig' : name}=ab12).`)).toContain('=[redacted:secret]')
+})
+
+test('removes any encoded password and keeps the host', () => {
+  const characters = 'abcdefgXYZ0123456789!#$%&*+-/=?@^_:;,.~ \'"()[]{}<>|'
+  let seed = 7
+  const next = () => (seed = (seed * 48_271) % 2_147_483_647)
+  for (const host of ['10.0.0.5:9200', 'elasticsearch:9200', 'host.example']) {
+    for (let count = 0; count < 1000; count++) {
+      const password = Array.from({ length: 14 }, () => characters[next() % characters.length]).join('')
+      const link = (user: string) => `https://${user}${host}/a`
+      let text = link(`bob:${encodeURIComponent(password)}@`)
+      let expected = link('')
+      // The link itself, then inside another one, then inside that one.
+      for (let depth = 0; depth < 3; depth++) {
+        expect(scrubWritten(text), text).toBe(expected)
+        text = `https://a.example/?u=${encodeURIComponent(text)}`
+        expected = `https://a.example/?u=${encodeURIComponent(expected)}`
+      }
+    }
+  }
 })
 
 test('keeps the end of the sentence after a removed parameter', () =>
