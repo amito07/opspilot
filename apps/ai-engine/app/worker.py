@@ -32,7 +32,7 @@ class Worker:
     def __init__(
         self,
         settings: Settings,
-        provider: LlmProvider | None,
+        provider: LlmProvider,
         *,
         investigation_seconds: float = 8 * 60,
         # For connecting, claiming a job and saving a failure. Longer than the limits of the server

@@ -39,8 +39,8 @@ def provider_for(**env: str):
 
 async def ask_fake(items: list[Evidence], title: str = "Checkout is slow") -> ModelAnswer:
     provider = provider_for(LLM_PROVIDER="fake", APP_MODE="development")
-    assert provider
     assert provider.is_test
+    assert provider.model is None
     return ModelAnswer.model_validate_json(
         await provider.analyze(*build_prompt(title, SCOPE, items))
     )

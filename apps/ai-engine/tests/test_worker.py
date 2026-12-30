@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from app import main as main_module
 from app import worker as worker_module
 from app.config import Settings, load_settings
-from app.llm import FakeProvider, LlmProvider
+from app.llm import FakeProvider, LlmFailed, LlmProvider
 from app.worker import Worker
 
 pytestmark = pytest.mark.anyio
@@ -34,7 +34,7 @@ def settings_for(url: str = WORKER_URL) -> Settings:
     return load_settings({"DATABASE_URL": url, **FAKE_MODEL})
 
 
-def worker_for(provider: LlmProvider | None, url: str = WORKER_URL, **limits: float) -> Worker:
+def worker_for(provider: LlmProvider, url: str = WORKER_URL, **limits: float) -> Worker:
     return Worker(
         settings_for(url), provider, **{"idle_seconds": 0.05, "error_seconds": 0.05, **limits}
     )
@@ -136,13 +136,13 @@ async def test_marks_a_failed_investigation_and_takes_the_next_job(telemetry, er
         await wait_for_status(telemetry, second, *COMPLETED)
 
 
-async def test_fails_every_job_when_no_model_is_configured(telemetry):
-    investigations = [telemetry.start_investigation() for _ in range(2)]
-    async with running(worker_for(None)):
-        for investigation_id in investigations:
-            await wait_for_status(
-                telemetry, investigation_id, "failed", "llm_not_configured", "failed"
-            )
+async def test_names_the_failure_of_the_model_and_takes_the_next_job(telemetry):
+    telemetry.log("pool empty")
+    first = telemetry.start_investigation()
+    second = telemetry.start_investigation()
+    async with running(worker_for(FailingProvider(LlmFailed("llm_unavailable")))):
+        await wait_for_status(telemetry, first, "failed", "llm_unavailable", "failed")
+        await wait_for_status(telemetry, second, *COMPLETED)
 
 
 async def test_gives_up_after_the_time_limit(telemetry):

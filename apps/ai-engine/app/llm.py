@@ -41,11 +41,20 @@ give no hypotheses.
 """
 
 
+class LlmFailed(Exception):
+    """The model gave no usable answer. The code is stored and shown, so it never holds content."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 class LlmProvider(Protocol):
     is_test: bool
+    model: str | None  # None when no model is asked
 
     async def analyze(self, instructions: str, data: str) -> str:
-        """Return the model's answer as JSON text, not checked yet."""
+        """Return the model's answer as JSON text, not checked yet. Raise LlmFailed without one."""
         ...
 
 
@@ -118,6 +127,7 @@ class FakeProvider:
     """Answers without a model, using only the labels and sources of the evidence."""
 
     is_test = True
+    model: str | None = None
 
     async def analyze(self, instructions: str, data: str) -> str:
         evidence = json.loads(data)["evidence"]
@@ -140,6 +150,10 @@ class FakeProvider:
         ).model_dump_json()
 
 
-def create_provider(settings: Settings) -> LlmProvider | None:
-    """Return None when no model is configured. Ollama is not supported yet."""
-    return FakeProvider() if settings.llm_provider == "fake" else None
+def create_provider(settings: Settings) -> LlmProvider:
+    if settings.llm_provider == "fake":
+        return FakeProvider()
+    # Imported here, so that this file does not depend on LangChain.
+    from app.ollama import OllamaProvider
+
+    return OllamaProvider(settings.ollama_base_url, settings.ollama_model)

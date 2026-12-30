@@ -14,7 +14,7 @@ from app.evidence import (
     describe_period,
     has_baseline,
 )
-from app.llm import LlmProvider, ModelAnswer, ModelHypothesis, build_prompt
+from app.llm import LlmFailed, LlmProvider, ModelAnswer, ModelHypothesis, build_prompt
 from app.tenant import tenant_transaction
 
 REPORT_SCHEMA_VERSION = 1
@@ -52,14 +52,12 @@ async def investigate(
     connection: AsyncConnection[Any],
     organization_id: UUID,
     investigation_id: UUID,
-    provider: LlmProvider | None,
+    provider: LlmProvider,
 ) -> str:
     """Run a queued investigation whose job is claimed, save the result and return its status.
 
     After an error nothing of the result is saved, and `fail_investigation` should follow.
     """
-    if provider is None:
-        raise InvestigationFailed("llm_not_configured")
     async with tenant_transaction(connection, organization_id):
         findings = await _start(connection, organization_id, investigation_id)
 
@@ -67,7 +65,11 @@ async def investigate(
     answer = _WITHOUT_EVIDENCE
     if findings.evidence:
         prompt = build_prompt(findings.title, findings.scope, findings.evidence)
-        answer = _check_answer(await provider.analyze(*prompt), findings.evidence)
+        try:
+            text = await provider.analyze(*prompt)
+        except LlmFailed as failure:
+            raise InvestigationFailed(failure.code) from None
+        answer = _check_answer(text, findings.evidence)
 
     status = "completed" if answer.hypotheses else "inconclusive"
     report = _build_report(findings, answer, provider.is_test)

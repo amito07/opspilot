@@ -7,7 +7,7 @@ from conftest import BEFORE
 from psycopg.pq import TransactionStatus
 
 from app.investigation import InvestigationFailed, fail_investigation, investigate
-from app.llm import FakeProvider
+from app.llm import FakeProvider, LlmFailed
 
 pytestmark = pytest.mark.anyio
 
@@ -276,15 +276,21 @@ async def test_refuses_an_invalid_answer(worker, telemetry, answer):
     assert_nothing_saved(telemetry, investigation_id)
 
 
-async def test_fails_when_no_model_is_configured(worker, telemetry):
-    investigation_id = telemetry.start_investigation()  # without any telemetry
+async def test_fails_with_the_code_of_the_model(worker, telemetry):
+    telemetry.log("pool empty")
+    investigation_id = telemetry.start_investigation()
     await claim(worker)
     organization_id = telemetry.place.organization_id
+
+    class UnavailableProvider(FakeProvider):
+        async def analyze(self, instructions: str, data: str) -> str:
+            raise LlmFailed("llm_unavailable")
+
     with pytest.raises(InvestigationFailed) as error:
-        await investigate(worker, organization_id, investigation_id, None)
-    assert error.value.code == "llm_not_configured"
+        await investigate(worker, organization_id, investigation_id, UnavailableProvider())
+    assert error.value.code == "llm_unavailable"
     await fail_investigation(worker, organization_id, investigation_id, error.value.code)
-    assert telemetry.status(investigation_id) == ("failed", "llm_not_configured", "failed")
+    assert telemetry.status(investigation_id) == ("failed", "llm_unavailable", "failed")
     assert_nothing_saved(telemetry, investigation_id)
 
 
