@@ -63,6 +63,7 @@ async def investigate(
 
     # No transaction is open here, because a model can take minutes.
     answer = _WITHOUT_EVIDENCE
+    model = None  # the one that wrote the report
     if findings.evidence:
         prompt = build_prompt(findings.title, findings.scope, findings.evidence)
         try:
@@ -70,9 +71,10 @@ async def investigate(
         except LlmFailed as failure:
             raise InvestigationFailed(failure.code) from None
         answer = _check_answer(text, findings.evidence)
+        model = provider.model
 
     status = "completed" if answer.hypotheses else "inconclusive"
-    report = _build_report(findings, answer, provider.is_test)
+    report = _build_report(findings, answer, provider.is_test, model)
     async with tenant_transaction(connection, organization_id):
         # First, so that nothing is saved for an investigation that has ended in the meantime.
         await _finish(connection, organization_id, investigation_id, status)
@@ -158,10 +160,13 @@ def _check_answer(text: str, evidence: list[Evidence]) -> ModelAnswer:
     return answer
 
 
-def _build_report(findings: _Findings, answer: ModelAnswer, is_test: bool) -> dict[str, object]:
+def _build_report(
+    findings: _Findings, answer: ModelAnswer, is_test: bool, model: str | None
+) -> dict[str, object]:
     """Return what apps/api/src/incidents/report.ts reads."""
     return {
         "testOutput": is_test,
+        "model": model,
         "summary": answer.summary,
         "window": describe_period(findings.scope.start, findings.scope.end),
         "observations": [

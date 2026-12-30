@@ -25,6 +25,7 @@ RESULT_TABLES = (
 
 class StubProvider:
     is_test = False
+    model = "qwen3.5:4b"
 
     def __init__(self, answer: str) -> None:
         self.answer = answer
@@ -120,6 +121,7 @@ async def test_saves_evidence_hypotheses_links_and_report(worker, telemetry):
     ]
     assert report_of(telemetry, investigation_id) == {
         "testOutput": False,
+        "model": "qwen3.5:4b",
         "summary": "The pool ran empty",
         "window": WINDOW,
         "observations": [
@@ -151,6 +153,7 @@ async def test_is_inconclusive_without_telemetry(worker, telemetry):
     assert telemetry.saved("investigation_hypotheses", "id", investigation_id) == []
     assert report_of(telemetry, investigation_id) == {
         "testOutput": False,
+        "model": None,  # it was never asked
         "summary": "No warnings, errors or metrics were found in the window.",
         "window": WINDOW,
         "observations": [],
@@ -233,7 +236,8 @@ async def test_labels_the_report_of_the_fake_model(worker, telemetry, has_teleme
     investigation_id = telemetry.start_investigation()
     await claim(worker)
     await investigate(worker, telemetry.place.organization_id, investigation_id, FakeProvider())
-    assert report_of(telemetry, investigation_id)["testOutput"] is True
+    report = report_of(telemetry, investigation_id)
+    assert (report["testOutput"], report["model"]) == (True, None)
 
 
 UNKNOWN_CITATION = answer_with(hypothesis(supports=["E1", "E99"]))

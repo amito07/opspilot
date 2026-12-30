@@ -38,6 +38,8 @@ interface Evidence {
 /** What `formatReport` prints of a report's content. */
 interface Content {
   testOutput: boolean
+  /** The model that wrote the report. Null when none was asked, and missing in reports from before Phase 11. */
+  model?: string | null
   summary: string
   nextSteps: string[]
   dataGaps: string[]
@@ -52,7 +54,14 @@ const UNFINISHED = new Map([
 ])
 
 const FAILURES = new Map([
+  // Only from before Phase 11.
   ['llm_not_configured', 'The investigation failed because no AI model is configured.'],
+  [
+    'llm_unavailable',
+    'The investigation failed because the AI model could not be reached. Is Ollama running?',
+  ],
+  ['llm_model_missing', 'The investigation failed because the AI model is not downloaded in Ollama.'],
+  ['llm_error', 'The investigation failed because the AI model reported an error.'],
   ['invalid_model_output', 'The investigation failed because the AI model gave an invalid answer.'],
   ['timeout', 'The investigation failed because it took too long.'],
   ['internal_error', 'The investigation failed because of an internal error.'],
@@ -155,6 +164,11 @@ export function formatReport(investigation: Investigation): string {
     section('Evidence', investigation.evidence.map(formatEvidence)),
     `${section('Next steps', content.nextSteps.map(bullet))}\n${section('Data gaps', content.dataGaps.map(bullet))}`,
   ]
+  if (content.model) {
+    blocks.unshift(
+      `Written by the AI model ${clean(content.model)}. Check it against the evidence before you act on it.`,
+    )
+  }
   if (content.testOutput) blocks.unshift('TEST OUTPUT: written by the fake model, not a real analysis')
   return blocks.join('\n\n')
 }
@@ -229,6 +243,7 @@ function isContent(value: unknown): value is Content {
   return (
     isObject(value) &&
     typeof value.testOutput === 'boolean' &&
+    (value.model === undefined || value.model === null || typeof value.model === 'string') &&
     typeof value.summary === 'string' &&
     isObject(value.window) &&
     typeof value.window.from === 'string' &&

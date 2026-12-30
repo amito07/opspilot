@@ -107,6 +107,20 @@ Hypothesis 2                 Evidence: WEAK
     expect(formatReport(withContent({ testOutput: false }))).toMatch(/^Payment API latency /)
   })
 
+  test.each([
+    ['qwen3.5:4b', 'qwen3.5:4b'],
+    ['\u001b[2Jqwen\n\n3.5\u202e', 'qwen 3.5'],
+  ])('starts with the model that wrote it (%j)', (model, printed) => {
+    const [first] = formatReport(withContent({ testOutput: false, model })).split('\n\n')
+    expect(first).toBe(
+      `Written by the AI model ${printed}. Check it against the evidence before you act on it.`,
+    )
+  })
+
+  test('names no model when none was asked', () => {
+    expect(formatReport(withContent({ model: null }))).toBe(formatReport(completed))
+  })
+
   test('names both days of a window that crosses midnight, and seconds when there are any', () => {
     const text = formatReport({
       ...completed,
@@ -129,6 +143,13 @@ Hypothesis 2                 Evidence: WEAK
     ['running', null, 'The investigation is running.'],
     ['cancelled', null, 'The investigation was cancelled.'],
     ['failed', 'llm_not_configured', 'The investigation failed because no AI model is configured.'],
+    [
+      'failed',
+      'llm_unavailable',
+      'The investigation failed because the AI model could not be reached. Is Ollama running?',
+    ],
+    ['failed', 'llm_model_missing', 'The investigation failed because the AI model is not downloaded in Ollama.'],
+    ['failed', 'llm_error', 'The investigation failed because the AI model reported an error.'],
     ['failed', 'invalid_model_output', 'The investigation failed because the AI model gave an invalid answer.'],
     ['failed', 'timeout', 'The investigation failed because it took too long.'],
     ['failed', 'internal_error', 'The investigation failed because of an internal error.'],
@@ -162,6 +183,7 @@ ${sentence}`)
     ['observations that are not a list', { observations: {} }],
     ['an observation without evidence', { observations: [{ text: 'planted' }] }],
     ['a next step that is not text', { nextSteps: [1] }],
+    ['a model that is not text', { model: 4 }],
     ['no data gaps', { dataGaps: undefined }],
   ])('refuses content with %s', (_name, changes) => {
     expect(() => formatReport(withContent(changes))).toThrow('The report does not have the expected content')
