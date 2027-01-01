@@ -1,6 +1,6 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 10 is done. Next is the plan for Phase 12 (UI part 1).
+**Now:** Building Phase 12 (UI part 1).
 **Progress:** 11 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
@@ -20,7 +20,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 9 | Reliable jobs | Investigations survive failures | Tests pass for a killed worker, retries, cancellation and duplicate starts | 🟢 |
 | 10 | Investigation agent | A LangGraph agent with controlled tools, evidence rules and budgets | With the fake model, invented evidence is rejected, and scope and budget limits hold | 🟢 |
 | 11 | Local model | Investigate with a real AI model on this computer | `pnpm demo` prints a report written by `qwen3.5:4b`; a stopped Ollama or a missing model gives a clear message; telemetry goes only to Ollama | 🟢 |
-| 12 | UI part 1 | Login, services and incident screens | A browser test signs in, creates a credential and creates an incident | ⬜ |
+| 12 | UI part 1 | Login, services and incident screens | A browser test signs in, creates a credential and creates an incident | 🟡 |
 | 13 | UI part 2 | Live progress and report review | A browser test goes from incident to an accepted hypothesis | ⬜ |
 | 14 | AI evaluation | Measure investigation quality | Every scenario is correct in at least 4 of 5 runs with the local model, with speed recorded | ⬜ |
 | 15 | Trial ready | Safe to connect a real application | A backup is restored, the load test meets its targets, a data purge works and the integration guide has been followed end to end | ⬜ |
@@ -204,6 +204,7 @@ The plan's own list of later work is in its last section. These came up while bu
 - Phase 8 plan: `docs/superpowers/plans/2027-01-01-phase-08-simulator.md`
 - Phase 9 plan: `docs/superpowers/plans/2027-01-01-phase-09-reliable-jobs.md`
 - Phase 10 plan: `docs/superpowers/plans/2027-01-01-phase-10-investigation-agent.md`
+- Phase 12 plan: `docs/superpowers/plans/2027-01-01-phase-12-ui-part-1.md`
 - Phase 11 plan: `docs/superpowers/plans/2026-12-30-phase-11-local-model.md`
 
 Each later phase gets its own detailed plan when the one before it is 🟢.
