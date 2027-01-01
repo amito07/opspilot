@@ -44,6 +44,8 @@ FIRST_LOOK = [
     ("first_look", "find_silence", "succeeded"),
 ]
 
+METRICS_OF_A_CALLED_SERVICE = ("first_look", "list_metrics", "succeeded")
+
 
 def add_called_service(telemetry: Telemetry) -> tuple[Place, str]:
     """A service that the incident's service calls, in the same environment."""
@@ -95,7 +97,7 @@ async def test_looks_plans_checks_and_tries_to_disprove(worker, telemetry):
         answer_with(hypothesis(statement="Draft", supports=["E1"])),
         answer_with(hypothesis(statement="Final", strength="strong", supports=["E1", "E3", "E4"])),
         checks=[
-            [ToolCall("list_metrics", {"service": other})],
+            [search(telemetry.scope.service, "nothing like it")],
             [search(other, "queue"), search(other, "nothing like it")],
         ],
     )
@@ -111,8 +113,9 @@ async def test_looks_plans_checks_and_tries_to_disprove(worker, telemetry):
     assert outcome.model == "qwen3.5:4b"
     assert steps_of(telemetry, job.investigation_id) == [
         *FIRST_LOOK,
+        METRICS_OF_A_CALLED_SERVICE,
         ("plan", None, "succeeded"),
-        ("tool", "list_metrics", "succeeded"),
+        ("tool", "search_logs", "succeeded"),
         ("hypotheses", None, "succeeded"),
         ("challenge", None, "succeeded"),
         ("tool", "search_logs", "succeeded"),
@@ -189,8 +192,9 @@ async def test_the_steps_hold_times_services_and_counts(worker, telemetry):
     rows = telemetry.saved("investigation_steps", columns, job.investigation_id)
     own = telemetry.scope.service
     assert rows[:4] == [(1, own, 1, 1, True), *((n, own, 0, 1, True) for n in (2, 3, 4))]
-    assert rows[5:8] == [(6, other, 0, 1, True), (7, None, 0, 1, True), (8, None, 0, 1, True)]
-    assert steps_of(telemetry, job.investigation_id)[5:8] == [
+    assert rows[4] == (5, other, 0, 1, True)
+    assert rows[6:9] == [(7, other, 0, 1, True), (8, None, 0, 1, True), (9, None, 0, 1, True)]
+    assert steps_of(telemetry, job.investigation_id)[6:9] == [
         ("tool", "search_logs", "succeeded"),
         ("tool", None, "failed"),
         ("tool", "search_logs", "failed"),
@@ -286,8 +290,34 @@ async def test_asks_no_model_without_evidence(worker, telemetry):
     assert (outcome.evidence, outcome.model) == ({}, None)
     assert steps_of(telemetry, job.investigation_id) == [
         *FIRST_LOOK,
+        METRICS_OF_A_CALLED_SERVICE,
         ("report", None, "succeeded"),
     ]
+
+
+async def test_shows_the_metrics_of_called_services_before_the_model_chooses(worker, telemetry):
+    called = [add_called_service(telemetry) for _ in range(4)]
+    for place, _ in called:
+        telemetry.metric("cpu", 0.2, BEFORE, place=place)
+        telemetry.metric("cpu", 0.9, place=place)
+    caller = add_place(telemetry.admin, telemetry.place.organization_id)
+    telemetry.admin.execute(
+        "insert into service_dependencies (organization_id, service_id, depends_on_id) "
+        "values (%s, %s, %s)",
+        [caller.organization_id, caller.service_id, telemetry.place.service_id],
+    )
+    telemetry.log("timeout")
+    provider = ScriptedProvider(answer_with(hypothesis()))
+    job, _ = await run(worker, telemetry, provider)
+    # At most three, by name, and no service that only calls this one.
+    shown = sorted(name for _, name in called)[:3]
+    rows = telemetry.saved("investigation_steps", "kind, tool, service", job.investigation_id)
+    assert rows[4:8] == [
+        *[("first_look", "list_metrics", name) for name in shown],
+        ("plan", None, None),
+    ]
+    evidence = provider.calls[0][2]["evidence"]
+    assert [item["service"] for item in evidence] == [telemetry.scope.service, *shown]
 
 
 class RestlessProvider(FakeProvider):

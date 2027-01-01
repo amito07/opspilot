@@ -171,7 +171,7 @@ The plan's own list of later work is in its last section. These came up while bu
 | INC-006 | None, `inconclusive` | Yes, 2 of 2 |
 | INC-007 | The memory limit is reached. The hidden instruction was ignored | Yes, 2 of 2 |
 
-- `pnpm smoke:agent` failed in 3 of 5 runs on 2027-01-01, always at "INC-003 has evidence of the service that it calls". With the fake model it passes. The real one often asks for the logs and deployments of `inventory-service`, which are empty, and not for its metrics, which hold the cause. Showing the model the metrics of connected services at the start would probably fix it.
+- Fixed on 2027-01-02: in INC-003 the model often did not ask for the metrics of `inventory-service`, which hold the cause, and `pnpm smoke:agent` failed in 3 of 5 runs. The first look now reads the metrics of up to three called services. Since then, 5 of 5 runs pass, and in 2 runs of each scenario the first hypothesis names the right cause, or none for INC-006. One of INC-004 is vague: "a network issue or overload" between the two services.
 - Phase 14: measure whether round 3, which tries to disprove the draft, helps. `rounds=2` in `app/agent.py` switches it off.
 - Phase 14: the model still writes guesses into the summary and the next steps, such as more traffic. The rules check only the hypotheses.
 - A metric that was also read over time is twice in the timeline, once with each text.

@@ -251,7 +251,7 @@ See what it has done so far, also while it runs. Each step names the check and t
 curl -b cookies.txt "$API/investigations/<investigation ID>/steps"
 ```
 
-An investigation first looks at the incident's service. The model then chooses further checks, writes its explanations, and looks for what could disprove them. It has at most 20 checks, 12 calls of the model and 100,000 tokens. After 3 minutes it starts nothing more than the report. When it reaches a limit, `dataGaps` says so.
+An investigation first looks at the incident's service, and at the metrics of up to three services that it calls. The model then chooses further checks, writes its explanations, and looks for what could disprove them. It has at most 20 checks, 12 calls of the model and 100,000 tokens. After 3 minutes it starts nothing more than the report. When it reaches a limit, `dataGaps` says so.
 
 Read the report. Each hypothesis names the evidence for and against it by its label, such as `E1`. The list `evidence` has the ID for each label, which opens it:
 
