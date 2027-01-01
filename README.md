@@ -18,7 +18,7 @@ On Linux, Ollama listens only on the computer's own address, which containers ca
 |---|---|
 | `pnpm stack:up` | Build everything, set up the database and start the apps in Docker |
 | `pnpm smoke` | Check that the running apps answer and can reach the database |
-| `pnpm smoke:ingest` | Send test data with fake secrets, check that it is stored correctly and that no secret is, then remove it |
+| `pnpm smoke:ingest` | Send test data with fake secrets, check that it is stored correctly and once, that no secret is, and that the limit per minute works, then remove it |
 | `pnpm smoke:login` | Check sign-in, roles, invites and password resets with test accounts, then remove them |
 | `pnpm smoke:incidents` | Take a test incident from its creation to its end, check the report, the audit log and that another organization sees nothing, then remove it |
 | `pnpm demo` | Send an incident's telemetry, have it investigated, print and check the report, then remove it. See [Demo](#demo) |
@@ -292,6 +292,8 @@ The defaults work without any setup. To change a setting, copy `.env.example` to
 - `OLLAMA_BASE_URL` is `http://host.docker.internal:11434` by default: Ollama on this computer, as seen from a container. **Telemetry is sent to this address and to no other AI service**, so it stays on the computer that runs Ollama. Use only a computer that you trust with it, and `https` if it is not this one.
 - `WEB_ORIGIN` is `http://localhost:3000` by default. It is where people open the web app: scheme, host and port, without a path. The API accepts changes from people only with exactly this `Origin`.
 - `APP_MODE` is `development` by default. In `production`, the AI engine refuses to start with the fake model.
+- `TELEMETRY_RETENTION_DAYS` is `14` by default, from 2 to 90. Logs, metrics and deployments are removed when their day (in UTC) ended that many days ago. **Lowering it permanently deletes everything older, within an hour of `pnpm stack:up`.** Raising it brings nothing back. Incidents, evidence and reports stay.
+- `INGESTION_RECORDS_PER_MINUTE` is `6000` by default, from 500 to 1000000. It is how many telemetry records one credential may send in a minute.
 - Passwords may use only letters, numbers, `-` and `_`. The defaults are for development, so real deployments must set their own.
 - `POSTGRES_PASSWORD` is for the database admin, which only the setup step uses. Choose it before the first start. Changing it later in `.env` does not change it in the database, so setup would fail: apps that need recreating would not start, and others would keep running as before.
 - `MIGRATOR_DB_PASSWORD`, `API_DB_PASSWORD` and `WORKER_DB_PASSWORD` are for the roles that run migrations, the API and the AI engine. To change one, edit `.env` and run `pnpm stack:up`.

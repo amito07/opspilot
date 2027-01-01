@@ -37,6 +37,17 @@ The rules are in [protection-rules.ts](../test/isolation/protection-rules.ts):
 
 A reviewed exception for a policy or a function goes in `ALLOWED_EXCEPTIONS` in that file, with the reason.
 
+## Adding a telemetry table
+
+Telemetry tables are partitioned by UTC day, and the API creates and removes the days. Copy [0016_deployments.sql](0016_deployments.sql):
+
+- `partition by range (timestamp)`, which makes `timestamp` part of every primary key and unique constraint
+- a `record_key` that is unique together with the place and the timestamp, so that a repeated record is stored once
+- the policy and grants on the table in `public`, as for any other table. `telemetry.create_day` protects the days themselves
+- `select app.create_telemetry_days();` at the end, because a row for a missing day is refused
+
+Every partitioned table in `public` is found by itself: it gets its days and loses those older than `TELEMETRY_RETENTION_DAYS`. A test that inserts rows for another day calls `telemetry.create_day` first. Ingestion must lock these tables in descending order of their names, as `create_day` does, or the two could block each other.
+
 ## Data that spans organizations
 
 Accounts, sessions, login attempts and password resets belong to no organization. They live in the `identity` schema, and `GLOBAL_TABLES` in [protection-rules.ts](../test/isolation/protection-rules.ts) lists them. Such a table:

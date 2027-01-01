@@ -121,14 +121,14 @@ Python worker (LangGraph) --redacted context--> Ollama (local model)
 
 - **Access:** `organizations`, `users`, `organization_members`, `sessions`, `invites`
 - **Services:** `services`, `service_environments`, `service_dependencies`, `integration_credentials`
-- **Telemetry:** `application_logs`, `metric_samples`, `deployment_events`, `ingestion_rejections`
+- **Telemetry:** `application_logs`, `metric_samples`, `deployment_events`, `metric_series`, `ingestion_rejections`
 - **Incidents:** `incidents`, `incident_comments`. The timeline of an incident comes from its entries in `audit_events`, so it has no table of its own
 - **AI:** `investigations`, `investigation_steps`, `investigation_evidence`, `investigation_hypotheses`, `hypothesis_evidence` (`supports`/`contradicts`), `hypothesis_reviews`, `investigation_reports`, `llm_calls`
 - **System:** `jobs`, `audit_events`, `ingestion_usage`
 
 Teams, incident assignments, service events, knowledge tables and trace spans are deferred.
 
-`application_logs` and `metric_samples` are partitioned by day and indexed on `(organization_id, service_id, environment, timestamp)`. A scheduled job creates partitions seven days ahead and drops expired ones. Retention is 14 days for the whole installation, configurable. Incidents, reports and copied evidence excerpts are kept. IDs are UUIDv7.
+`application_logs`, `metric_samples`, `deployment_events` and `metric_series` are partitioned by UTC day and indexed on `(organization_id, service_id, environment, timestamp)`. The API creates partitions seven days ahead and drops expired ones, at its start and every hour, because ingestion fails without them. Retention is 14 days for the whole installation. It is set at database setup, so that the API's role cannot shorten it. Incidents, reports and copied evidence excerpts are kept. IDs are UUIDv7.
 
 **Purging leaked data:** scrubbing can miss a secret, and an excerpt outlives the raw log. An operator CLI command can purge a telemetry record, evidence excerpt, report or whole incident. Purged evidence keeps its ID and shows "removed", so citations still resolve. Purges are audited without recording the content. Self-service deletion comes later (section 14).
 
@@ -146,14 +146,15 @@ POST /v1/ingestion/deployments
 POST /v1/integrations/test
 ```
 
-- Each request carries a `records` array. The response is `202` with `accepted`, `duplicates` and `rejected` (index and reason). A malformed envelope is `400`. One bad record does not reject the batch.
+- `integrations/test` is called with the credential, and answers with its service, environment and capabilities. OpsPilot stores no key, so only its holder can test it.
+- Each ingestion request carries a `records` array. The response is `202` with `accepted`, `duplicates` and `rejected` (index and reason). A malformed envelope is `400`. One bad record does not reject the batch.
 - Limits: 500 records, 1 MB per request, 16 KB per record, 50 attributes per record. Records may be up to 24 hours old or 5 minutes in the future.
-- Quotas are per credential, counted once per batch in Postgres. Over quota returns `429` with `Retry-After`. Default: 6,000 records per minute. This and the load-test size are placeholders until the trial application's volume is known.
+- Quotas are per credential, counted once per batch in Postgres. Over quota returns `429` with `Retry-After`. Rejected and repeated records count, because they cost the same work; a refused batch does not. Default: 6,000 records per minute. This and the load-test size are placeholders until the trial application's volume is known.
 - **Deduplication:** an optional `eventId`, otherwise a hash of the normalized record. The unique key includes the timestamp because partitioning requires it.
-- **Metrics:** `gauge` and `delta` only. Percentiles arrive as gauges such as `http.server.duration.p95`. Cumulative counters and histograms are rejected with a clear reason. If the trial application emits those (common with Prometheus), a small converting sender is added to step 7. At most 1,000 distinct series per service and environment.
+- **Metrics:** `gauge` and `delta` only. Percentiles arrive as gauges such as `http.server.duration.p95`. Cumulative counters and histograms are rejected with a clear reason. If the trial application emits those (common with Prometheus), a small converting sender is added to step 7. At most 1,000 distinct series per service and environment on one UTC day, so that the names of old pods do not use up the limit forever.
 - `ingestion_rejections` stores reason, field name and count, never the rejected content.
 
-**Client guidance:** docs include Node.js and Python examples with batching, a bounded buffer, short timeouts, and dropping data rather than blocking the application.
+**Client guidance:** `docs/sending-telemetry.md` says when to send again. Node.js and Python examples come with the integration guide in phase 15, with batching, a bounded buffer, short timeouts, and dropping data rather than blocking the application.
 
 ### Redaction (before storage)
 
@@ -255,6 +256,7 @@ GET    /organization          PATCH /organization
 POST   /services              GET /services           GET|PATCH /services/:id
 POST   /services/:id/environments
 PUT    /services/:id/dependencies
+PUT    /services/:id/attributes
 POST   /services/:id/credentials                      GET /services/:id/credentials
 POST   /credentials/:id/revoke
 POST   /incidents             GET /incidents          GET|PATCH /incidents/:id

@@ -1,6 +1,6 @@
 # Sending telemetry
 
-How to send logs and metrics from your application to OpsPilot.
+How to send logs, metrics and deployments from your application to OpsPilot.
 
 **Filter at the source.** OpsPilot scrubs secrets and personal data before it stores anything, but scrubbing cannot catch everything. Your application must not log secrets in the first place. See [what gets through](#what-scrubbing-misses).
 
@@ -17,13 +17,23 @@ pnpm operator create-organization --name "Acme"
 Create a credential for one service in one environment:
 
 ```bash
-pnpm operator create-credential --organization <organization ID> --service payment-service --environment production --capabilities "logs,metrics" --expires-in-days 90
+pnpm operator create-credential --organization <organization ID> --service payment-service --environment production --capabilities "logs,metrics,deployments" --expires-in-days 90
 ```
 
 - This prints the credential once. It cannot be shown again, so put it straight into your secret store.
 - The service and the environment are created if they do not exist. Their names have 1 to 63 lowercase letters, digits and dashes, and start with a letter or digit.
-- `--capabilities` is `logs`, `metrics` or both. `deployments` is accepted too, but there is nothing to send with it yet. Keep the quotes: without them, PowerShell splits the list and the command fails.
+- `--capabilities` is one or more of `logs`, `metrics` and `deployments`. Keep the quotes: without them, PowerShell splits the list and the command fails.
 - `--expires-in-days` is 1 to 99999. Without it, the credential never expires.
+
+## Test the connection
+
+With the credential in a variable, as [below](#send-logs), ask what it is for. This stores no telemetry and works even when the credential has reached its limit:
+
+```bash
+curl -X POST http://127.0.0.1:3001/v1/integrations/test -H "Authorization: Bearer $OPSPILOT_CREDENTIAL"
+```
+
+The answer names the service, the environment and the `capabilities`. A credential that does not work gets `401`.
 
 ## Revoke or rotate a credential
 
@@ -34,7 +44,7 @@ API=http://127.0.0.1:3001/v1
 ORIGIN=http://localhost:3000
 ```
 
-List the services, then the credentials of one of them. The part of a credential between `opk_` and the next `_` is its `keyId`, which tells you which entry is which:
+List the services, then the credentials of one of them. The part of a credential between `opk_` and the next `_` is its `keyId`, which tells you which entry is which. `lastUsedAt` is the last time it sent something or tested the connection, or `null`:
 
 ```bash
 curl -b cookies.txt "$API/services"
@@ -96,6 +106,7 @@ JSON
 | `traceId` | No | 32 hexadecimal characters |
 | `spanId` | No | 16 hexadecimal characters |
 | `attributes` | No | An object. See [attributes](#attributes) |
+| `eventId` | No | Your own ID for the record, 1 to 200 characters. See [repeats](#repeats) |
 
 | Severity sent | Stored as |
 |---|---|
@@ -135,19 +146,70 @@ JSON
 | `type` | Yes | `gauge` for a current value, `delta` for the change since the last sample |
 | `value` | Yes | A number, not text |
 | `unit` | No | 1 to 32 characters: letters, digits and `% { } / . _ ^ * -` |
-| `attributes` | No | As for logs |
+| `attributes`, `eventId` | No | As for logs |
+
+A name, type, unit and the stored attributes together make one **series**. An environment of a service can send 1,000 different series on one UTC day. After that, records of a new series are rejected, and the known ones are still stored. So do not put values that always change, such as a request ID, into an attribute of a metric.
+
+## Send deployments
+
+```bash
+curl http://127.0.0.1:3001/v1/ingestion/deployments \
+  -H "Authorization: Bearer $OPSPILOT_CREDENTIAL" \
+  -H "Content-Type: application/json" \
+  --data @- <<JSON
+{
+  "records": [
+    {
+      "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+      "version": "v2.3.1",
+      "status": "succeeded",
+      "description": "Larger connection pool"
+    }
+  ]
+}
+JSON
+```
+
+| Field | Required | Value |
+|---|---|---|
+| `timestamp` | Yes | As for logs |
+| `version` | Yes | 1 to 200 characters, such as a release or a commit |
+| `status` | No | `started`, `succeeded`, `failed` or `rolled_back`. Without it, `succeeded` |
+| `description` | No | Up to 1,000 characters. Scrubbed like a log message |
+| `eventId` | No | As for logs |
+
+Deployments have no attributes. They are only stored for now: reports will use them from Phase 10 on.
 
 ## The answer
 
 `202` means that the request was handled, not that every record was stored. Always check `rejected`:
 
 ```json
-{ "accepted": 2, "rejected": [{ "index": 1, "reason": "invalid_severity" }] }
+{ "accepted": 2, "duplicates": 0, "rejected": [{ "index": 1, "reason": "invalid_severity" }] }
 ```
 
 `index` is the position in `records`, starting at 0. The good records of the batch are stored, even when others are rejected.
 
-**Repeats are stored twice.** Until duplicate detection arrives in Phase 7, sending a batch again stores it again. After a `202`, do not resend the accepted records. After a timeout or a `500`, the batch may or may not have been stored.
+### Repeats
+
+A record that was stored before is not stored again. It counts under `duplicates`, so you can safely send a whole batch again.
+
+- With an `eventId`, two records are the same if the ID and the timestamp are. Nothing else is compared, and the first one stays.
+- Without one, they are the same if everything that is stored is the same. Two records that differ only in a dropped attribute, or only in a secret that was scrubbed, count as one.
+- If your application can produce two equal records in the same millisecond and you need both, give each its own `eventId`.
+
+OpsPilot keeps only a hash of the `eventId`.
+
+### When to send again
+
+| Answer | What to do |
+|---|---|
+| `202` | Nothing. Rejected records would be rejected again |
+| `429` | Wait the number of seconds in `Retry-After`, then send the same batch |
+| A timeout, no connection, or `500` and above | Send the same batch again after a pause. Make the pause longer each time, up to a minute |
+| Any other `4xx` | Do not repeat it. Correct the request or the credential first |
+
+Your application must not suffer when OpsPilot is slow or away. Send in the background with a short timeout, keep a limited number of records waiting, and drop the oldest when there are too many.
 
 ## Service and environment
 
@@ -162,11 +224,17 @@ The credential decides the organization, service and environment, so you do not 
 | Limit | Value |
 |---|---|
 | Records in a request | 500 |
+| Records per minute for one credential | 6,000, unless whoever runs OpsPilot changed it |
+| Metric series per environment on one UTC day | 1,000 |
 | Request body, after decompression | 1 MB (1,048,576 bytes) |
 | One record, as JSON without extra spaces | 16 KB (16,384 bytes) |
 | Attributes in a record, including those that get dropped | 50 |
 | Age of a record | 24 hours |
 | Time ahead of the server's clock | 5 minutes |
+
+The limit per minute counts every record you send, also rejected and repeated ones. A batch that would go over it gets `429` as a whole and is not counted.
+
+**Telemetry is removed after 14 days**, unless whoever runs OpsPilot changed that. Incidents, reports and the evidence in them stay.
 
 ## Why a record is rejected
 
@@ -176,6 +244,7 @@ A record with several problems gets one reason.
 |---|---|
 | `invalid_record` | The record is not an object |
 | `record_too_large` | It is over 16 KB, or nested extremely deeply |
+| `invalid_event_id` | The `eventId` is not text of 1 to 200 characters |
 | `unknown_field` | It has a field that is not listed above. `serviceId` and `environment` do not count as unknown |
 | `invalid_timestamp` | The timestamp is missing or not in the right format |
 | `timestamp_too_old` | It is more than 24 hours old |
@@ -188,6 +257,12 @@ A record with several problems gets one reason.
 | `invalid_name`, `invalid_unit` | The name or unit has the wrong form, or contains what looks like a secret |
 | `unsupported_metric_type` | The type is not `gauge` or `delta` |
 | `invalid_value` | The value is not a number, or is too large for one |
+| `too_many_series` | The metric would be a new series over the limit for today |
+| `invalid_version` | The version is missing, has the wrong form, or contains what looks like a secret |
+| `invalid_status` | The status is not one of the four |
+| `invalid_description` | The description is not text, or is over 1,000 characters |
+
+OpsPilot counts the rejected records of each environment by reason. It keeps nothing of what was in them.
 
 ## Errors
 
@@ -208,11 +283,12 @@ For any other status than `202`, nothing was stored, except possibly after a `50
 | 404 | `not_found` | The address is wrong |
 | 413 | `body_too_large` | The body is over 1 MB |
 | 415 | `unsupported_media_type` | The character set or compression is not supported |
+| 429 | `quota_exceeded` | The credential has reached its limit of records per minute. `Retry-After` says how many seconds to wait |
 | 500 | `internal_error` | Something failed in OpsPilot |
 
 ## Attributes
 
-Only these attributes are stored:
+These attributes are stored:
 
 | Group | Names |
 |---|---|
@@ -223,7 +299,17 @@ Only these attributes are stored:
 | Calls | `rpc.system`, `rpc.service`, `rpc.method`, `peer.service` |
 | Origin | `service.version`, `service.instance.id`, `host.name`, `k8s.pod.name`, `k8s.namespace.name`, `cloud.region`, `logger.name`, `thread.name`, `requestId` |
 
-Values must be text, a number, `true` or `false`. **Dropped attributes are not reported**: any other name or kind of value is left out without a word, and so is a number that looks like a payment card number. The record still counts as accepted.
+Values must be text, a number, `true` or `false`. An admin can add up to 20 names for a service. Sign in as [above](#revoke-or-rotate-a-credential), then send the whole list, which replaces the earlier one. It applies to the next batch:
+
+```bash
+curl -b cookies.txt -X PUT "$API/services/<service ID>/attributes" \
+  -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  --data '{ "attributes": ["tenant.plan", "cart.size"] }'
+```
+
+A name has up to 64 letters, digits, `.`, `_` and `-`, and starts with a letter. Names that suggest credentials, SQL, headers or bodies are never allowed. The check is broad, so it also refuses some harmless ones, such as `token.count`. Values of added attributes are scrubbed too.
+
+**Dropped attributes are not reported**: any other name or kind of value is left out without a word, and so is a number that looks like a payment card number. The record still counts as accepted.
 
 ## What scrubbing removes
 
