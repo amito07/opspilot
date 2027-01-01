@@ -13,8 +13,14 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+interface Thing {
+  n: number
+  over?: boolean
+}
+const isOver = ({ over }: Thing) => over === true
+
 function Shown() {
-  const { data, failure } = usePolling<{ n: number; over?: boolean }>('thing', ({ over }) => over === true)
+  const { data, failure } = usePolling<Thing>('thing', isOver)
   return (
     <p>
       {data ? `n=${data.n}` : 'nothing'} {failure ? 'failed' : 'fine'}
@@ -113,4 +119,20 @@ test('another part of the page that changes does not delay it', async () => {
   // In small steps, because the page is drawn again only after each.
   for (let ms = 0; ms < 10_100; ms += 100) await pass(100)
   expect(api.sent('GET', '/v1/thing').length).toBeGreaterThanOrEqual(5)
+})
+
+test('goes on when something that was over goes on', async () => {
+  let n = 0
+  const over = [false, true, false, false, true]
+  const { asked } = await open(() => json({ n: n + 1, over: over[n++] }))
+  await pass(2100)
+  expect(screen.getByText('n=2 fine')).toBeTruthy()
+  await pass(10_000)
+  expect(asked()).toBe(2)
+  act(() => void window.dispatchEvent(new Event('focus')))
+  await pass(100)
+  expect(screen.getByText('n=3 fine')).toBeTruthy()
+  for (let ms = 0; ms < 10_000; ms += 100) await pass(100)
+  expect(screen.getByText('n=5 fine')).toBeTruthy()
+  expect(asked()).toBe(5)
 })

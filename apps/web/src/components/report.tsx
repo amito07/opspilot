@@ -117,7 +117,7 @@ export function ReportView({
 
 function Origin({ report: { testOutput, model } }: { report: Report }) {
   if (testOutput) return <p>Test output. It says nothing about the incident.</p>
-  if (model === null) return <p>No model was asked, because nothing was found.</p>
+  if (model === null) return <p>No AI model was asked. The summary says why.</p>
   return <p>Written by {model}, an AI model. It can be wrong: check each explanation against its evidence.</p>
 }
 
@@ -125,7 +125,7 @@ function Origin({ report: { testOutput, model } }: { report: Report }) {
 function Conclusion({ report: { hypotheses, model } }: { report: Report }) {
   const goOn = 'See below what is not known, or follow up with a hint where to look.'
   if (hypotheses.length === 0) {
-    if (model === null) return <p>None, because there was nothing to explain.</p>
+    if (model === null) return <p>None, because no AI model was asked. {goOn}</p>
     return <p>No cause found. That is a valid result: nothing that changed explains the incident clearly. {goOn}</p>
   }
   if (hypotheses.some(({ strength }) => strength !== 'weak')) return null

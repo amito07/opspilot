@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ApiFailure, request } from '@/lib/api'
 import { describeFailure, describeStep, investigationStatus, isRunning } from '@/lib/investigations'
 import { useSession } from '@/lib/session'
@@ -24,6 +24,7 @@ export function Progress({
 }) {
   const { can, announce } = useSession()
   const [isAsking, setAsking] = useState(false)
+  const shownStatus = useRef<HTMLSpanElement>(null)
   const list = (
     <ol className="steps">
       {steps.map((step) => (
@@ -36,7 +37,7 @@ export function Progress({
       {/* Only this is read out, and not each step. */}
       <div role="status">
         <p>
-          <span className={`tag ${LOOKS[status] ?? 'plain'}`}>{investigationStatus(status)}</span>
+          <span ref={shownStatus} tabIndex={-1} className={`tag ${LOOKS[status] ?? 'plain'}`}>{investigationStatus(status)}</span>
         </p>
         {status === 'queued' && !errorCode && <p>Waiting for the AI engine. It works on one investigation at a time.</p>}
         {status === 'queued' && errorCode && (
@@ -79,7 +80,8 @@ export function Progress({
           }}
           done={() => {
             setAsking(false)
-            void reload()
+            // The button that had the focus is gone.
+            void reload().then(() => shownStatus.current?.focus())
           }}
           onClose={() => setAsking(false)}
         >

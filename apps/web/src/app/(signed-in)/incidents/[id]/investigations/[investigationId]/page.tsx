@@ -8,7 +8,7 @@ import { Loading } from '@/components/loading'
 import { Progress } from '@/components/progress'
 import { ReportView } from '@/components/report'
 import { Time } from '@/components/time'
-import { ApiFailure, request, useApi, usePolling } from '@/lib/api'
+import { ApiFailure, request, useOnce, usePolling } from '@/lib/api'
 import { formatNumber } from '@/lib/incidents'
 import { investigationPath, isQuiet, isRunning } from '@/lib/investigations'
 import type { IncidentDetail, Investigation, Report, Steps } from '@/lib/types'
@@ -34,11 +34,11 @@ export default function InvestigationPage() {
 
 function InvestigationView({ incidentId, investigationId }: { incidentId: string; investigationId: string }) {
   const path = `investigations/${encodeURIComponent(investigationId)}`
-  const { data: incident, failure: error } = usePolling<IncidentDetail>(`incidents/${encodeURIComponent(incidentId)}`, isQuiet)
+  const { data: incident, failure: error, reload: reloadIncident } = usePolling<IncidentDetail>(`incidents/${encodeURIComponent(incidentId)}`, isQuiet)
   const { data, failure, reload } = usePolling<Shown>(path, isOver, load)
   const investigation = data?.investigation
   const hasReport = investigation?.status === 'completed' || investigation?.status === 'inconclusive'
-  const report = useApi<Report>(hasReport ? `${path}/report` : null)
+  const report = useOnce<Report>(hasReport ? `${path}/report` : null)
 
   const isElsewhere = incident && investigation && investigation.incidentId !== incident.id
   if (!incident || !investigation || isElsewhere) {
@@ -72,11 +72,11 @@ function InvestigationView({ incidentId, investigationId }: { incidentId: string
       <Progress investigation={investigation} steps={data.steps} isOld={failure !== undefined} reload={reload} />
       {hasReport &&
         (report.data ? (
-          <ReportView investigationId={investigation.id} report={report.data} reload={() => void report.mutate()} />
+          <ReportView investigationId={investigation.id} report={report.data} reload={() => void report.reload()} />
         ) : (
-          <Loading failure={report.error} />
+          <Loading failure={report.failure} />
         ))}
-      {hasReport && <FollowUp incident={incident} investigation={investigation} />}
+      {hasReport && <FollowUp incident={incident} investigation={investigation} reload={reloadIncident} />}
     </>
   )
 }

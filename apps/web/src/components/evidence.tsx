@@ -1,7 +1,7 @@
 'use client'
 
 import { type ReactNode, useId } from 'react'
-import { useApi } from '@/lib/api'
+import { useOnce } from '@/lib/api'
 import type { Evidence, Report } from '@/lib/types'
 import { Loading } from './loading'
 import { Time } from './time'
@@ -27,7 +27,7 @@ export function EvidenceItem({
   wasOpened: boolean
   onToggle: () => void
 }) {
-  const { data, error } = useApi<Evidence>(wasOpened ? `investigations/${investigationId}/evidence/${id}` : null)
+  const { data, failure } = useOnce<Evidence>(wasOpened ? `investigations/${investigationId}/evidence/${id}` : null)
   return (
     <details open={isOpen}>
       <summary
@@ -42,7 +42,7 @@ export function EvidenceItem({
       <p className="soft">
         <span>{SOURCES[source] ?? source}</span>, <span>{recordCount === 1 ? '1 record' : `${recordCount} records`}</span>
       </p>
-      {wasOpened && (data ? <Details evidence={data} /> : <Loading failure={error} />)}
+      {wasOpened && (data ? <Details evidence={data} /> : <Loading failure={failure} />)}
     </details>
   )
 }

@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useState } from 'react'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 
@@ -119,8 +119,10 @@ export function usePolling<T>(
   load: (path: string) => Promise<T> = (key) => request<T>('GET', key),
 ) {
   const pause = useCallback((latest?: T) => (latest !== undefined && isOver(latest) ? 0 : POLL_MS), [isOver])
+  // SWR looks at the interval again only when it gets another one, so it must learn that something goes on again.
+  const [isResting, setResting] = useState(false)
   const { data, error, mutate } = useSWR<T, ApiFailure>(path, load, {
-    refreshInterval: pause,
+    refreshInterval: isResting ? 0 : pause,
     dedupingInterval: POLL_MS / 2,
     focusThrottleInterval: POLL_MS / 2,
     // After a failure, SWR rests until a retry succeeds.
@@ -129,7 +131,16 @@ export function usePolling<T>(
       if (mayPass) setTimeout(() => void revalidate({ retryCount }), POLL_MS)
     },
   })
+  const isNowOver = data !== undefined && isOver(data)
+  if (isNowOver !== isResting) setResting(isNowOver)
   return { data, failure: error, reload: async () => void (await mutate()) }
+}
+
+const always = () => true
+
+/** Loads something that does not change by itself, and tries again until it is there. */
+export function useOnce<T>(path: string | null) {
+  return usePolling<T>(path, always)
 }
 
 /** Loads a list part by part. `path` may have a query. */

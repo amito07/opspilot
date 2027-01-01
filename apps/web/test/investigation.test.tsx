@@ -151,6 +151,8 @@ test('cancels after asking', async () => {
   expect(api.sent('POST', `${PATH}/cancel`)).toEqual([])
   await userEvent.click(dialog.getByRole('button', { name: 'Stop it' }))
   await screen.findByText('Cancelled')
+  // The button that had the focus is gone.
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('Cancelled'))
   expect(screen.queryByRole('button', { name: 'Cancel the investigation' })).toBeNull()
 })
 
@@ -188,4 +190,12 @@ test('an investigation of another incident does not exist here', async () => {
   open({ incidentId: '01900000-0000-7000-8000-000000000099', status: 'completed' })
   await screen.findByText('This does not exist, or not in this organization.')
   expect(screen.queryByText('The pool was empty')).toBeNull()
+})
+
+test('a second attempt replaces the steps of the first', async () => {
+  const { shown } = open({}, [step('plan')])
+  await screen.findByText('Chose what to check next')
+  shown.steps = { attempt: 2, steps: [step('first_look', { tool: 'search_logs', service: 'shop', evidenceCount: 2 })] }
+  await screen.findByText('Searched the logs of shop: 2 findings', undefined, { timeout: 3000 })
+  expect(screen.queryByText('Chose what to check next')).toBeNull()
 })

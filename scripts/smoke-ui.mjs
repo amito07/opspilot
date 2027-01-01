@@ -221,7 +221,9 @@ async function useBrowser(name, type, origin, toRemove) {
       await tabTo(page, explanation.getByRole('link').first())
       await page.keyboard.press('Enter')
       await page.getByText('What was searched:').waitFor()
-      await explanation.getByRole('button', { name: 'Accept' }).focus()
+      const hasFocus = await page.evaluate(() => document.activeElement?.tagName === 'SUMMARY')
+      if (!hasFocus) throw new SafeError('the focus did not move to the evidence')
+      await tabTo(page, explanation.getByRole('button', { name: 'Accept' }), 'Shift+Tab')
       await page.keyboard.press('Enter')
       await tabTo(page, dialog.getByLabel('Note (optional)'))
       await page.keyboard.type('We will make it larger')
@@ -328,12 +330,12 @@ async function useBrowser(name, type, origin, toRemove) {
   }
 }
 
-/** Moves the focus forward with the keyboard, as somebody without a mouse does. */
-async function tabTo(page, target) {
+/** Moves the focus with the keyboard, as somebody without a mouse does. */
+async function tabTo(page, target, key = 'Tab') {
   await target.waitFor()
   for (let presses = 0; presses < 80; presses++) {
     if (await target.evaluate((element) => element === document.activeElement)) return
-    await page.keyboard.press('Tab')
+    await page.keyboard.press(key)
   }
   throw new SafeError('the keyboard does not get there')
 }

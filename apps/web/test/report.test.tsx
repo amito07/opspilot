@@ -92,7 +92,7 @@ test('says what it means that there are only weak explanations', async () => {
 
 test('reads a report in which almost everything is missing', async () => {
   open({ model: null, summary: 'No warnings were found.' }, { status: 'inconclusive' })
-  await screen.findByText('No model was asked, because nothing was found.')
+  await screen.findByText('No AI model was asked. The summary says why.')
   expect(screen.queryByRole('heading', { name: 'What changed' })).toBeNull()
   expect(screen.queryByRole('heading', { name: 'Next steps' })).toBeNull()
   expect(screen.queryByRole('heading', { name: 'Evidence' })).toBeNull()
@@ -153,4 +153,26 @@ test('evidence that cannot be loaded leaves the rest of the report', async () =>
   await userEvent.click(await screen.findByText('Summary of E3'))
   await screen.findByText('OpsPilot does not answer. Try again in a moment.')
   expect(screen.getByText('The pool ran out of connections')).toBeTruthy()
+})
+
+test('a report that could not be loaded comes by itself', async () => {
+  const api = open({}, {}, { [`GET ${PATH}/report`]: broken })
+  await screen.findByText('OpsPilot does not answer. Try again in a moment.')
+  api.routes[`GET ${PATH}/report`] = () => json(report())
+  await screen.findByText('The pool ran out of connections', undefined, { timeout: 3000 })
+})
+
+test('evidence that could not be loaded comes by itself', async () => {
+  const api = open({ evidence: [evidence('E3')] }, {}, { [`GET ${PATH}/evidence/evidence-E3`]: broken })
+  await userEvent.click(await screen.findByText('Summary of E3'))
+  await screen.findByText('OpsPilot does not answer. Try again in a moment.')
+  api.routes[`GET ${PATH}/evidence/evidence-E3`] = () => json(DETAILS)
+  await screen.findByText('pool empty after 30 s', undefined, { timeout: 3000 })
+})
+
+test('does not say that nothing was found when not everything was read', async () => {
+  open({ model: null, summary: 'Not everything could be read in time, and the rest is empty.' }, { status: 'inconclusive' })
+  await screen.findByText(/^Not everything could be read/)
+  expect(document.body.textContent).not.toMatch(/nothing was found|nothing to explain/)
+  expect(screen.getByText(/See below what is not known/)).toBeTruthy()
 })

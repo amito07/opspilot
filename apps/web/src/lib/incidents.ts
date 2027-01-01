@@ -30,6 +30,7 @@ export const NEXT_STATUSES: Record<Status, { status: Status; text: string }[]> =
   closed: [{ status: 'open', text: 'Reopen' }],
 }
 
+export const CHANGED_BY_OTHERS = 'Somebody else has changed this incident. This is how it is now.'
 export const SECRET_REMOVED = 'Something that looked like a secret was removed.'
 
 /** Whether the API has stored another text than the one that was typed. It removes secrets. */

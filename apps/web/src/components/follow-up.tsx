@@ -3,8 +3,8 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { request } from '@/lib/api'
-import { SECRET_REMOVED, wasScrubbed } from '@/lib/incidents'
+import { ApiFailure, request } from '@/lib/api'
+import { CHANGED_BY_OTHERS, SECRET_REMOVED, wasScrubbed } from '@/lib/incidents'
 import { investigationPath, isRunning, newKey } from '@/lib/investigations'
 import { useSession } from '@/lib/session'
 import type { IncidentDetail, Investigation } from '@/lib/types'
@@ -13,8 +13,16 @@ import { CancelButton, Dialog } from './dialog'
 import { Form, TextField } from './form'
 
 /** Offers another investigation that knows this finished one, or says why there can be none now. */
-export function FollowUp({ incident, investigation }: { incident: IncidentDetail; investigation: Investigation }) {
-  const { can } = useSession()
+export function FollowUp({
+  incident,
+  investigation,
+  reload,
+}: {
+  incident: IncidentDetail
+  investigation: Investigation
+  reload: () => Promise<void>
+}) {
+  const { can, announce } = useSession()
   const [isOpen, setOpen] = useState(false)
   if (!can('engineer')) return null
   const other = incident.investigations.find(({ id, status }) => id !== investigation.id && isRunning(status))
@@ -36,12 +44,34 @@ export function FollowUp({ incident, investigation }: { incident: IncidentDetail
           </button>
         </>
       )}
-      {isOpen && <FollowUpDialog incidentId={incident.id} parentId={investigation.id} onClose={() => setOpen(false)} />}
+      {isOpen && (
+        <FollowUpDialog
+          incidentId={incident.id}
+          parentId={investigation.id}
+          onClose={() => setOpen(false)}
+          outdated={() => {
+            setOpen(false)
+            announce(CHANGED_BY_OTHERS)
+            void reload()
+          }}
+        />
+      )}
     </section>
   )
 }
 
-function FollowUpDialog({ incidentId, parentId, onClose }: { incidentId: string; parentId: string; onClose: () => void }) {
+function FollowUpDialog({
+  incidentId,
+  parentId,
+  onClose,
+  outdated,
+}: {
+  incidentId: string
+  parentId: string
+  onClose: () => void
+  /** Called if the incident was closed in the meantime. */
+  outdated: () => void
+}) {
   const router = useRouter()
   const { announce } = useSession()
   const [note, setNote] = useState('')
@@ -49,14 +79,17 @@ function FollowUpDialog({ incidentId, parentId, onClose }: { incidentId: string;
   const [idempotencyKey, setKey] = useState(newKey)
   const hasNote = note.trim() !== ''
   const form = useSubmit(
-    () =>
-      request<Investigation>(
-        'POST',
-        `incidents/${incidentId}/investigations`,
-        { parentInvestigationId: parentId, ...(hasNote && { note }) },
-        { idempotencyKey },
-      ),
+    async () => {
+      const body = { parentInvestigationId: parentId, ...(hasNote && { note }) }
+      try {
+        return await request<Investigation>('POST', `incidents/${incidentId}/investigations`, body, { idempotencyKey })
+      } catch (failure) {
+        if (!(failure instanceof ApiFailure) || failure.code !== 'incident_closed') throw failure
+        return null
+      }
+    },
     (investigation) => {
+      if (!investigation) return outdated()
       if (hasNote && wasScrubbed(note, investigation.note ?? '')) announce(SECRET_REMOVED)
       router.push(investigationPath(incidentId, investigation.id))
       return 'leaving'

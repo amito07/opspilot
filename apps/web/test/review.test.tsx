@@ -167,8 +167,38 @@ test('a closed incident must be reopened for a follow-up', async () => {
 })
 
 test('a follow-up that is refused says why', async () => {
-  open({ routes: { [`POST ${START}`]: () => refuse(409, 'incident_closed', 'The incident is closed') } })
+  open({ routes: { [`POST ${START}`]: () => refuse(409, 'parent_not_finished', 'The earlier investigation has not finished') } })
   await press('Follow up')
   await pressIn('Start')
-  await dialog().findByText('The incident is closed')
+  await dialog().findByText('The earlier investigation has not finished')
+})
+
+test('a saved review appears by itself when the report cannot be loaded at first', async () => {
+  const reviews: Review[] = []
+  const api = open({ reviews })
+  const good = api.routes[`GET ${PATH}/report`]!
+  api.routes[`POST ${REVIEWS}`] = () => {
+    reviews.unshift(review({ note: 'Seen it' }))
+    api.routes[`GET ${PATH}/report`] = broken
+    return json(reviews[0], 201)
+  }
+  await press('Accept')
+  await pressIn('Accept')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(api.sent('GET', `${PATH}/report`)).toHaveLength(2))
+  api.routes[`GET ${PATH}/report`] = good
+  await screen.findByText('Seen it', undefined, { timeout: 3000 })
+})
+
+test('a follow-up of an incident that somebody else has closed shows how it is now', async () => {
+  const api = open()
+  api.routes[`POST ${START}`] = () => {
+    api.routes[`GET ${INCIDENT}`] = () => json(detail({ status: 'closed' }))
+    return refuse(409, 'incident_closed', 'The incident is closed')
+  }
+  await press('Follow up')
+  await pressIn('Start')
+  await screen.findByText('Somebody else has changed this incident. This is how it is now.')
+  await screen.findByText('The incident is closed. Reopen it to follow up.')
+  expect(screen.queryByRole('dialog')).toBeNull()
 })

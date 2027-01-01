@@ -13,6 +13,7 @@ import { Time } from '@/components/time'
 import { ApiFailure, request, useApiPages, usePolling } from '@/lib/api'
 import {
   actorOf,
+  CHANGED_BY_OTHERS,
   describeEntry,
   formatNumber,
   investigationOf,
@@ -71,7 +72,7 @@ export default function IncidentPage() {
     shownStatus.current?.focus()
   }
   const showAsItIs = () => {
-    announce('Somebody else has changed this incident. This is how it is now.')
+    announce(CHANGED_BY_OTHERS)
     reload()
   }
   /** Sends a change. If somebody else was faster, shows how the incident is now. */
