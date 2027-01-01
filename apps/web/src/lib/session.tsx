@@ -43,11 +43,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [shownOn, setShownOn] = useState(pathname)
   const current = useRef<Me | null>(null)
   const lastLoad = useRef(0)
+  const hasEnded = useRef(false)
 
   const announce = useCallback((text: string) => setNotice({ text, isNew: true }), [])
 
   const end = useCallback(
     (path: string) => {
+      hasEnded.current = true
       lastLoad.current++
       current.current = null
       showOrganization(null)
@@ -58,8 +60,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [router],
   )
   const endHere = useCallback(() => {
+    // Of several requests that are refused together, the first knows where the person was.
+    if (hasEnded.current) return
     const { pathname, search } = window.location
-    end(loginPath(pathname + search))
+    end(loginPath(pathname + search, current.current !== null))
   }, [end])
 
   const refresh = useCallback(async () => {
@@ -85,6 +89,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [announce, endHere])
 
   useEffect(() => {
+    hasEnded.current = false
     const check = () => void refresh()
     const checkIfVisible = () => document.visibilityState === 'visible' && check()
     check()

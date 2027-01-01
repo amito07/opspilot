@@ -43,3 +43,11 @@ test('a password can be shown while it is typed', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Show password' }))
   expect(field.getAttribute('type')).toBe('text')
 })
+
+test('a second Enter right after the change is not a new try', async () => {
+  const api = await change(empty)
+  await screen.findByText('Your password is changed. Other browsers were signed out.')
+  api.routes['PUT /v1/auth/password'] = () => refuse(403, 'wrong_password', 'The current password is wrong', 'currentPassword')
+  await userEvent.click(screen.getByRole('button', { name: 'Change password' }))
+  expect(api.sent('PUT', '/v1/auth/password')).toHaveLength(1)
+})

@@ -291,8 +291,10 @@ Connection pool saturation is contributing to latency
   [Accept]  [Reject]  [Mark as confirmed cause]
 ------------------------------------------------------------
 Data gaps: no traces; SQL is not collected
-[Run follow-up]  [Comment]
+[Follow up]
 ```
+
+An investigation has its own page under its incident: `/incidents/:id/investigations/:investigationId`. It shows the steps while it runs, and then the report. Comments stay on the incident's page. A label such as `E3` opens its evidence, which is loaded only then. Everything from telemetry or the model is shown as plain text, never as markup or a link. A start that is sent again after a lost answer uses the same `Idempotency-Key`, so there is only one investigation.
 
 Screens meet WCAG 2.2 AA for keyboard use, labels and contrast. Evidence strength is shown in words, not only color.
 

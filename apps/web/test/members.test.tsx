@@ -29,6 +29,7 @@ const pressIn = (name: string) => userEvent.click(dialog().getByRole('button', {
 test('a viewer is told that this page is for admins', async () => {
   const api = open({}, 'viewer')
   await screen.findByText('Only admins can see this.')
+  expect(screen.getByText('Ask an admin of your organization.')).toBeTruthy()
   expect(api.sent('GET', '/v1/members')).toEqual([])
 })
 

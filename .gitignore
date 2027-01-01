@@ -16,3 +16,4 @@ cookies.txt
 .next/
 next-env.d.ts
 *.tsbuildinfo
+.vitest/

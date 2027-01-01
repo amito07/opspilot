@@ -1,10 +1,10 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test } from 'vitest'
 import IncidentPage from '@/app/(signed-in)/incidents/[id]/page'
 import type { IncidentDetail, Role, TimelineEntry } from '@/lib/types'
 import { broken, fakeApi, type Handler, json, me, refuse } from './fake-api'
-import { detail, entry, incident, INCIDENT_ID } from './incident-data'
+import { detail, entry, incident, INCIDENT_ID, investigation, INVESTIGATION_ID } from './incident-data'
 import { renderPage } from './page'
 import { router } from './router'
 
@@ -152,11 +152,49 @@ test('keeps a comment that could not be sent', async () => {
   expect(field.value).toBe('Looking at it')
 })
 
-test('lists the investigations', async () => {
-  const investigation = { id: 'i', incidentId: INCIDENT_ID, status: 'completed', createdAt: '2027-01-01T10:40:00.000Z' }
-  open('viewer', { investigations: [investigation as unknown as IncidentDetail['investigations'][number]] })
-  await screen.findByText('2027-01-01 10:40 UTC')
+test('lists the investigations, and links to them from the timeline too', async () => {
+  const entries = [
+    entry('investigation.started', { targetId: INVESTIGATION_ID }),
+    entry('hypothesis.reviewed', { targetId: 'h', details: { decision: 'confirmed', investigationId: INVESTIGATION_ID } }),
+    entry('hypothesis.reviewed', { targetId: 'h' }),
+  ]
+  open('viewer', { investigations: [investigation({ status: 'completed' })] }, entries)
+  const link = await screen.findByRole('link', { name: /2027-01-01 10:40 UTC/ })
+  const path = `/incidents/${INCIDENT_ID}/investigations/${INVESTIGATION_ID}`
+  expect(link.getAttribute('href')).toBe(path)
   expect(screen.getByText('Completed')).toBeTruthy()
+  const links = (await screen.findAllByRole('link', { name: 'Open the investigation' })).map((item) => item.getAttribute('href'))
+  expect(links).toEqual([path, path])
+  expect(screen.getByText(/marked an explanation as the confirmed cause/)).toBeTruthy()
+})
+
+test('offers an investigation only to those who can start one, and only when none runs', async () => {
+  const offered = async (role: Role, shown: Partial<IncidentDetail>) => {
+    router.reset()
+    open(role, shown)
+    await screen.findByRole('heading', { level: 1, name: /Payments are slow/ })
+    const isOffered = button('Investigate') !== null
+    cleanup()
+    return isOffered
+  }
+  expect(await offered('engineer', { investigations: [investigation({ status: 'failed' })] })).toBe(true)
+  expect(await offered('viewer', {})).toBe(false)
+  expect(await offered('engineer', { status: 'closed' })).toBe(false)
+  for (const status of ['queued', 'running']) {
+    expect(await offered('engineer', { investigations: [investigation({ status })] })).toBe(false)
+  }
+})
+
+test('follows a running investigation, and then loads the timeline again', async () => {
+  let status = 'running'
+  const api = open('viewer', {}, [], {
+    [`GET ${PATH}`]: () => json(detail({ investigations: [investigation({ status })] })),
+  })
+  await screen.findByText('Running')
+  const before = api.sent('GET', `${PATH}/timeline`).length
+  status = 'completed'
+  await screen.findByText('Completed', undefined, { timeout: 3000 })
+  await waitFor(() => expect(api.sent('GET', `${PATH}/timeline`).length).toBeGreaterThan(before))
 })
 
 test('the second click of a double click does not press the button that took its place', async () => {
@@ -188,4 +226,14 @@ test('an edit sends only what was changed, also when somebody else changed the r
   await userEvent.click(dialog().getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(api.sent('PATCH', PATH).map(({ body }) => body)).toEqual([{ title: 'Payments are slower' }])
+})
+
+test('after a change of the status, the keyboard goes on from there', async () => {
+  let status = 'open'
+  open('engineer', {}, [], {
+    [`GET ${PATH}`]: () => json(detail({ status })),
+    [`PATCH ${PATH}`]: () => json(incident({ status: (status = 'resolved') })),
+  })
+  await userEvent.click(await screen.findByRole('button', { name: 'Resolve' }))
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('Resolved'))
 })

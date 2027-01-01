@@ -24,7 +24,7 @@ On Linux, Ollama listens only on the computer's own address, which containers ca
 | `pnpm smoke:simulator` | Load all seven simulated incidents, check that they are stored completely and give no answer away, then remove them |
 | `pnpm smoke:jobs` | Kill and stop the AI engine in the middle of test investigations, cancel others, check that none is lost, then remove them. Takes about a minute and a half, in which the AI engine is away a few times. Other investigations go on afterwards |
 | `pnpm smoke:agent` | Investigate three simulated incidents, check that every cause rests on evidence that changed and that the limits hold, then remove them. Takes about a minute |
-| `pnpm smoke:ui` | Use the web app in Chromium and Firefox as an admin and a viewer, check every page for accessibility and on a phone's width, then remove what it created. Takes about half a minute. Download the browsers once with `pnpm exec playwright install chromium firefox` |
+| `pnpm smoke:ui` | Use the web app in Chromium and Firefox as an admin and a viewer, investigate a simulated incident, review the report, check every page for accessibility and on a phone's width, then remove what it created. Takes about a minute and a half. Download the browsers once with `pnpm exec playwright install chromium firefox` |
 | `pnpm demo` | Send an incident's telemetry, have it investigated, print and check the report, then remove it. See [Demo](#demo) |
 | `pnpm simulate` | List realistic incidents, or load one to look at. See [Simulate an incident](#simulate-an-incident) |
 | `pnpm check` | Run linting, type checks and tests, then the speed tests on their own. Starts its own test database in Docker |
@@ -180,9 +180,24 @@ curl "$API/password-resets/$TOKEN" -H "Origin: $ORIGIN" -H "Content-Type: applic
 
 ## Investigate an incident
 
-In the browser, an engineer or an admin creates an incident under **Incidents**, comments on it and changes its status. Starting an investigation and reading its report need the API until Phase 13. The service must have [a credential](docs/sending-telemetry.md#create-a-credential) and have sent its logs and metrics. The AI model writes the report, and it can be wrong, as the [demo](#demo) explains.
+The service must have [a credential](docs/sending-telemetry.md#create-a-credential) and have sent its logs and metrics. The AI model writes the report, and it can be wrong, as the [demo](#demo) explains.
 
-The requests are for Bash; on Windows, use Git Bash. First [sign in](#accept-an-invite-and-sign-in), which puts the session in `cookies.txt` and sets `API` and `ORIGIN`.
+### In the browser
+
+An engineer or an admin does all of this. A viewer can read it.
+
+1. Under **Incidents**, create an incident: choose the service, its environment and the time of the trouble.
+2. Open it and choose **Investigate**. The page shows each step while the AI engine works, which takes about a minute. You can leave the page and come back, or cancel.
+3. Read the report. Each explanation says how strong its evidence is, and what supports and contradicts it. A label such as **E1** opens that evidence, with an example and what was searched.
+4. Under each explanation, choose **Accept**, **Reject** or **Mark as confirmed cause**, with a note if you like. A review cannot be removed, but a newer one replaces it.
+5. If a question is still open, choose **Follow up** and say where to look. The new investigation knows the earlier explanations and reviews.
+6. On the incident, comment, and then resolve and close it.
+
+"No cause found" is a valid result. The report then says what is not known. The rules behind all this are the same as for the API, and are explained below.
+
+### With the API
+
+The rest of this section is for scripts. The requests are for Bash; on Windows, use Git Bash. First [sign in](#accept-an-invite-and-sign-in), which puts the session in `cookies.txt` and sets `API` and `ORIGIN`.
 
 ### Connect services
 

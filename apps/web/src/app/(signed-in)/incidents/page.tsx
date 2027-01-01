@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { useEffect } from 'react'
 import { SelectField } from '@/components/form'
 import { Heading } from '@/components/heading'
 import { LoadMore } from '@/components/load-more'
@@ -23,9 +24,15 @@ export default function IncidentsPage() {
 
   // Anybody can write anything into an address, so only what the API knows is used.
   const status = STATUS_OPTIONS.find(({ value }) => value === params.get('status'))?.value ?? ''
-  const serviceId = UUID.test(params.get('serviceId') ?? '') ? params.get('serviceId')! : ''
+  const wanted = UUID.test(params.get('serviceId') ?? '') ? params.get('serviceId')! : ''
+  // Such as one of the organization that was active before.
+  const isGone = wanted !== '' && services.data?.services.every(({ id }) => id !== wanted) === true && !services.isValidating
+  const serviceId = isGone ? '' : wanted
   const query = toQuery({ status, serviceId })
   const { pages, failure, ...more } = useApiPages<IncidentList>(`incidents${query}`)
+  useEffect(() => {
+    if (isGone) router.replace(`/incidents${query}`)
+  }, [router, isGone, query])
   const incidents = pages?.flatMap((page) => page.incidents)
   const filter = (changes: { status?: string; serviceId?: string }) =>
     router.replace(`/incidents${toQuery({ status, serviceId, ...changes })}`)

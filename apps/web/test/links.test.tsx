@@ -122,3 +122,22 @@ test('a reset link that was used says so', async () => {
   await userEvent.type(await screen.findByLabelText('New password'), `${PASSWORD}{Enter}`)
   await screen.findByText('This link is not valid, or no longer works. Ask an admin for a new one.')
 })
+
+test('an invite goes on with the login if the session ends while it is open', async () => {
+  const api = openInvite(() => refuse(409, 'sign_in_required'), () => json(me()))
+  await userEvent.click(await screen.findByRole('button', { name: 'Join as ada@example.com' }))
+  await screen.findByText(/This email already has an account\. Sign in to join\./)
+  api.routes['POST /v1/auth/login'] = () => json({})
+  api.routes[ACCEPT] = () => json({})
+  await userEvent.type(screen.getByLabelText('Email'), 'ada@example.com')
+  await userEvent.type(screen.getByLabelText('Password'), `${PASSWORD}{Enter}`)
+  await waitFor(() => expect(router.path).toBe('/incidents'))
+})
+
+test('signing out of a session that has ended goes on too', async () => {
+  const api = openInvite(() => refuse(403, 'wrong_account'), () => json(me()))
+  api.routes['POST /v1/auth/logout'] = signedOut
+  await userEvent.click(await screen.findByRole('button', { name: 'Join as ada@example.com' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Sign out and go on' }))
+  await screen.findByLabelText('Your name')
+})

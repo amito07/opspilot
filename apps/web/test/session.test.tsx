@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { expect, test } from 'vitest'
 import MembersPage from '@/app/(signed-in)/members/page'
 import { Frame } from '@/components/frame'
-import { useApi } from '@/lib/api'
+import { request, useApi } from '@/lib/api'
 import { SessionProvider, useSession } from '@/lib/session'
 import { ACME, broken, empty, fakeApi, GLOBEX, json, me, refuse } from './fake-api'
 import { renderPage } from './page'
@@ -44,7 +44,7 @@ test('when the session has ended, hides everything and goes to the login', async
   await screen.findByText(/planted/)
   api.routes['GET /v1/auth/me'] = () => refuse(401, 'not_signed_in')
   fireEvent.focus(window)
-  await waitFor(() => expect(router.path).toBe(`/login?next=${encodeURIComponent('/incidents/1?a=b')}`))
+  await waitFor(() => expect(router.path).toBe(`/login?next=${encodeURIComponent('/incidents/1?a=b')}&ended=1`))
   expect(document.body.textContent).not.toContain('planted')
 })
 
@@ -141,4 +141,31 @@ test('a change made before the page knows of another organization names the one 
   await screen.findByText('You are now working in Globex.')
   expect(api.sent('PATCH', '/v1/organization').map(({ headers }) => headers.get('X-Organization-Id'))).toEqual([ACME.id])
   expect(screen.getByText('Only admins can see this.')).toBeTruthy()
+})
+
+test('somebody who was never signed in is not told that a session ended', async () => {
+  fakeApi({ 'GET /v1/auth/me': () => refuse(401, 'not_signed_in') })
+  router.go('/incidents')
+  show()
+  await waitFor(() => expect(router.path).toBe('/login?next=%2Fincidents'))
+})
+
+test('several requests that are refused together end the session once', async () => {
+  const slowly = (ms: number) => async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    return refuse(401, 'not_signed_in')
+  }
+  const api = fakeApi({ 'GET /v1/auth/me': () => json(me()), 'GET /v1/names': () => json({ names: ['planted'] }) })
+  router.go('/incidents/1')
+  show()
+  await screen.findByText(/planted/)
+  api.routes['GET /v1/names'] = slowly(30)
+  api.routes['GET /v1/auth/me'] = slowly(30)
+  void request('GET', 'names').catch(() => {})
+  void request('GET', 'names').catch(() => {})
+  fireEvent.focus(window)
+  const login = '/login?next=%2Fincidents%2F1&ended=1'
+  await waitFor(() => expect(router.path).toBe(login))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 60)))
+  expect(router.path).toBe(login)
 })

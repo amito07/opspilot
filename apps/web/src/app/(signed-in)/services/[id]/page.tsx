@@ -57,7 +57,7 @@ export default function ServicePage() {
         {!health.data ? (
           <Loading failure={health.error} />
         ) : (
-          health.data.environments.map((environment) => <EnvironmentHealth key={environment.id} environment={environment} />)
+          health.data.environments.map((environment) => <EnvironmentHealth key={environment.id} environment={environment} isAdmin={isAdmin} />)
         )}
       </section>
 
@@ -149,7 +149,13 @@ function ServiceLinks({ services }: { services: { id: string; name: string }[] }
   ))
 }
 
-function EnvironmentHealth({ environment }: { environment: ServiceHealth['environments'][number] }) {
+function EnvironmentHealth({
+  environment,
+  isAdmin,
+}: {
+  environment: ServiceHealth['environments'][number]
+  isAdmin: boolean
+}) {
   const { name, activeCredentials, lastContactAt, rejections } = environment
   return (
     <section>
@@ -160,6 +166,9 @@ function EnvironmentHealth({ environment }: { environment: ServiceHealth['enviro
         <dt>Active credentials</dt>
         <dd>{activeCredentials}</dd>
       </dl>
+      {activeCredentials === 0 && !isAdmin && (
+        <p>Nothing can arrive without a credential. Ask an admin of your organization to create one.</p>
+      )}
       {rejections.length > 0 && (
         <>
           <p>Rejected records:</p>

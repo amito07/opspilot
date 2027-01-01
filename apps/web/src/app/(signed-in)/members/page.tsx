@@ -26,6 +26,7 @@ export default function MembersPage() {
       <>
         <Heading title="Members" />
         <p>Only admins can see this.</p>
+        <p>Ask an admin of your organization.</p>
       </>
     )
   }

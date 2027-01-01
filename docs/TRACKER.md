@@ -1,7 +1,7 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 12 is done. Next is Phase 13 (UI part 2), which starts with its plan.
-**Progress:** 12 of 15 phases done
+**Now:** Phase 13 (UI part 2) is done. Next is the plan of Phase 14 (AI evaluation), which needs approval.
+**Progress:** 13 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
 
@@ -21,7 +21,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 10 | Investigation agent | A LangGraph agent with controlled tools, evidence rules and budgets | With the fake model, invented evidence is rejected, and scope and budget limits hold | 🟢 |
 | 11 | Local model | Investigate with a real AI model on this computer | `pnpm demo` prints a report written by `qwen3.5:4b`; a stopped Ollama or a missing model gives a clear message; telemetry goes only to Ollama | 🟢 |
 | 12 | UI part 1 | Login, services and incident screens | A browser test signs in, creates a credential and creates an incident | 🟢 |
-| 13 | UI part 2 | Live progress and report review | A browser test goes from incident to an accepted hypothesis | ⬜ |
+| 13 | UI part 2 | Live progress and report review | A browser test goes from incident to an accepted hypothesis | 🟢 |
 | 14 | AI evaluation | Measure investigation quality | Every scenario is correct in at least 4 of 5 runs with the local model, with speed recorded | ⬜ |
 | 15 | Trial ready | Safe to connect a real application | A backup is restored, the load test meets its targets, a data purge works and the integration guide has been followed end to end | ⬜ |
 
@@ -49,6 +49,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 2027-01-01 | 9 | 🟢 `pnpm smoke:jobs` on the running stack kills and stops the AI engine in the middle of an investigation: the killed one completes on its second attempt, the stopped one without losing an attempt, each with one report. Cancelled ones stay without a result, and two starts with one key give one investigation (12 of 12 checks with the real model, about 90 seconds, nothing left behind). Tests fail when a lost lease, the limit per organization, the check before saving, retries, giving back or cancelling is broken on purpose. With a wrong Ollama address, the demo still ends within its minute with the right sentence. 2,374 tests, lint and types pass, and so do the other smoke tests and the demo. The whole branch was reviewed independently, with no critical or important finding. |
 | 2027-01-01 | 10 | 🟢 Tests with the fake model show that invented evidence is asked about once more and then left out, and that no limit on services, checks, model calls, tokens or time is passed. They fail when any of these is broken on purpose. `pnpm smoke:agent` on the running stack investigates three scenarios (17 of 17 checks with the real model, 16 of 16 with the fake one, about a minute, nothing left behind): INC-002 has the deployment as evidence, INC-003 has the other service's, and INC-006 is `inconclusive`. 2,637 tests, lint and types pass, and so do the other smoke tests and the demo. The whole branch was reviewed independently. Its two important findings are fixed: one stray measurement could make the right cause look too early for its deployment, and unchanged evidence could push out changed evidence that was found later. |
 | 2027-01-01 | 12 | 🟢 `pnpm smoke:ui` on the running stack uses the pages in Chromium and Firefox: an admin opens an invite, creates a service, a credential and, with the keyboard alone, an incident, and a viewer can only read. Every page passes the accessibility check and fits a phone (29 of 29 checks, about half a minute, nothing left behind). Tests fail when any of 12 protections is taken out on purpose, such as the one against double submits. 2,754 tests, lint and types pass, and so do the other smoke tests and the demo, except `pnpm smoke:agent`, which fails in some runs because of the model (see the leftovers of Phase 10). The whole branch was reviewed independently. Its five important findings are fixed: a login before the page was ready put the password into the address, a slow double click changed the status twice, a change could land in another organization after a switch in another tab, Escape could lose a new key, and an edit could undo a colleague's. |
+| 2027-01-02 | 13 | 🟢 `pnpm smoke:ui` on the running stack goes from an incident to an accepted explanation in Chromium and Firefox, with the keyboard alone and the real model: start, steps, report, evidence, review with a note. A follow-up is started and cancelled, and a viewer can only read (33 of 33 checks, about a minute and a half, nothing left behind). It also passes with the fake model. Tests fail when any of 8 protections is taken out on purpose, such as the one that keeps text from becoming a link. 2,820 tests, lint and types pass, and so do the other smoke tests and the demo. The first of the last two runs of `pnpm check` failed on a busy computer (see the leftovers). The whole branch was reviewed independently. Its two important findings are fixed: an incident page stayed on "Running" after somebody else had started an investigation, and the login page often did not say that the session had ended. So are its smaller ones. |
 
 ## Phase 1 leftovers (minor)
 
@@ -81,7 +82,6 @@ The plan's own list of later work is in its last section. These came up while bu
 
 - Phase 15: the evidence queries have a 10-second limit, and a report now says which one took too long. It could be reached at roughly 1.5 million error logs, or 30,000 very long ones, in the window and the period before it.
 - Before a hosted model such as Gemini gets real telemetry: accepted data terms, an AI setting per organization, and scrubbing of every outgoing prompt.
-- Phase 13: check again how a report treats untrusted text when it is shown in a browser.
 - Phase 15: the data purge must also clear telemetry text kept in evidence and reports. Add counters for waiting jobs and model usage.
 - The database owner role, used by the operator command, can see and change every organization's jobs. Its queries on `jobs` must always filter by organization.
 - No test covers a value given to `--wait`, for example `--wait=yes`.
@@ -199,13 +199,15 @@ The plan's own list of later work is in its last section. These came up while bu
 - A password change is not in the audit log, because it belongs to an account and not to an organization. The same is true for using a reset link.
 - The list of services asks for the health of each one separately, which means many requests with hundreds of services.
 - `pnpm smoke:ui` does not run in CI, like the other smoke tests.
-- When the API is down, a login or sign-out says "This may have been saved", which makes no sense there.
-- After a session has ended, the login page says only "Sign in to go on", not why.
-- After a change of the status, the focus is lost, so a keyboard user starts at the top again.
-- After a switch of the organization in another tab, a filter by a service of the old one stays in the address, and the list looks empty.
-- An invite page on which the session ends must be opened again with the link.
-- A viewer is told that a page is for admins, or that nothing was received, but not whom to ask.
-- A second Enter right after a successful change of the password shows an error next to the success message.
+
+## Phase 13 leftovers
+
+The plan's own list of later work is in its last section. These came up while building.
+
+- `pnpm check` can fail on a busy computer. On 2027-01-02, two API tests that compute many password hashes took longer than their limit of 5 seconds, and a third one failed after them. Alone they take 1 to 2 seconds. They need a longer limit, or fewer tests at the same time.
+- `pnpm smoke:ui` does not cut the connection or end a session in a real browser. Only the web tests do.
+- With the real model, `pnpm smoke:ui` fails with a clear sentence if the model finds no explanation. Then run it again.
+- On the page of a finished investigation, a colleague's review appears only when the window gets the focus again.
 
 ## Documents
 
@@ -222,5 +224,6 @@ The plan's own list of later work is in its last section. These came up while bu
 - Phase 10 plan: `docs/superpowers/plans/2027-01-01-phase-10-investigation-agent.md`
 - Phase 12 plan: `docs/superpowers/plans/2027-01-01-phase-12-ui-part-1.md`
 - Phase 11 plan: `docs/superpowers/plans/2026-12-30-phase-11-local-model.md`
+- Phase 13 plan: `docs/superpowers/plans/2027-01-02-phase-13-ui-part-2.md`
 
 Each later phase gets its own detailed plan when the one before it is 🟢.

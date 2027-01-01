@@ -14,6 +14,9 @@ export interface Submission {
   failure: ApiFailure | null
 }
 
+// Within this time after a success, another submit is the rest of a double click.
+const DOUBLE_MS = 500
+
 /**
  * Sends a form at most once at a time. If `done` returns 'leaving', because it opens another page, the form stays
  * blocked until that page is there. What `check` finds is shown like a refusal by the API, and nothing is sent.
@@ -25,12 +28,13 @@ export function useSubmit<T>(
 ): Submission {
   // Not the state, which a second click in the same moment would not see yet.
   const isSending = useRef(false)
+  const succeededAt = useRef(-Infinity)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState<ApiFailure | null>(null)
 
   async function submit(event?: SyntheticEvent, choice?: string): Promise<void> {
     event?.preventDefault()
-    if (isSending.current) return
+    if (isSending.current || performance.now() - succeededAt.current < DOUBLE_MS) return
     const problem = check?.()
     if (problem) return setFailure(new ApiFailure('GET', 400, 'invalid_request', problem))
     isSending.current = true
@@ -38,7 +42,9 @@ export function useSubmit<T>(
     setFailure(null)
     let isLeaving = false
     try {
-      isLeaving = done(await send(choice)) === 'leaving'
+      const result = await send(choice)
+      succeededAt.current = performance.now()
+      isLeaving = done(result) === 'leaving'
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error
       setFailure(error)
