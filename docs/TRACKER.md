@@ -1,6 +1,6 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 12 is done. Next is Phase 13 (UI part 2), which starts with its plan.
+**Now:** The plan of Phase 13 (UI part 2) waits for approval.
 **Progress:** 12 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
@@ -222,5 +222,6 @@ The plan's own list of later work is in its last section. These came up while bu
 - Phase 10 plan: `docs/superpowers/plans/2027-01-01-phase-10-investigation-agent.md`
 - Phase 12 plan: `docs/superpowers/plans/2027-01-01-phase-12-ui-part-1.md`
 - Phase 11 plan: `docs/superpowers/plans/2026-12-30-phase-11-local-model.md`
+- Phase 13 plan: `docs/superpowers/plans/2027-01-02-phase-13-ui-part-2.md`
 
 Each later phase gets its own detailed plan when the one before it is 🟢.
