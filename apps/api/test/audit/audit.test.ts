@@ -204,6 +204,16 @@ const CHANGES: Record<string, (workspace: Workspace) => Change | Promise<Change>
       details: { role: 'engineer', email },
     }
   },
+  'DELETE v1/invites/:id': async (workspace) => {
+    const email = newEmail()
+    const { id } = await invite(workspace, email, 'viewer')
+    return {
+      request: () => send('delete', `invites/${id}`, workspace.admin.cookie),
+      action: 'invite.cancelled',
+      target: () => id,
+      details: { role: 'viewer', email },
+    }
+  },
   'POST v1/services': ({ admin }) => ({
     request: () => send('post', 'services', admin.cookie, { name: 'search', environments: ['staging', 'dev'] }),
     action: 'service.created',
@@ -412,8 +422,8 @@ describe('every change by a member leaves one entry', () => {
 })
 
 test('every route that changes something is in that table', () => {
-  // These change only the session of the person who asks.
-  const excused = ['POST v1/auth/logout', 'POST v1/auth/active-organization']
+  // These change only the session or the account of the person who asks.
+  const excused = ['POST v1/auth/logout', 'POST v1/auth/active-organization', 'PUT v1/auth/password']
   const changing = Object.entries(ROUTES)
     .filter(([route, access]) => !route.startsWith('GET ') && !['public', 'credential'].includes(access))
     .map(([route]) => route)

@@ -7,6 +7,7 @@ import { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
 import { lockForAdmin } from '../members/members.service.js'
 import { type NamedService, readDependencies, replaceDependencies } from './dependencies.js'
+import { type EnvironmentHealth, readHealth } from './health.js'
 
 export interface Environment {
   id: string
@@ -35,6 +36,10 @@ export class ServicesService {
 
   find(organizationId: string, serviceId: string): Promise<Service> {
     return this.tenants.run(organizationId, (trx) => readService(trx, serviceId))
+  }
+
+  health(organizationId: string, serviceId: string): Promise<{ environments: EnvironmentHealth[] }> {
+    return this.tenants.run(organizationId, (trx) => readHealth(trx, serviceId))
   }
 
   create(organizationId: string, callerId: string, name: string, environments: string[]): Promise<Service> {

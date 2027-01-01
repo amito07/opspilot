@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common'
+import { Inject, Injectable, NotFoundException } from '@nestjs/common'
 import { sql } from 'kysely'
 import type { Pool } from 'pg'
 import { OPERATOR, recordAudit } from '../audit/audit.js'
@@ -9,7 +9,7 @@ import { PG_POOL } from '../database/database.module.js'
 import { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
 import { readName } from '../http/input.js'
-import { lockOrganization } from './members.service.js'
+import { lockForAdmin, lockOrganization } from './members.service.js'
 
 // The same limit as in 0006_accounts.sql.
 const MAX_NAME_LENGTH = 80
@@ -25,6 +25,16 @@ const REFUSALS = new Map([
   ['wrong_account', new ApiError(403, 'wrong_account', 'This invite is for another account')],
   ['already_member', ALREADY_MEMBER],
 ])
+
+/** One that was neither accepted nor replaced. */
+export interface Invite {
+  id: string
+  email: string
+  role: Role
+  status: 'open' | 'expired'
+  createdAt: Date
+  expiresAt: Date
+}
 
 export interface NewInvite {
   organizationId: string
@@ -85,6 +95,51 @@ export class InvitesService {
 
   create(invite: NewInvite) {
     return createInvite(this.tenants, invite)
+  }
+
+  /** The newest first. */
+  list(organizationId: string): Promise<Invite[]> {
+    return this.tenants.run(organizationId, async (trx) => {
+      const rows = await trx
+        .selectFrom('invites')
+        .select(['id', 'email', 'role', 'created_at as createdAt', 'expires_at as expiresAt'])
+        // By the database's clock, which also decides whether a link still works.
+        .select(sql<Invite['status']>`case when expires_at > now() then 'open' else 'expired' end`.as('status'))
+        .where('accepted_at', 'is', null)
+        .where('replaced_at', 'is', null)
+        .orderBy('id', 'desc')
+        .execute()
+      // The table allows no other role.
+      return rows.map((row) => ({ ...row, role: row.role as Role }))
+    })
+  }
+
+  /** Cancelling again changes nothing. */
+  async cancel(organizationId: string, callerId: string, inviteId: string): Promise<void> {
+    await this.tenants.run(organizationId, async (trx) => {
+      await lockForAdmin(trx, organizationId, callerId)
+      const cancelled = await trx
+        .updateTable('invites')
+        .set({ replaced_at: sql`now()` })
+        .where('id', '=', inviteId)
+        .where('accepted_at', 'is', null)
+        .where('replaced_at', 'is', null)
+        .returning(['id', 'role', 'email'])
+        .executeTakeFirst()
+      if (cancelled) {
+        const { id, role, email } = cancelled
+        const actor = { type: 'user', id: callerId } as const
+        await recordAudit(trx, { organizationId, actor, action: 'invite.cancelled', targetId: id, details: { role, email } })
+        return
+      }
+      const earlier = await trx
+        .selectFrom('invites')
+        .select('id')
+        .where('id', '=', inviteId)
+        .where('replaced_at', 'is not', null)
+        .executeTakeFirst()
+      if (!earlier) throw new NotFoundException()
+    })
   }
 
   /**

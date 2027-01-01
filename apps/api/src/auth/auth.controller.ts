@@ -1,10 +1,11 @@
 import type { ServerResponse } from 'node:http'
-import { Body, Controller, Get, HttpCode, NotFoundException, Post, Req, Res } from '@nestjs/common'
+import { Body, Controller, Get, HttpCode, NotFoundException, Post, Put, Req, Res } from '@nestjs/common'
 import { ApiError } from '../http/api-error.js'
 import { readBody, readEmail, readId } from '../http/input.js'
 import { Access, type PublicRequest, type SessionRequest } from './access.guard.js'
 import { withHashingPlace } from './hashing-limit.js'
 import { LoginService } from './login.service.js'
+import { readPassword } from './password.js'
 import { clearSessionCookie, SessionStore, setSessionCookie } from './session.js'
 
 @Controller('v1/auth')
@@ -28,11 +29,7 @@ export class AuthController {
     // Around the count as well, so that a refusal for lack of a place uses up no attempt. It also checks no password,
     // so it cannot be used to guess more often.
     const token = await withHashingPlace(async () => {
-      const wait = await this.logins.countAttempt(email)
-      if (wait > 0) {
-        const message = 'Too many attempts for this email. Try again later'
-        throw new ApiError(429, 'too_many_attempts', message, undefined, wait)
-      }
+      await this.countAttempt(email)
       return this.logins.logIn(email, fields.password)
     })
     if (!token) throw new ApiError(401, 'invalid_login', 'The email or password is wrong')
@@ -61,11 +58,33 @@ export class AuthController {
     }
   }
 
+  /** Ends every other session of this person. */
+  @Put('password')
+  @HttpCode(204)
+  @Access('signed-in')
+  async changePassword(@Req() { session, sessionHash }: SessionRequest, @Body() body: unknown) {
+    const fields = readBody(body, ['currentPassword', 'newPassword'])
+    const newPassword = readPassword(fields.newPassword, 'newPassword')
+    // Counted like a login, because an open session must not allow more guesses than a login does.
+    const currentHash = await withHashingPlace(async () => {
+      await this.countAttempt(session.email)
+      return this.logins.checkPassword(session.email, fields.currentPassword)
+    })
+    const isChanged = currentHash !== null && (await this.logins.changePassword(session.userId, currentHash, newPassword, sessionHash))
+    if (!isChanged) throw new ApiError(403, 'wrong_password', 'The current password is wrong', { field: 'currentPassword' })
+  }
+
   @Post('active-organization')
   @HttpCode(204)
   @Access('signed-in')
   async switchOrganization(@Req() request: SessionRequest, @Body() body: unknown) {
     const organizationId = readId(readBody(body, ['organizationId']).organizationId, 'organizationId')
     if (!(await this.sessions.switchOrganization(request.sessionHash, organizationId))) throw new NotFoundException()
+  }
+
+  private async countAttempt(email: string): Promise<void> {
+    const wait = await this.logins.countAttempt(email)
+    if (wait === 0) return
+    throw new ApiError(429, 'too_many_attempts', 'Too many attempts for this email. Try again later', undefined, wait)
   }
 }

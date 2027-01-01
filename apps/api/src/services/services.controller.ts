@@ -24,6 +24,12 @@ export class ServicesController {
     return this.services.find(session.organizationId!, readId(id, 'id'))
   }
 
+  @Get(':id/health')
+  @Access('viewer')
+  health(@Req() { session }: SessionRequest, @Param('id') id: string) {
+    return this.services.health(session.organizationId!, readId(id, 'id'))
+  }
+
   @Post()
   @Access('admin')
   create(@Req() { session }: SessionRequest, @Body() body: unknown) {
