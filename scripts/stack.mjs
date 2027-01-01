@@ -6,7 +6,7 @@ import { resolve as resolvePath } from 'node:path'
 const API = 'http://127.0.0.1:3001/v1'
 const ROOT = resolvePath(import.meta.dirname, '..')
 const LAST_CHECKS_MS = 60_000
-const LOGGING_SERVICES = ['api', 'ai-engine', 'postgres']
+const LOGGING_SERVICES = ['api', 'web', 'ai-engine', 'postgres']
 // Children first, which is the order to delete in.
 const TABLES = [
   'audit_events',

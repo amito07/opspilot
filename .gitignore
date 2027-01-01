@@ -13,3 +13,6 @@ coverage/
 cookies.txt
 .superpowers/
 .claude/settings.local.json
+.next/
+next-env.d.ts
+*.tsbuildinfo

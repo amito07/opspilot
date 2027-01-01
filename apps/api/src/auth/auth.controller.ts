@@ -6,7 +6,7 @@ import { Access, type PublicRequest, type SessionRequest } from './access.guard.
 import { withHashingPlace } from './hashing-limit.js'
 import { LoginService } from './login.service.js'
 import { readPassword } from './password.js'
-import { clearSessionCookie, SessionStore, setSessionCookie } from './session.js'
+import { clearSessionCookie, type Membership, type Session, SessionStore, setSessionCookie } from './session.js'
 
 @Controller('v1/auth')
 export class AuthController {
@@ -50,10 +50,10 @@ export class AuthController {
   @Get('me')
   @Access('signed-in')
   async me(@Req() { session, sessionHash }: SessionRequest) {
-    const { userId: id, email, name, organizationId, organizationName, role } = session
+    const { userId: id, email, name } = session
     return {
       user: { id, email, name },
-      activeOrganization: organizationId && { id: organizationId, name: organizationName, role },
+      activeOrganization: readActive(session),
       organizations: await this.sessions.listOrganizations(sessionHash),
     }
   }
@@ -87,4 +87,8 @@ export class AuthController {
     if (wait === 0) return
     throw new ApiError(429, 'too_many_attempts', 'Too many attempts for this email. Try again later', undefined, wait)
   }
+}
+
+function readActive({ organizationId: id, organizationName: name, role }: Session): Membership | null {
+  return id !== null && name !== null && role !== null ? { id, name, role } : null
 }
