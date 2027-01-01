@@ -14,7 +14,7 @@ from app.evidence import (
     describe_period,
     has_baseline,
 )
-from app.job import Job, lock_job
+from app.job import Job, lock_job, lock_unfinished
 from app.llm import LlmFailed, LlmProvider, ModelAnswer, ModelHypothesis, build_prompt
 from app.tenant import tenant_transaction
 
@@ -52,7 +52,8 @@ class _Findings:
 async def investigate(connection: AsyncConnection[Any], job: Job, provider: LlmProvider) -> str:
     """Run an investigation, save the result and return its status.
 
-    After an error nothing of the result is saved, and `fail_investigation` should follow.
+    After an error nothing of the result is saved, and `fail_investigation` or `retry_later` should
+    follow.
     """
     async with tenant_transaction(connection, job.organization_id):
         findings = await _start(connection, job)
@@ -82,20 +83,10 @@ async def investigate(connection: AsyncConnection[Any], job: Job, provider: LlmP
 async def fail_investigation(
     connection: AsyncConnection[Any], job: Job, error_code: str
 ) -> tuple[str, str | None]:
-    """End an unfinished investigation as failed. Return the status and error code it has now.
-
-    A result can be saved although its COMMIT seemed to fail. Such an investigation stays as it is.
-    """
+    """End an unfinished investigation as failed. Return the status and error code it has now."""
     async with tenant_transaction(connection, job.organization_id):
-        cursor = await connection.execute(
-            "select status, error_code from investigations "
-            "where organization_id = %s and id = %s for update",
-            [job.organization_id, job.investigation_id],
-        )
-        row = await cursor.fetchone()
-        if row and row[0] not in ("queued", "running"):
-            return row[0], row[1]
-        await lock_job(connection, job)
+        if end := await lock_unfinished(connection, job):
+            return end
         await _finish(connection, job, "failed", error_code)
     return "failed", error_code
 

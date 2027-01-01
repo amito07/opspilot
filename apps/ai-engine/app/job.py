@@ -62,3 +62,58 @@ async def lock_job(connection: AsyncConnection[Any], job: Job) -> None:
     )
     if cursor.rowcount != 1:
         raise LeaseLost
+
+
+async def lock_unfinished(
+    connection: AsyncConnection[Any], job: Job
+) -> tuple[str, str | None] | None:
+    """Lock the job like `lock_job`. If the investigation has ended, return its status and code.
+
+    A result can be saved although its COMMIT seemed to fail. Such an investigation stays as it is.
+    """
+    cursor = await connection.execute(
+        "select status, error_code from investigations "
+        "where organization_id = %s and id = %s for update",
+        [job.organization_id, job.investigation_id],
+    )
+    row = await cursor.fetchone()
+    if row and row[0] not in ("queued", "running"):
+        return row[0], row[1]
+    await lock_job(connection, job)
+    return None
+
+
+async def retry_later(
+    connection: AsyncConnection[Any], job: Job, error_code: str, delay_seconds: float
+) -> tuple[str, str | None]:
+    """Queue the job again after a failure. Return the status and code of the investigation now."""
+    return await _queue_again(connection, job, job.attempt, error_code, delay_seconds)
+
+
+async def give_back(connection: AsyncConnection[Any], job: Job) -> tuple[str, str | None]:
+    """Queue the job again as if it had not been claimed. Return what `retry_later` does."""
+    return await _queue_again(connection, job, job.attempt - 1, None, 0)
+
+
+async def _queue_again(
+    connection: AsyncConnection[Any],
+    job: Job,
+    attempts: int,
+    error_code: str | None,
+    delay_seconds: float,
+) -> tuple[str, str | None]:
+    async with tenant_transaction(connection, job.organization_id):
+        if end := await lock_unfinished(connection, job):
+            return end
+        await connection.execute(
+            "update investigations set status = 'queued', error_code = %s "
+            "where organization_id = %s and id = %s",
+            [error_code, job.organization_id, job.investigation_id],
+        )
+        await connection.execute(
+            "update jobs set status = 'queued', attempts = %s, lease_token = null, "
+            "lease_expires_at = null, run_after = clock_timestamp() + make_interval(secs => %s) "
+            "where organization_id = %s and investigation_id = %s",
+            [attempts, delay_seconds, job.organization_id, job.investigation_id],
+        )
+    return "queued", error_code

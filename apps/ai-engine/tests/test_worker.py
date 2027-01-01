@@ -34,9 +34,17 @@ def settings_for(url: str = WORKER_URL) -> Settings:
     return load_settings({"DATABASE_URL": url, **FAKE_MODEL})
 
 
-def worker_for(provider: LlmProvider, url: str = WORKER_URL, **limits: float) -> Worker:
+def worker_for(
+    provider: LlmProvider,
+    url: str = WORKER_URL,
+    retry_delays: tuple[float, float] = (0, 0),
+    **limits: float,
+) -> Worker:
     return Worker(
-        settings_for(url), provider, **{"idle_seconds": 0.05, "error_seconds": 0.05, **limits}
+        settings_for(url),
+        provider,
+        retry_delays=retry_delays,
+        **{"idle_seconds": 0.05, "error_seconds": 0.05, **limits},
     )
 
 
@@ -95,15 +103,16 @@ class UnusualError(BaseException):
 
 
 class FailingProvider(FakeProvider):
-    """Fails the first time only."""
+    """Fails the first time, or the first few."""
 
-    def __init__(self, error: BaseException) -> None:
-        self.error: BaseException | None = error
+    def __init__(self, error: BaseException, times: int = 1) -> None:
+        self.error = error
+        self.times = times
 
     async def analyze(self, instructions: str, data: str) -> str:
-        if self.error:
-            error, self.error = self.error, None
-            raise error
+        if self.times:
+            self.times -= 1
+            raise self.error
         return await super().analyze(instructions, data)
 
 
@@ -131,18 +140,67 @@ async def test_marks_a_failed_investigation_and_takes_the_next_job(telemetry, er
     telemetry.log("pool empty")
     first = telemetry.start_investigation()
     second = telemetry.start_investigation()
-    async with running(worker_for(FailingProvider(error))):
+    async with running(worker_for(FailingProvider(error, times=3))):
         await wait_for_status(telemetry, first, "failed", "internal_error", "failed")
         await wait_for_status(telemetry, second, *COMPLETED)
+    assert (telemetry.attempts(first), telemetry.attempts(second)) == (3, 1)
 
 
-async def test_names_the_failure_of_the_model_and_takes_the_next_job(telemetry):
+@pytest.mark.parametrize(
+    ("code", "attempts"),
+    [
+        ("llm_unavailable", 3),
+        ("llm_error", 3),
+        ("invalid_model_output", 3),
+        ("llm_model_missing", 1),
+        ("timeout", 1),
+    ],
+)
+async def test_names_the_failure_of_the_model_and_takes_the_next_job(telemetry, code, attempts):
     telemetry.log("pool empty")
     first = telemetry.start_investigation()
     second = telemetry.start_investigation()
-    async with running(worker_for(FailingProvider(LlmFailed("llm_unavailable")))):
-        await wait_for_status(telemetry, first, "failed", "llm_unavailable", "failed")
+    async with running(worker_for(FailingProvider(LlmFailed(code), times=attempts))):
+        await wait_for_status(telemetry, first, "failed", code, "failed")
         await wait_for_status(telemetry, second, *COMPLETED)
+    assert telemetry.attempts(first) == attempts
+    assert ended(telemetry, first) == [{"status": "failed", "errorCode": code}]
+
+
+def ended(telemetry, investigation_id: UUID) -> list[dict[str, str]]:
+    """What the audit log says about the end of an investigation."""
+    rows = telemetry.admin.execute(
+        "select details from audit_events "
+        "where target_id = %s and action = 'investigation.finished' order by id",
+        [investigation_id],
+    ).fetchall()
+    return [details for (details,) in rows]
+
+
+async def test_tries_again_after_a_failure(telemetry):
+    telemetry.log("pool empty")
+    investigation_id = telemetry.start_investigation()
+    async with running(worker_for(FailingProvider(LlmFailed("llm_unavailable")))):
+        await wait_for_status(telemetry, investigation_id, *COMPLETED)
+    assert telemetry.attempts(investigation_id) == 2
+    assert len(telemetry.saved("investigation_reports", "id", investigation_id)) == 1
+    assert ended(telemetry, investigation_id) == [{"status": "completed"}]
+
+
+async def test_does_other_work_until_it_tries_again(telemetry):
+    telemetry.log("pool empty")
+    first = telemetry.start_investigation()
+    second = telemetry.start_investigation()
+    provider = FailingProvider(LlmFailed("llm_unavailable"))
+    async with running(worker_for(provider, retry_delays=(30, 60))):
+        await wait_for_status(telemetry, second, *COMPLETED)
+        assert telemetry.status(first) == ("queued", "llm_unavailable", "queued")
+        [(wait,)] = telemetry.saved("jobs", "extract(epoch from run_after - now())", first)
+        assert 20 < wait <= 30
+        telemetry.admin.execute(
+            "update jobs set run_after = now() where investigation_id = %s", [first]
+        )
+        await wait_for_status(telemetry, first, *COMPLETED)
 
 
 async def test_gives_up_after_the_time_limit(telemetry):
@@ -193,22 +251,17 @@ async def test_reconnects_after_losing_the_connection_while_idle(telemetry):
         await wait_for_status(telemetry, telemetry.start_investigation(), *COMPLETED)
 
 
-@pytest.mark.parametrize(
-    ("answer", "error_code"), [(None, "internal_error"), ("not json", "invalid_model_output")]
-)
-async def test_reconnects_after_losing_the_connection_in_the_middle_of_a_job(
-    telemetry, answer, error_code
-):
+@pytest.mark.parametrize("answer", [None, "not json"])
+async def test_reconnects_after_losing_the_connection_in_the_middle_of_a_job(telemetry, answer):
     telemetry.log("pool empty")
-    first = telemetry.start_investigation()
-    second = telemetry.start_investigation()
+    investigation_id = telemetry.start_investigation()
     provider = HeldProvider(answer)
     async with running(worker_for(provider)):
         await asyncio.wait_for(provider.asked.wait(), 10)
         assert end_worker_connections(telemetry) == 1
         provider.released.set()
-        await wait_for_status(telemetry, first, "failed", error_code, "failed")
-        await wait_for_status(telemetry, second, *COMPLETED)
+        await wait_for_status(telemetry, investigation_id, *COMPLETED)
+    assert telemetry.attempts(investigation_id) == 2
 
 
 class Proxy:
@@ -311,11 +364,11 @@ async def test_keeps_a_result_whose_commit_was_not_confirmed(telemetry, proxy, c
         await asyncio.wait_for(provider.asked.wait(), 10)
         proxy.loses_commit_reply = True
         provider.released.set()
-        await wait_until(lambda: "investigation_finished" in caplog.text)
+        await wait_until(lambda: "attempt_finished" in caplog.text)
     assert not proxy.loses_commit_reply
     assert [line["errorType"] for line in log_lines(caplog, "worker_error")] == ["OperationalError"]
     assert telemetry.status(investigation_id) == COMPLETED
-    [finished] = log_lines(caplog, "investigation_finished")
+    [finished] = log_lines(caplog, "attempt_finished")
     assert (finished["status"], finished["errorCode"]) == ("completed", None)
 
 
@@ -323,7 +376,7 @@ async def test_goes_on_when_a_failure_cannot_be_saved(telemetry, monkeypatch, ca
     async def refuse(*_: object) -> tuple[str, str | None]:
         raise psycopg.OperationalError(SECRET)
 
-    monkeypatch.setattr(worker_module, "fail_investigation", refuse)
+    monkeypatch.setattr(worker_module, "retry_later", refuse)
     caplog.set_level(logging.INFO)
     telemetry.log("pool empty")
     first = telemetry.start_investigation()
@@ -333,7 +386,7 @@ async def test_goes_on_when_a_failure_cannot_be_saved(telemetry, monkeypatch, ca
     assert telemetry.status(first) == ("running", None, "running")
     errors = [line["errorType"] for line in log_lines(caplog, "worker_error")]
     assert errors == ["ValueError", "OperationalError"]
-    finished = log_lines(caplog, "investigation_finished")[0]
+    finished = log_lines(caplog, "attempt_finished")[0]
     assert (finished["status"], finished["errorCode"]) == (None, "internal_error")
 
 
@@ -450,7 +503,7 @@ def log_lines(caplog: pytest.LogCaptureFixture, event: str) -> list[dict[str, ob
 async def test_logs_ids_and_status_but_no_telemetry(telemetry, caplog, capfd):
     caplog.set_level(logging.INFO)
     telemetry.log(SECRET)
-    failed = telemetry.start_investigation(SECRET)
+    retried = telemetry.start_investigation(SECRET)
     completed = telemetry.start_investigation(SECRET)
     url = WORKER_URL.replace("worker_dev", "wrong-password")
     async with running(worker_for(FakeProvider(), url)):
@@ -458,32 +511,41 @@ async def test_logs_ids_and_status_but_no_telemetry(telemetry, caplog, capfd):
     async with running(worker_for(FailingProvider(ValueError(SECRET)))):
         await wait_for_status(telemetry, completed, *COMPLETED)
 
-    assert log_lines(caplog, "investigation_started") == [
-        {"event": "investigation_started", "investigationId": str(id), "status": "running"}
-        for id in (failed, completed)
+    assert log_lines(caplog, "attempt_started") == [
+        {"event": "attempt_started", "investigationId": str(id), "attempt": attempt}
+        for id, attempt in ((retried, 1), (retried, 2), (completed, 1))
     ]
-    finished = log_lines(caplog, "investigation_finished")
+    finished = log_lines(caplog, "attempt_finished")
     for line in finished:
         duration = line.pop("durationMs")
         assert isinstance(duration, int)
         assert 0 <= duration < 15_000
     assert finished == [
         {
-            "event": "investigation_finished",
-            "investigationId": str(failed),
-            "status": "failed",
+            "event": "attempt_finished",
+            "investigationId": str(retried),
+            "attempt": 1,
+            "status": "queued",
             "errorCode": "internal_error",
         },
         {
-            "event": "investigation_finished",
+            "event": "attempt_finished",
+            "investigationId": str(retried),
+            "attempt": 2,
+            "status": "completed",
+            "errorCode": None,
+        },
+        {
+            "event": "attempt_finished",
             "investigationId": str(completed),
+            "attempt": 1,
             "status": "completed",
             "errorCode": None,
         },
     ]
     assert log_lines(caplog, "worker_error")[-1] == {
         "event": "worker_error",
-        "investigationId": str(failed),
+        "investigationId": str(retried),
         "errorType": "ValueError",
     }
     captured = capfd.readouterr()
@@ -516,21 +578,66 @@ def test_health_and_ready_still_answer_while_the_worker_runs(telemetry):
         assert (ready.status_code, ready.json()) == (200, {"status": "ready"})
 
 
-def test_shutdown_does_not_wait_forever_for_a_job(telemetry, monkeypatch):
-    class SilentProvider(FakeProvider):
-        async def analyze(self, instructions: str, data: str) -> str:
-            await asyncio.Event().wait()
-            raise AssertionError
+@pytest.mark.parametrize("can_save", [True, False])
+def test_shutdown_does_not_wait_forever_for_a_job(telemetry, monkeypatch, can_save):
+    async def hang(*_: object) -> None:
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(main_module, "SHUTDOWN_SECONDS", 0.2)
-    monkeypatch.setattr(main_module, "create_provider", lambda _: SilentProvider())
+    monkeypatch.setattr(main_module, "create_provider", lambda _: EndlessProvider())
+    if not can_save:
+        monkeypatch.setattr(worker_module, "give_back", hang)
     telemetry.log("pool empty")
     investigation_id = telemetry.start_investigation()
     with client_for():
         wait_in_thread(lambda: telemetry.status(investigation_id)[0] == "running")
         started = time.monotonic()
     assert time.monotonic() - started < 5
-    assert telemetry.status(investigation_id) == ("running", None, "running")
+    # If it cannot be given back, its lease runs out.
+    status = "queued" if can_save else "running"
+    assert telemetry.status(investigation_id) == (status, None, status)
+
+
+class EndlessProvider(FakeProvider):
+    async def analyze(self, instructions: str, data: str) -> str:
+        await asyncio.Event().wait()
+        raise AssertionError
+
+
+async def test_gives_an_unfinished_job_back(telemetry):
+    telemetry.log("pool empty")
+    investigation_id = telemetry.start_investigation()
+    worker = worker_for(EndlessProvider())
+    task = asyncio.create_task(worker.run())
+    await wait_until(lambda: telemetry.status(investigation_id)[0] == "running")
+    worker.abandon()
+    await asyncio.wait_for(task, 5)
+    assert telemetry.status(investigation_id) == ("queued", None, "queued")
+    assert telemetry.attempts(investigation_id) == 0
+    async with running(worker_for(FakeProvider())):
+        await wait_for_status(telemetry, investigation_id, *COMPLETED)
+    assert telemetry.attempts(investigation_id) == 1
+    assert ended(telemetry, investigation_id) == [{"status": "completed"}]
+
+
+async def test_connections_do_not_hold_locks_or_hang_forever():
+    connection = await worker_for(FakeProvider())._connect()
+    async with connection:
+        cursor = await connection.execute("show idle_in_transaction_session_timeout")
+        assert await cursor.fetchone() == ("30s",)
+        parameters = connection.info.get_parameters()
+    assert parameters["keepalives_idle"] == "10"
+    assert parameters["keepalives_interval"] == "5"
+    assert parameters["keepalives_count"] == "3"
+
+
+async def test_the_server_ends_a_transaction_that_is_left_open(monkeypatch):
+    monkeypatch.setattr(worker_module, "IDLE_IN_TRANSACTION_SECONDS", 1)
+    async with await worker_for(FakeProvider())._connect() as connection:
+        await connection.execute("begin")
+        await asyncio.sleep(1.5)
+        with pytest.raises(psycopg.errors.IdleInTransactionSessionTimeout):
+            await connection.execute("select 1")
 
 
 @contextmanager
@@ -566,9 +673,9 @@ def test_the_program_prints_only_its_log_lines_on_stdout(telemetry, tmp_path, fr
         with urllib.request.urlopen(f"http://127.0.0.1:{free_port}/health", timeout=5) as response:
             assert response.status == 200
         investigation_id = telemetry.start_investigation()
-        wait_in_thread(lambda: "investigation_finished" in output.read_text())
+        wait_in_thread(lambda: "attempt_finished" in output.read_text())
     lines = [json.loads(line) for line in output.read_text().splitlines()]
-    assert [line["event"] for line in lines] == ["investigation_started", "investigation_finished"]
+    assert [line["event"] for line in lines] == ["attempt_started", "attempt_finished"]
     assert lines[1]["investigationId"] == str(investigation_id)
     assert lines[1]["status"] == "completed"
 

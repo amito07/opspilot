@@ -141,6 +141,12 @@ Hypothesis 2                 Evidence: WEAK
 
   test.each([
     ['queued', null, 'The investigation is waiting to start.'],
+    [
+      'queued',
+      'llm_unavailable',
+      'The investigation is waiting to start again. The last attempt failed because the AI model could not be reached. Is Ollama running?',
+    ],
+    ['queued', 'constructor', 'The investigation is waiting to start again. The last attempt failed for an unknown reason.'],
     ['running', null, 'The investigation is running.'],
     ['cancelled', null, 'The investigation was cancelled.'],
     ['failed', 'llm_not_configured', 'The investigation failed because no AI model is configured.'],

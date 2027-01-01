@@ -13,13 +13,19 @@ from psycopg.pq import TransactionStatus
 from app.config import Settings
 from app.deadline import TimeLimitReached, within
 from app.investigation import InvestigationFailed, fail_investigation, investigate
-from app.job import MAX_ATTEMPTS, Job, LeaseLost, claim_job
+from app.job import MAX_ATTEMPTS, Job, LeaseLost, claim_job, give_back, retry_later
 from app.lease import hold_lease
 from app.llm import LlmProvider
 
 logger = logging.getLogger(__name__)
 
 type Connection = AsyncConnection[Any]
+
+# Another attempt would end the same way, or cost as much time again.
+_FINAL_FAILURES = ("llm_model_missing", "timeout", "worker_lost")
+
+# After this time the server frees the locks of a worker that is gone.
+IDLE_IN_TRANSACTION_SECONDS = 30
 
 
 class Worker:
@@ -36,6 +42,8 @@ class Worker:
         database_seconds: float = 15,
         # How often a lease is renewed. A cancelled investigation is noticed at the same time.
         renew_seconds: float = 10,
+        # Before the second and the third attempt.
+        retry_delays: tuple[float, float] = (5, 20),
         idle_seconds: float = 1,
         error_seconds: float = 2,
     ) -> None:
@@ -44,9 +52,11 @@ class Worker:
         self._investigation_seconds = investigation_seconds
         self._database_seconds = database_seconds
         self._renew_seconds = renew_seconds
+        self._retry_delays = retry_delays
         self._idle_seconds = idle_seconds
         self._error_seconds = error_seconds
         self._stopping = asyncio.Event()
+        self._abandoned = asyncio.Event()
         self._connection: Connection | None = None
 
     @property
@@ -56,6 +66,11 @@ class Worker:
     def stop(self) -> None:
         """Let the current investigation finish, and take no other."""
         self._stopping.set()
+
+    def abandon(self) -> None:
+        """End the current investigation at once and give it back for another worker."""
+        self._stopping.set()
+        self._abandoned.set()
 
     async def run(self) -> None:
         try:
@@ -75,24 +90,46 @@ class Worker:
 
     async def _process(self, job: Job) -> None:
         started = time.monotonic()
-        investigation_id = str(job.investigation_id)
-        _log("investigation_started", investigationId=investigation_id, status="running")
-        status: str | None = None
-        error_code: str | None = None
+        fields = {"investigationId": str(job.investigation_id), "attempt": job.attempt}
+        _log("attempt_started", **fields)
         try:
-            status, error_code = await self._attempt(job)
-            if error_code:
-                status, error_code = await self._save_failure(job, error_code)
+            status, error_code = await self._run_attempt(job)
         except LeaseLost:
             # Whoever has the job now, or cancelled it, has said how it goes on.
-            _log("lease_lost", investigationId=investigation_id)
+            _log("lease_lost", **fields)
             return
         _log(
-            "investigation_finished",
-            investigationId=investigation_id,
-            status=status,  # null when the failure could not be saved
+            "attempt_finished",
+            **fields,
+            status=status,  # null when it could not be saved
             errorCode=error_code,
             durationMs=round((time.monotonic() - started) * 1000),
+        )
+
+    async def _run_attempt(self, job: Job) -> tuple[str | None, str | None]:
+        """Return the status and error code that the investigation has afterwards."""
+        attempt = asyncio.create_task(self._attempt(job))
+        abandoned = asyncio.create_task(self._abandoned.wait())
+        try:
+            await asyncio.wait({attempt, abandoned}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            abandoned.cancel()
+            if not attempt.done():
+                attempt.cancel()
+                await asyncio.wait({attempt})
+        if attempt.cancelled():
+            return await self._save(job, None, lambda connection: give_back(connection, job))
+        status, error_code = attempt.result()
+        if error_code is None:
+            return status, None
+        code = error_code
+        if code in _FINAL_FAILURES or job.attempt >= MAX_ATTEMPTS:
+            return await self._save(
+                job, code, lambda connection: fail_investigation(connection, job, code)
+            )
+        delay = self._retry_delays[job.attempt - 1]
+        return await self._save(
+            job, code, lambda connection: retry_later(connection, job, code, delay)
         )
 
     async def _attempt(self, job: Job) -> tuple[str | None, str | None]:
@@ -116,13 +153,15 @@ class Worker:
             log_error(error, job.investigation_id)
             return None, "internal_error"
 
-    async def _save_failure(self, job: Job, error_code: str) -> tuple[str | None, str | None]:
-        """Return the status and error code that the investigation has now."""
+    async def _save(
+        self,
+        job: Job,
+        error_code: str | None,
+        save: Callable[[Connection], Coroutine[Any, Any, tuple[str, str | None]]],
+    ) -> tuple[str | None, str | None]:
+        """Save how an attempt without a result ended. If that fails, the lease runs out."""
         try:
-            return await self._use_connection(
-                self._database_seconds,
-                lambda connection: fail_investigation(connection, job, error_code),
-            )
+            return await self._use_connection(self._database_seconds, save)
         except LeaseLost:
             raise
         except Exception as error:
@@ -158,7 +197,12 @@ class Worker:
             self._database_url,
             autocommit=True,
             connect_timeout=5,
-            options="-c statement_timeout=10000",
+            options="-c statement_timeout=10000 "
+            f"-c idle_in_transaction_session_timeout={IDLE_IN_TRANSACTION_SECONDS}s",
+            # Notices within 25 seconds that the other side is gone.
+            keepalives_idle=10,
+            keepalives_interval=5,
+            keepalives_count=3,
         )
 
 
