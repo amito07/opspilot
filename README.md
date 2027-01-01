@@ -24,6 +24,7 @@ On Linux, Ollama listens only on the computer's own address, which containers ca
 | `pnpm smoke:simulator` | Load all seven simulated incidents, check that they are stored completely and give no answer away, then remove them |
 | `pnpm smoke:jobs` | Kill and stop the AI engine in the middle of test investigations, cancel others, check that none is lost, then remove them. Takes about a minute and a half, in which the AI engine is away a few times. Other investigations go on afterwards |
 | `pnpm smoke:agent` | Investigate three simulated incidents, check that every cause rests on evidence that changed and that the limits hold, then remove them. Takes about a minute |
+| `pnpm smoke:ui` | Use the web app in Chromium and Firefox as an admin and a viewer, check every page for accessibility and on a phone's width, then remove what it created. Takes about half a minute. Download the browsers once with `pnpm exec playwright install chromium firefox` |
 | `pnpm demo` | Send an incident's telemetry, have it investigated, print and check the report, then remove it. See [Demo](#demo) |
 | `pnpm simulate` | List realistic incidents, or load one to look at. See [Simulate an incident](#simulate-an-incident) |
 | `pnpm check` | Run linting, type checks and tests, then the speed tests on their own. Starts its own test database in Docker |
@@ -82,7 +83,9 @@ In INC-003 and INC-004, the cause is in another service. Loading them also decla
 
 People join an organization with an invite. Each has a role there: a `viewer` reads, an `engineer` also works on incidents, and an `admin` also manages members, services and credentials.
 
-**The pages for signing in and for opening links arrive in Phase 12.** Until then, an invite or a password reset is only a token, and you send the requests below yourself. They are for Bash; on Windows, use Git Bash. The stack must be running.
+With the stack running, open **http://localhost:3000**. Use `localhost` and not `127.0.0.1`, because the API accepts changes only from that address. Chrome, Edge and Firefox work. **Safari does not**: it keeps the session only with `https`, which arrives in Phase 15.
+
+Everything below also works through the API, with the requests shown. They are for Bash; on Windows, use Git Bash.
 
 ### Invite the first admin
 
@@ -92,11 +95,13 @@ Create an [organization](docs/sending-telemetry.md#create-a-credential), then in
 pnpm operator invite-admin --organization <organization ID> --email ada@example.com
 ```
 
-Give the token only to that person: OpsPilot sends no email, so whoever uses it first owns the account. It works once, within 72 hours. A new invite for the same email replaces it.
+Put the token behind `http://localhost:3000/invite#` and give that link only to that person: OpsPilot sends no email, so whoever uses it first owns the account. It works once, within 72 hours. A new invite for the same email replaces it.
 
 The same command helps an organization that has lost its admins, but only with an email that is not a member yet. If the new admin should be somebody who is already a member, invite another address first. Whoever joins with it can then [promote that member](#invite-others-and-reset-a-password).
 
 ### Accept an invite and sign in
+
+In the browser, open the link and choose a name and a password. Afterwards, sign in at http://localhost:3000. With the API:
 
 `Origin` must be the `WEB_ORIGIN` [setting](#settings), or the API refuses every change. The session is kept in the file `cookies.txt`. It is as good as a password, so delete it when you are done.
 
@@ -130,7 +135,9 @@ A session ends after 12 hours without use, and after 7 days in any case. After 1
 
 ### Invite others and reset a password
 
-As an admin, invite a colleague, and list the members with their IDs:
+As an admin, open **Members**. There you invite people, change roles, remove members and make reset links. Each link is shown once. Everybody changes their own password under their name, at the top right, which signs out their other browsers.
+
+With the API, invite a colleague, and list the members with their IDs:
 
 ```bash
 curl -b cookies.txt "$API/invites" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
@@ -166,14 +173,14 @@ curl "$API/password-resets/$TOKEN" -H "Origin: $ORIGIN" -H "Content-Type: applic
   --data @- <<<"{ \"password\": \"$PASSWORD\" }"
 ```
 
-- **Hand over the token, never a password that you set yourself.** Whoever knows a password can use it wherever that account is a member, now or later. There is no way yet to change your own password.
+- **Hand over the token, never a password that you set yourself.** Whoever knows a password can use it wherever that account is a member, now or later. If an admin made your reset link, no one else knows the password that you choose with it.
 - A reset token works once, within 24 hours, and only while the admin who made it is still an admin.
-- An admin cannot reset a member who is also in another organization. The operator can, after making sure who is asking: `pnpm operator reset-password --email grace@example.com` prints the token.
+- An admin cannot reset a member who is also in another organization. The operator can, after making sure who is asking: `pnpm operator reset-password --email grace@example.com` prints the token, which goes behind `http://localhost:3000/reset#`.
 - A removed member keeps the account. If they are invited again but forgot the password, they need that operator command first, because accepting the invite requires signing in.
 
 ## Investigate an incident
 
-An engineer or an admin does this through the API. The screens for it arrive in Phases 12 and 13. The service must have [a credential](docs/sending-telemetry.md#create-a-credential) and have sent its logs and metrics. The AI model writes the report, and it can be wrong, as the [demo](#demo) explains.
+In the browser, an engineer or an admin creates an incident under **Incidents**, comments on it and changes its status. Starting an investigation and reading its report need the API until Phase 13. The service must have [a credential](docs/sending-telemetry.md#create-a-credential) and have sent its logs and metrics. The AI model writes the report, and it can be wrong, as the [demo](#demo) explains.
 
 The requests are for Bash; on Windows, use Git Bash. First [sign in](#accept-an-invite-and-sign-in), which puts the session in `cookies.txt` and sets `API` and `ORIGIN`.
 
@@ -351,12 +358,13 @@ If the AI engine is stopped during an investigation, it gives the investigation 
 
 | Service | Port |
 |---|---|
+| Web app | 3000 |
 | API | 3001 |
 | AI engine | 8000 |
 | Postgres | 5434 |
 | Test Postgres | 5435 |
 
-Every app has `/health` (it is running) and `/ready` (it can reach the database).
+The API and the AI engine have `/health` (it is running) and `/ready` (it can reach the database).
 
 ## Settings
 

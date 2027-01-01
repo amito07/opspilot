@@ -6,7 +6,7 @@ import { resolve as resolvePath } from 'node:path'
 const API = 'http://127.0.0.1:3001/v1'
 const ROOT = resolvePath(import.meta.dirname, '..')
 const LAST_CHECKS_MS = 60_000
-const LOGGING_SERVICES = ['api', 'ai-engine', 'postgres']
+const LOGGING_SERVICES = ['api', 'web', 'ai-engine', 'postgres']
 // Children first, which is the order to delete in.
 const TABLES = [
   'audit_events',
@@ -276,6 +276,7 @@ let webOrigin
 /** Asks the running API which website it accepts changes from. Run this before the first `call`. */
 export async function readWebOrigin() {
   webOrigin = (await compose(['exec', '-T', 'api', 'printenv', 'WEB_ORIGIN'])).stdout.trim()
+  return webOrigin
 }
 
 /** Sends a request as this person, and keeps the session cookie that comes back, as a browser would. */

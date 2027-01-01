@@ -73,6 +73,8 @@ const ALLOWED_EXCEPTIONS = new Set<string>([
   // link's own account, after it has checked the rule for the link again.
   'opspilot_api can execute security definer function app.check_password_reset(bytea)',
   'opspilot_api can execute security definer function app.use_password_reset(bytea,text)',
+  // This needs the current password hash of the account, which only `app.find_login` gives for an email.
+  'opspilot_api can execute security definer function app.change_password(uuid,text,text,bytea)',
   // Names the people in the audit log, also those who have left. Returns only accounts with an entry in the current
   // organization, which it filters by itself.
   'opspilot_api can execute security definer function app.find_actors(uuid[])',

@@ -1,6 +1,8 @@
 packages:
   - apps/api
+  - apps/web
 
-# This script only checks for a prebuilt binary, which is already installed.
+# These scripts only check for a prebuilt binary, which is already installed.
 allowBuilds:
   "@swc/core": false
+  sharp: false

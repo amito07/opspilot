@@ -44,9 +44,22 @@ export class AccessGuard implements CanActivate {
 
     const session = request.sessionHash && (await this.sessions.find(request.sessionHash))
     if (!session) throw new ApiError(401, 'not_signed_in', 'Sign in first')
-    if (access !== 'signed-in') checkRole(session, access)
+    if (access !== 'signed-in') {
+      checkOrganization(session, request.headers['x-organization-id'])
+      checkRole(session, access)
+    }
     request.session = session
     return true
+  }
+}
+
+/**
+ * All tabs of a browser share one active organization. A page names the one it shows, so that what it sends cannot
+ * end up in another, after a switch that it does not know of yet. Without the header, nothing is checked.
+ */
+function checkOrganization({ organizationId }: Session, shown: string | string[] | undefined): void {
+  if (shown !== undefined && shown !== organizationId) {
+    throw new ApiError(409, 'organization_changed', 'This page belongs to another organization than the active one')
   }
 }
 

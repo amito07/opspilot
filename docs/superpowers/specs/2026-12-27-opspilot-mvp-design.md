@@ -79,8 +79,7 @@ Python worker (LangGraph) --redacted context--> Ollama (local model)
 
 - **`apps/api` (NestJS):** authentication, authorization, ingestion, incidents, reviews and all migrations.
 - **`apps/ai-engine` (Python):** a worker process. FastAPI serves only `/health` and `/ready`. No public endpoints.
-- **`apps/web` (Next.js):** UI only. It calls the API and never the database.
-- **`packages/api-contracts`:** OpenAPI output and generated TypeScript types.
+- **`apps/web` (Next.js):** UI only. It calls the API and never the database. Its server forwards `/v1/*` to the API, so the browser knows one address and the session cookie needs no exception. Its types come from the API's code, and are removed when it is built.
 - **`simulator/`:** sends telemetry through the public ingestion API, never directly to the database. Each load gets an environment of its own, so scenarios mix neither with each other nor with real telemetry.
 
 **Ingestion has no queue.** The PRD queues before normalizing. Queuing raw payloads would store data before redaction, so the API redacts in memory and inserts bounded batches directly.
@@ -278,7 +277,7 @@ GET    /audit-events
 
 A follow-up is a new investigation with `parentInvestigationId` and an optional note of up to 500 characters. The note is treated as user input, not as instructions that can widen scope.
 
-**Screens:** (1) login; (2) services and credentials, including connection health and organization settings; (3) incident list and creation; (4) incident detail with live progress, polled every 2 seconds; (5) report review.
+**Screens:** (1) login; (2) services and credentials, including connection health, and members with the organization's name; (3) incident list and creation; (4) incident detail with live progress, polled every 2 seconds; (5) report review.
 
 ```text
 INC-014  Payment API latency          sev2  investigating

@@ -1,8 +1,8 @@
 import type { ServerResponse } from 'node:http'
-import { Body, Controller, HttpCode, Param, Post, Req, Res } from '@nestjs/common'
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Req, Res } from '@nestjs/common'
 import { Access, type PublicRequest, type SessionRequest } from '../auth/access.guard.js'
 import { readRole, SessionStore, setSessionCookie } from '../auth/session.js'
-import { readBody, readEmail } from '../http/input.js'
+import { readBody, readEmail, readId } from '../http/input.js'
 import { InvitesService } from './invites.service.js'
 
 @Controller('v1/invites')
@@ -11,6 +11,19 @@ export class InvitesController {
     private readonly invites: InvitesService,
     private readonly sessions: SessionStore,
   ) {}
+
+  @Get()
+  @Access('admin')
+  async list(@Req() { session }: SessionRequest) {
+    return { invites: await this.invites.list(session.organizationId!) }
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @Access('admin')
+  async cancel(@Req() { session }: SessionRequest, @Param('id') id: string) {
+    await this.invites.cancel(session.organizationId!, session.userId, readId(id, 'id'))
+  }
 
   @Post()
   @Access('admin')

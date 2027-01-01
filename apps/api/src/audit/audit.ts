@@ -14,6 +14,7 @@ export type AuditAction =
   | 'member.removed'
   | 'invite.created'
   | 'invite.accepted'
+  | 'invite.cancelled'
   | 'password_reset.created'
   | 'password_reset.used'
   | 'service.created'

@@ -15,6 +15,7 @@
     "smoke:simulator": "node scripts/smoke-simulator.mjs",
     "smoke:jobs": "node scripts/smoke-jobs.mjs",
     "smoke:agent": "node scripts/smoke-agent.mjs",
+    "smoke:ui": "node scripts/smoke-ui.mjs",
     "demo": "node scripts/demo.mjs",
     "simulate": "node scripts/simulate.mjs",
     "operator": "docker compose run --rm operator",
@@ -23,10 +24,17 @@
     "check": "pnpm run db:test && pnpm run --no-bail --aggregate-output \"/^check:/\" && pnpm run speed",
     "check:api-lint": "pnpm --filter @opspilot/api lint",
     "check:api-types": "pnpm --filter @opspilot/api typecheck",
+    "check:web-lint": "pnpm --filter @opspilot/web lint",
+    "check:web-types": "pnpm --filter @opspilot/web typecheck",
+    "check:web-test": "pnpm --filter @opspilot/web test",
     "check:api-test": "pnpm --filter @opspilot/api test",
     "check:ai-lint": "uv run --directory apps/ai-engine ruff check .",
     "check:ai-format": "uv run --directory apps/ai-engine ruff format --check .",
     "check:ai-types": "uv run --directory apps/ai-engine mypy app",
     "check:ai-test": "uv run --directory apps/ai-engine pytest"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1"
   }
 }

@@ -561,3 +561,61 @@ test('prints and repeats no token, password or email, also when the database fai
   const seen = output.text() + responses.map(({ text, headers }) => text + JSON.stringify(headers)).join()
   for (const secret of [token, email, PASSWORD]) expect(seen).not.toContain(secret)
 })
+
+const invitesOf = async (cookie: string) =>
+  ((await http.get('/v1/invites').set('Cookie', cookie).expect(200)).body as { invites: Record<string, string>[] }).invites
+
+const cancel = (cookie: string, id: string) =>
+  http.delete(`/v1/invites/${id}`).set('Origin', WEB_ORIGIN).set('Cookie', cookie)
+
+test('lists the invites that wait, the newest first and without their tokens', async () => {
+  const workspace = await addWorkspace()
+  const { cookie } = workspace
+  const create = async (email: string, role: Role) =>
+    (await post('invites', cookie, { email, role }).expect(201)).body as { id: string; token: string }
+  const names = ['old', 'expired', 'joined', 'open'].map((name) => `${name}-${randomBytes(6).toString('hex')}@example.com`)
+  const [oldEmail, expiredEmail, joinedEmail, openEmail] = names as [string, string, string, string]
+  await create(oldEmail, 'viewer')
+  const replacement = await create(oldEmail, 'engineer')
+  const expired = await create(expiredEmail, 'viewer')
+  await queryAsAdmin(`update invites set expires_at = now() - interval '1 minute' where id = $1`, [expired.id])
+  const joined = await create(joinedEmail, 'viewer')
+  await accept(joined.token, { name: 'Grace', password: PASSWORD }).expect(200)
+  const open = await create(openEmail, 'admin')
+
+  const text = expect.any(String) as string
+  const invites = await invitesOf(cookie)
+  expect(invites).toEqual([
+    { id: open.id, email: openEmail, role: 'admin', status: 'open', createdAt: text, expiresAt: text },
+    expect.objectContaining({ id: expired.id, status: 'expired' }),
+    expect.objectContaining({ id: replacement.id, role: 'engineer', status: 'open' }),
+  ])
+  for (const { token } of [replacement, open]) {
+    expect(JSON.stringify(invites)).not.toContain(token)
+    expect(JSON.stringify(invites)).not.toContain(hashToken(token)!.toString('hex'))
+  }
+})
+
+test('cancels an invite, and its link stops working', async () => {
+  const { cookie } = await addWorkspace()
+  const email = `cancel-${randomBytes(6).toString('hex')}@example.com`
+  const body = (await post('invites', cookie, { email, role: 'viewer' }).expect(201)).body as unknown
+  const { id, token } = body as { id: string; token: string }
+  await cancel(cookie, id).expect(204)
+  await cancel(cookie, id).expect(204)
+  expect(await invitesOf(cookie)).toEqual([])
+  await accept(token, { name: 'Grace', password: PASSWORD }).expect(404)
+  const entries = await queryAsAdmin('select 1 from audit_events where target_id = $1 and action = $2', [id, 'invite.cancelled'])
+  expect(entries).toHaveLength(1)
+})
+
+test('cannot cancel an accepted invite, or one of another organization', async () => {
+  const [{ cookie }, other] = [await addWorkspace(), await addWorkspace()]
+  const email = `stays-${randomBytes(6).toString('hex')}@example.com`
+  const body = (await post('invites', cookie, { email, role: 'viewer' }).expect(201)).body as unknown
+  const { id, token } = body as { id: string; token: string }
+  await cancel(other.cookie, id).expect(404)
+  expect(await invitesOf(other.cookie)).toEqual([])
+  await accept(token, { name: 'Grace', password: PASSWORD }).expect(200)
+  await cancel(cookie, id).expect(404)
+})

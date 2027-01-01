@@ -6,12 +6,12 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/api/package.json apps/api/
 
 FROM base AS build
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --filter @opspilot/api
 COPY apps/api apps/api
 RUN pnpm --filter @opspilot/api build
 
 FROM base AS production-dependencies
-RUN pnpm install --frozen-lockfile --prod
+RUN pnpm install --frozen-lockfile --prod --filter @opspilot/api
 
 FROM node:26-bookworm-slim
 ENV NODE_ENV=production

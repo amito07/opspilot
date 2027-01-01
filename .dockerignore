@@ -8,3 +8,5 @@
 .superpowers
 apps/ai-engine
 docs
+**/.next
+**/*.tsbuildinfo

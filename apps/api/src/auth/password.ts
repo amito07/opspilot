@@ -48,8 +48,8 @@ export function isPassword(value: unknown): value is string {
 }
 
 /** The rule for a new password. A login uses `isPassword`, because there it is just a wrong password. */
-export function readPassword(value: unknown): string {
-  if (!isPassword(value)) throw invalidField('password', `must have ${MIN_LENGTH} to ${MAX_LENGTH} characters`)
+export function readPassword(value: unknown, field = 'password'): string {
+  if (!isPassword(value)) throw invalidField(field, `must have ${MIN_LENGTH} to ${MAX_LENGTH} characters`)
   return value
 }
 
