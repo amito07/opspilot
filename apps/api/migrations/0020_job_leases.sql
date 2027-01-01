@@ -56,3 +56,27 @@ end
 $$;
 revoke execute on function app.claim_job() from public;
 grant execute on function app.claim_job() to opspilot_worker;
+
+-- Ends an unfinished investigation of the current organization, and its job. Returns the status from before, or null if
+-- there is no such investigation. The API may not change either table itself.
+create function app.cancel_investigation(id uuid) returns text
+  language plpgsql volatile security definer set search_path = pg_catalog, pg_temp
+as $$
+declare
+  earlier text;
+begin
+  -- Locked before the job, as the worker does. What is being saved at this moment is waited for.
+  select v.status into earlier from public.investigations v
+    where v.organization_id = app.current_org_id() and v.id = cancel_investigation.id for update;
+  if earlier in ('queued', 'running') then
+    update public.investigations v set status = 'cancelled', error_code = null, finished_at = now()
+      where v.organization_id = app.current_org_id() and v.id = cancel_investigation.id;
+    update public.jobs j
+      set status = 'cancelled', finished_at = now(), lease_token = null, lease_expires_at = null
+      where j.organization_id = app.current_org_id() and j.investigation_id = cancel_investigation.id;
+  end if;
+  return earlier;
+end
+$$;
+revoke execute on function app.cancel_investigation(uuid) from public;
+grant execute on function app.cancel_investigation(uuid) to opspilot_api;

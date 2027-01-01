@@ -28,6 +28,7 @@ export type AuditAction =
   | 'incident.commented'
   | 'investigation.started'
   | 'investigation.finished'
+  | 'investigation.cancelled'
   | 'hypothesis.reviewed'
 
 /**

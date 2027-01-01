@@ -159,12 +159,11 @@ class Telemetry:
 
     def cancel(self, investigation_id: UUID) -> None:
         """What the API does when a person cancels."""
-        self.admin.execute(
-            "with v as (update investigations set status = 'cancelled' where id = %s) "
-            "update jobs set status = 'cancelled', lease_token = null, lease_expires_at = null "
-            "where investigation_id = %s",
-            [investigation_id, investigation_id],
-        )
+        with self.admin.transaction():
+            self.admin.execute(
+                "select set_config('app.org_id', %s, true)", [str(self.place.organization_id)]
+            )
+            self.admin.execute("select app.cancel_investigation(%s)", [investigation_id])
 
     def saved_investigation(self, columns: str, investigation_id: UUID) -> list[tuple[Any, ...]]:
         return self.admin.execute(

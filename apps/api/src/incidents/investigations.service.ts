@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common'
-import type { Transaction } from 'kysely'
+import { sql, type Transaction } from 'kysely'
+import { recordAudit } from '../audit/audit.js'
 import type { Database } from '../database/schema.js'
 import { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
@@ -59,6 +60,28 @@ export class InvestigationsService {
 
   find(organizationId: string, investigationId: string): Promise<Investigation> {
     return this.tenants.run(organizationId, (trx) => findInvestigation(trx, investigationId))
+  }
+
+  /** Takes effect at once. The worker notices it soon after, and can save nothing in between. */
+  cancel(organizationId: string, callerId: string, investigationId: string): Promise<Investigation> {
+    return this.tenants.run(organizationId, async (trx) => {
+      const { rows } = await sql<{ earlier: string | null }>`
+        select app.cancel_investigation(${investigationId}) as earlier`.execute(trx)
+      const investigation = await findInvestigation(trx, investigationId)
+      // Cancelling again changes nothing.
+      if (rows[0]?.earlier === 'cancelled') return investigation
+      if (investigation.status !== 'cancelled') {
+        throw new ApiError(409, 'investigation_finished', 'The investigation has already finished')
+      }
+      await recordAudit(trx, {
+        organizationId,
+        actor: { type: 'user', id: callerId },
+        action: 'investigation.cancelled',
+        targetId: investigationId,
+        incidentId: investigation.incidentId,
+      })
+      return investigation
+    })
   }
 
   /** Every text is as stored, so it can hold anything that a model or a log line can. */

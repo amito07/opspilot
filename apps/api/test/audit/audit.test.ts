@@ -305,6 +305,20 @@ const CHANGES: Record<string, (workspace: Workspace) => Change | Promise<Change>
       details: {},
     }
   },
+  'POST v1/investigations/:id/cancel': async (workspace) => {
+    const incidentId = await addIncident(workspace)
+    const started = await send('post', `incidents/${incidentId}/investigations`, workspace.admin.cookie, {})
+      .set('Idempotency-Key', 'key')
+      .expect(201)
+    const { id } = started.body as { id: string }
+    return {
+      request: () => send('post', `investigations/${id}/cancel`, workspace.admin.cookie, {}),
+      action: 'investigation.cancelled',
+      target: () => id,
+      incident: () => incidentId,
+      details: {},
+    }
+  },
   'POST v1/hypotheses/:id/reviews': async (workspace) => {
     const id = await addIncident(workspace)
     const { id: investigationId, hypotheses } = await addResult(workspace.id, id)

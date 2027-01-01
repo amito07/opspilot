@@ -150,6 +150,31 @@ test('leaves a job alone that is to run later', async () => {
   expect(await claim()).toEqual([first(later)])
 })
 
+test('never claims a cancelled job', async () => {
+  const job = await queueJob(a)
+  await admin.query('begin')
+  try {
+    await admin.query(`select set_config('app.org_id', $1, true)`, [a.id])
+    await admin.query('select app.cancel_investigation($1)', [job.investigation_id])
+  } finally {
+    await admin.query('commit')
+  }
+  expect(await claim()).toEqual([])
+})
+
+test('the API role can cancel only with the function', async () => {
+  const api = new Client({ connectionString: urls.api })
+  await api.connect()
+  try {
+    for (const table of ['jobs', 'investigations']) {
+      await expect(api.query(`update ${table} set status = 'cancelled'`)).rejects.toMatchObject({ code: '42501' })
+    }
+    await expect(worker.query('select app.cancel_investigation($1)', [a.id])).rejects.toMatchObject({ code: '42501' })
+  } finally {
+    await api.end()
+  }
+})
+
 test('a job has a lease exactly while it runs', async () => {
   const job = await queueJob(a)
   await expect(change(job, `status = 'running'`)).rejects.toMatchObject({ code: '23514' })

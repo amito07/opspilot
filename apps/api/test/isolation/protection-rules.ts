@@ -27,8 +27,10 @@ const ALLOWED_EXCEPTIONS = new Set<string>([
   // another organization. The owner's queries on jobs must therefore filter by organization themselves.
   'jobs: policy job_lookup does not limit rows to the current organization',
   'jobs: policy job_claiming does not limit rows to the current organization',
-  // That search. It takes one queued job and returns only its id, organization and investigation.
+  // That search. It takes one job and returns only its organization, investigation, lease and attempt.
   'opspilot_worker can execute security definer function app.claim_job()',
+  // Changes one investigation and its job to cancelled. It filters by the current organization itself.
+  'opspilot_api can execute security definer function app.cancel_investigation(uuid)',
   // Accounts, sessions and login attempts belong to no organization. The policies are only for the owner, as
   // above, and the functions below are the only way for an app role to reach these tables.
   'identity.users: policy account_lookup does not limit rows to the current organization',

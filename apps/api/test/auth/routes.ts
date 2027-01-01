@@ -36,6 +36,7 @@ export const ROUTES = {
   'POST v1/incidents/:id/comments': 'engineer',
   'POST v1/incidents/:id/investigations': 'engineer',
   'GET v1/investigations/:id': 'viewer',
+  'POST v1/investigations/:id/cancel': 'engineer',
   'GET v1/investigations/:id/report': 'viewer',
   'GET v1/investigations/:id/evidence/:evidenceId': 'viewer',
   'POST v1/hypotheses/:id/reviews': 'engineer',
