@@ -139,6 +139,12 @@ def test_the_data_never_gets_too_long(text):
         assert [number for number in kept if number % 3] == changed
 
 
+def test_one_item_stays_even_if_the_rest_is_too_long():
+    """Without any label, no answer would be possible."""
+    items = {"E1": evidence(), "E2": evidence(changed=False)}
+    assert build_data({"title": "x" * MAX_DATA_BYTES}, items)[1] == ["E1"]
+
+
 def test_examples_are_left_out_before_evidence():
     items = {f"E{number}": evidence(excerpt="1" * 300) for number in range(1, 31)}
     data, labels = build_data(ABOUT, items)

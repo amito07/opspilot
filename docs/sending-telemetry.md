@@ -178,7 +178,7 @@ JSON
 | `description` | No | Up to 1,000 characters. Scrubbed like a log message |
 | `eventId` | No | As for logs |
 
-Deployments have no attributes. An investigation reads those in the incident's window and up to an hour before it.
+Deployments have no attributes. An investigation reads those in the incident's window and in the time before it: as long as the window, but at least an hour.
 
 ## The answer
 
