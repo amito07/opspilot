@@ -74,6 +74,10 @@ const ALLOWED_EXCEPTIONS = new Set<string>([
   // Names the people in the audit log, also those who have left. Returns only accounts with an entry in the current
   // organization, which it filters by itself.
   'opspilot_api can execute security definer function app.find_actors(uuid[])',
+  // Neither takes an argument. The first creates empty days for telemetry, the second removes only days that are
+  // older than the time that database setup has set.
+  'opspilot_api can execute security definer function app.create_telemetry_days()',
+  'opspilot_api can execute security definer function app.drop_expired_telemetry()',
 ])
 
 const NOT_SYSTEM_SCHEMA = `n.nspname not in ('pg_catalog', 'information_schema') and n.nspname !~ '^pg_(toast|temp)'`

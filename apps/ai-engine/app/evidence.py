@@ -37,7 +37,12 @@ with records as materialized (
   order by record_count desc, pattern
   limit 5
 )
-select *, (select left(message, 300) from application_logs where id = source_ids[1]) as excerpt
+select *, (
+  -- The period limits this to its own days. Without it, Postgres would search every day.
+  select left(message, 300) from application_logs
+  where organization_id = %(organization_id)s and id = source_ids[1]
+    and timestamp >= %(start)s and timestamp < %(end)s
+) as excerpt
 from patterns
 order by record_count desc, pattern
 """

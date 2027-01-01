@@ -68,6 +68,8 @@ interface TelemetryTable {
   service_id: string
   environment_id: string
   timestamp: Date
+  /** The same for a record that is sent again. */
+  record_key: Generated<Buffer>
   /** Written as JSON text. */
   attributes: ColumnType<Record<string, unknown>, string>
   received_at: Generated<Date>

@@ -97,6 +97,7 @@ async def test_ignores_other_services_environments_and_organizations(worker, tel
 
 
 async def test_returns_at_most_five_log_items_and_five_metrics(worker, telemetry):
+    telemetry.create_day(DURING)
     telemetry.admin.execute(
         "insert into application_logs "
         "(organization_id, service_id, environment_id, timestamp, severity, message) "

@@ -7,6 +7,7 @@ import { Client, type QueryResultRow } from 'pg'
 import request from 'supertest'
 import { expect, vi } from 'vitest'
 import { AppModule } from '../src/app.module.js'
+import type { AppConfig } from '../src/config.js'
 import { hashPassword } from '../src/auth/password.js'
 import type { Role } from '../src/auth/session.js'
 import { testUrls } from './test-database.js'
@@ -20,13 +21,14 @@ export const WEB_ORIGIN = 'https://web.test'
 const APP_NAME = `test-${randomBytes(8).toString('hex')}`
 const APP_DATABASE_URL = `${testUrls.api}?application_name=${APP_NAME}`
 
-/** The real app, logging everything. `prepare` runs before it starts. */
+/** The real app, logging everything. `prepare` runs before it starts, and `config` replaces single settings. */
 export async function startApp(
   prepare: (app: NestExpressApplication) => void,
   controllers: Type<unknown>[] = [],
+  config: Partial<AppConfig> = {},
 ): Promise<{ app: NestExpressApplication; http: Http }> {
   const module = await Test.createTestingModule({
-    imports: [AppModule.register({ port: 0, databaseUrl: APP_DATABASE_URL, webOrigin: WEB_ORIGIN })],
+    imports: [AppModule.register({ port: 0, databaseUrl: APP_DATABASE_URL, webOrigin: WEB_ORIGIN, ...config })],
     controllers,
   }).compile()
   const app = module.createNestApplication<NestExpressApplication>({

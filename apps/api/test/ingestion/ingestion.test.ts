@@ -108,6 +108,7 @@ test('stores logs under the credential’s organization, service and environment
       organization_id: organizationId,
       service_id: serviceId,
       environment_id: environmentId,
+      record_key: expect.any(Buffer) as Buffer,
       timestamp: new Date(timestamp),
       severity: 'ERROR',
       message: 'connection pool exhausted',

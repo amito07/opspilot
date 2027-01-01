@@ -78,6 +78,10 @@ class Telemetry:
         self.elsewhere = elsewhere
         self.scope = Scope(*place, start=START, end=END)
 
+    def create_day(self, at: datetime) -> None:
+        # Setup creates only the days around today, and these tests use fixed dates.
+        self.admin.execute("select telemetry.create_day(%s)", [at.astimezone(UTC).date()])
+
     def log(
         self,
         message: str,
@@ -85,6 +89,7 @@ class Telemetry:
         severity: str = "ERROR",
         place: Place | None = None,
     ) -> UUID:
+        self.create_day(at)
         row = self.admin.execute(
             "insert into application_logs "
             "(organization_id, service_id, environment_id, timestamp, severity, message) "
@@ -103,6 +108,7 @@ class Telemetry:
         unit: str | None = "ms",
         place: Place | None = None,
     ) -> UUID:
+        self.create_day(at)
         row = self.admin.execute(
             "insert into metric_samples "
             "(organization_id, service_id, environment_id, timestamp, name, type, value, unit) "
