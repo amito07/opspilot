@@ -1,9 +1,11 @@
+import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { request, SafeError, send } from '../scripts/stack.mjs'
+import { KEY, operator, request, SafeError, send, UUID } from '../scripts/stack.mjs'
 import { PERIOD_MINUTES } from './timeline.mjs'
 
 const MINUTE_MS = 60_000
 const MAX_BATCH = 500
+const CAPABILITIES = ['--capabilities', 'logs,metrics,deployments', '--expires-in-days', '1']
 
 /** The time in which an incident happens: up to the last whole minute, by the server's clock. */
 export async function findWindow(key) {
@@ -32,4 +34,24 @@ export async function sendTelemetry(key, telemetry) {
     }
   }
   return counts
+}
+
+/** Sends everything of a scenario to this organization and creates its incident. */
+export async function loadScenario(scenario, organizationId) {
+  const organization = ['--organization', organizationId]
+  // One of its own, so that it mixes neither with another scenario nor with a real service's records.
+  const environment = `production-${randomBytes(3).toString('hex')}`
+  const placeOf = (service) => [...organization, '--service', service, '--environment', environment]
+  const createKey = (service) => operator(['create-credential', ...placeOf(service), ...CAPABILITIES], KEY)
+
+  const key = await createKey(scenario.service)
+  const { start, end } = await findWindow(key)
+  const sent = {}
+  for (const [service, telemetry] of Object.entries(scenario.tell(start))) {
+    sent[service] = await sendTelemetry(service === scenario.service ? key : await createKey(service), telemetry)
+  }
+  const window = ['--from', new Date(start).toISOString(), '--to', new Date(end).toISOString()]
+  const about = ['--title', scenario.title, '--severity', scenario.severity]
+  const incidentId = await operator(['create-incident', ...placeOf(scenario.service), ...about, ...window], UUID)
+  return { incidentId, environment, sent }
 }

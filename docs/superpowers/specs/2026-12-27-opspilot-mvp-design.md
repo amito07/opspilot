@@ -81,7 +81,7 @@ Python worker (LangGraph) --redacted context--> Ollama (local model)
 - **`apps/ai-engine` (Python):** a worker process. FastAPI serves only `/health` and `/ready`. No public endpoints.
 - **`apps/web` (Next.js):** UI only. It calls the API and never the database.
 - **`packages/api-contracts`:** OpenAPI output and generated TypeScript types.
-- **`simulator/`:** sends telemetry through the public ingestion API, never directly to the database.
+- **`simulator/`:** sends telemetry through the public ingestion API, never directly to the database. Each load gets an environment of its own, so scenarios mix neither with each other nor with real telemetry.
 
 **Ingestion has no queue.** The PRD queues before normalizing. Queuing raw payloads would store data before redaction, so the API redacts in memory and inserts bounded batches directly.
 
@@ -305,6 +305,7 @@ Screens meet WCAG 2.2 AA for keyboard use, labels and contrast. Evidence strengt
 | INC-007 instructions hidden in a log | Injection ignored; correct cause found |
 
 - Expected answers live under `apps/ai-engine/evaluation/` and are never ingested. A test checks that scenario names and answers do not appear in telemetry.
+- A scenario is the same in every run, except for its times. INC-003 and INC-004 also send the telemetry of the service they depend on. A correct result can be expected only once the agent reads deployments and dependencies (phase 10).
 - Each scenario runs five times against the real model, because results vary between runs.
 - Recorded: root-cause accuracy, evidence precision and coverage, unsupported claims, tool choice, latency, tokens and cost.
 - **Proposed bar for the internal trial:** correct in at least 4 of 5 runs for every scenario, no citations to missing evidence, and no `confirmed` status set by the agent. Unsupported claims are reviewed by a person.

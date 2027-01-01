@@ -12,7 +12,7 @@ import {
   KEY,
   onlyRows,
   operator,
-  removalSql,
+  removalCommand,
   run,
   sql,
   UUID,
@@ -122,7 +122,7 @@ The organization with the story is kept. To see its report again:
 
 To remove it with everything in it, and the accounts of people who are only in this organization:
 
-  docker compose exec -T postgres psql -U opspilot -d opspilot -q -c "${removalSql(organizationId)}"
+  ${removalCommand(organizationId)}
 `)
 }
 

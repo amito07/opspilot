@@ -21,7 +21,9 @@ On Linux, Ollama listens only on the computer's own address, which containers ca
 | `pnpm smoke:ingest` | Send test data with fake secrets, check that it is stored correctly and once, that no secret is, and that the limit per minute works, then remove it |
 | `pnpm smoke:login` | Check sign-in, roles, invites and password resets with test accounts, then remove them |
 | `pnpm smoke:incidents` | Take a test incident from its creation to its end, check the report, the audit log and that another organization sees nothing, then remove it |
+| `pnpm smoke:simulator` | Load all seven simulated incidents, check that they are stored completely and give no answer away, then remove them |
 | `pnpm demo` | Send an incident's telemetry, have it investigated, print and check the report, then remove it. See [Demo](#demo) |
+| `pnpm simulate` | List realistic incidents, or load one to look at. See [Simulate an incident](#simulate-an-incident) |
 | `pnpm check` | Run linting, type checks and tests, then the speed tests on their own. Starts its own test database in Docker |
 | `pnpm speed` | Check that scrubbing stays fast on hostile input. Takes about a minute and a half |
 | `pnpm db:test` | Recreate the test databases, for running one app's tests on its own |
@@ -53,6 +55,24 @@ If the investigation fails, the last lines say why:
 | The AI model reported an error | Look at Ollama's own log. Often there is too little free memory |
 
 If the AI engine does not start, `docker compose logs ai-engine` says why. An older `.env` may still say `LLM_PROVIDER=gemini`, which no longer exists: remove that line.
+
+## Simulate an incident
+
+With the stack running, `pnpm simulate` lists seven incidents. Load one by its ID, or all of them:
+
+```bash
+pnpm simulate INC-003
+pnpm simulate all
+```
+
+Each has a quiet half hour and then half an hour of trouble, up to now. It is sent through the public API, as a real application would do it. For each incident, the command prints how to start its investigation.
+
+- **The data stays** until you remove it. Without more options, it goes into a new organization, and the last lines are the command that removes it.
+- `--organization <organization ID>` loads into an organization that exists already, for example one that you can [sign in](#sign-in) to. There is no command that removes only the simulated data from it.
+- Each load gets an environment of its own, such as `production-3fa2c1`, so it mixes neither with another one nor with real telemetry.
+- What caused each incident is in [expected.json](apps/ai-engine/evaluation/expected.json). Nothing in the telemetry says it in those words.
+
+**OpsPilot cannot solve all of them yet.** An investigation reads the logs and metrics of one service. Deployments (INC-002, INC-005) and the other service's telemetry (INC-003, INC-004) are stored, but are used only from Phase 10 on.
 
 ## Sign in
 

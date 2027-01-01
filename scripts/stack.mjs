@@ -23,9 +23,10 @@ const TABLES = [
   'incident_comments',
   'incidents',
   'ingestion_rejections',
-  'deployment_events',
+  // In the order in which the removal of old days locks them, or the two could block each other.
   'metric_series',
   'metric_samples',
+  'deployment_events',
   'application_logs',
   'ingestion_usage',
   'integration_credentials',
@@ -46,6 +47,8 @@ export const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const ACCOUNT = /^[0-9a-f-]{36} [0-9a-f]{64}$/
 export const KEY = /^opk_[0-9a-f]{16}_([\w-]{43})$/
 export const TOKEN = /^[\w-]{43}$/
+// What an operator command says about its input. It holds no data.
+const OPERATOR_REFUSAL = /^No organization has that ID$/
 const COOKIE = /^(__Host-opspilot_session=([\w-]{43})); Path=\/; HttpOnly; Secure; SameSite=Lax$/
 
 /** An error whose message is safe to print. */
@@ -89,11 +92,15 @@ export function compose(args, { input = '', signal = working, detached = false, 
   })
 }
 
+/**
+ * Runs an operator command. Without its dependencies, because the stack is running already and setting up the database
+ * again takes longer than the command.
+ */
 export async function operator(args, expected) {
   working.throwIfAborted()
   // Finishes even after Ctrl+C, because an organization can only be removed once its ID is known.
-  const options = { signal: AbortSignal.timeout(30_000), detached: true }
-  const { stdout } = await compose(['run', '--rm', '-T', 'operator', ...args], options)
+  const options = { signal: AbortSignal.timeout(30_000), detached: true, safeLine: OPERATOR_REFUSAL }
+  const { stdout } = await compose(['run', '--rm', '--no-deps', '-T', 'operator', ...args], options)
   const result = stdout.trim()
   if (!expected.test(result)) throw new SafeError(`The operator command ${args[0]} printed something unexpected`)
   return result
@@ -186,6 +193,11 @@ function ofAccounts(accounts) {
       return [table, `${column} in (select ${key} from (${accounts}) a)`]
     }),
   )
+}
+
+/** The command that removes an organization, for a script that keeps one. */
+export function removalCommand(organizationId) {
+  return `docker compose exec -T postgres psql -U opspilot -d opspilot -q -c "${removalSql(organizationId)}"`
 }
 
 function ownedBy(table, organizationId) {
