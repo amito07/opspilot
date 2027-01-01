@@ -478,3 +478,7 @@ dialog::backdrop {
     margin-left: 0;
   }
 }
+
+.pair {
+  display: contents;
+}
