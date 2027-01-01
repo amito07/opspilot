@@ -119,7 +119,10 @@ async function useBrowser(name, type, origin, toRemove) {
       key = secret('a key', await field.inputValue())
       if (!KEY.test(key)) throw new SafeError('the key has the wrong form')
       await inspect(page, 'new credential')
-      await page.keyboard.press('Escape')
+      // After a few times, browsers no longer ask the page.
+      for (let presses = 0; presses < 5; presses++) await page.keyboard.press('Escape')
+      await dialog.getByText('You have not copied it').waitFor()
+      if ((await field.inputValue()) !== key) throw new SafeError('another key is shown')
       await dialog.getByRole('button', { name: 'Close without copying' }).click()
       await dialog.waitFor({ state: 'detached' })
       const kept = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.body.innerHTML]))
@@ -173,7 +176,14 @@ async function useBrowser(name, type, origin, toRemove) {
       if ((await page.locator('img').count()) > 0) throw new SafeError('the title became HTML')
     })
 
-    await does('the incident is resolved, closed and reopened', async () => {
+    await does('a slow double click changes the status once, and it is resolved, closed and reopened', async () => {
+      await button('Mark as investigating').hover()
+      await page.mouse.down({ clickCount: 1 })
+      await page.mouse.up({ clickCount: 1 })
+      await button('Mark as investigating').waitFor({ state: 'detached' })
+      await page.mouse.down({ clickCount: 2 })
+      await page.mouse.up({ clickCount: 2 })
+      await page.getByText('changed the status from open to investigating').waitFor()
       for (const [text, next] of [['Resolve', 'Close'], ['Close', 'Reopen'], ['Reopen', 'Resolve']]) {
         await button(text).click()
         await button(next).waitFor()
@@ -216,7 +226,14 @@ async function useBrowser(name, type, origin, toRemove) {
       await inspect(page, 'account')
       const password = newPassword()
       const second = await open()
-      await second.goto('/login')
+      // On a slow connection, the form must not be there before its scripts.
+      await second.route('**/*.js*', async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+        await route.continue()
+      })
+      await second.goto('/login', { waitUntil: 'commit' })
+      await second.getByText('Loading…').waitFor()
+      if ((await second.locator('input').count()) > 0) throw new SafeError('the form is there too early')
       await second.getByLabel('Email').fill(admin.email)
       await second.getByLabel('Password', { exact: true }).fill(admin.password)
       await button('Sign in', second).click()

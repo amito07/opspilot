@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { renderToString } from 'react-dom/server'
 import { expect, test } from 'vitest'
 import LoginPage from '@/app/(public)/login/page'
 import { fakeApi, type Handler, json, me, refuse } from './fake-api'
@@ -62,4 +63,12 @@ test('somebody who is signed in goes straight on', async () => {
   fakeApi({ 'GET /v1/auth/me': () => json(me()) })
   render(<LoginPage />)
   await waitFor(() => expect(router.path).toBe('/incidents'))
+})
+
+test('the page has no form before its scripts run, and no form ever puts a password in the address', async () => {
+  // The browser would send such a form itself, and lose what was typed early.
+  expect(renderToString(<LoginPage />)).not.toContain('<input')
+  fakeApi({ 'GET /v1/auth/me': signedOut })
+  render(<LoginPage />)
+  expect((await screen.findByLabelText('Password')).closest('form')!.method).toBe('post')
 })

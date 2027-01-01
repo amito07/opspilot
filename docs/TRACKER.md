@@ -89,12 +89,10 @@ The plan's own list of later work is in its last section. These came up while bu
 
 The plan's own list of later work is in its last section. These came up while building.
 
-- Phase 12, required before outside customers: change your own password. An admin who used a reset link themselves knows that user's password, and could use it in every organization the user joins later. Ask for the current password: today, whoever has an admin's open session can reset that admin's own password without it.
+- Before outside customers: whoever has an admin's open session can make a reset link for that admin, and so choose a new password without the current one.
 - Before outside customers: an invite link shows the admin who holds it whether that email has an account. Only email delivery closes this.
 - Before outside customers: a migration that stops the API role from reopening a replaced invite. No code does that today.
-- Phase 12: a list of open invites. Until then, a mistaken invite is cancelled by inviting the same email again, or by waiting 72 hours.
-- Phase 12: the forms for a new incident and a comment must block a second submit. Only starting an investigation has an `Idempotency-Key`, so sending one of these twice stores it twice.
-- Phase 12: check the session cookie in Firefox and Safari. Chrome and Edge store it on `http://localhost` and send it back.
+- Only starting an investigation has an `Idempotency-Key`. The forms block a second submit, but an incident or a comment that is sent again after a lost answer is stored twice. The form warns of it.
 - Phase 15: a login limit per network address in the reverse proxy. Today there is only the limit per email. The limit on password hashing protects ingestion, but a flood can still block logins, invites and resets.
 - Phase 15: the reverse proxy must not log the paths of `/v1/invites/*/accept` and `/v1/password-resets/*`, because they contain tokens.
 - An invite that an admin sends at the moment of their demotion can still replace the open one for that email, and it does not work. Nobody gains access; another admin must invite again.
@@ -190,6 +188,15 @@ The plan's own list of later work is in its last section. These came up while bu
 - A web service that is not Ollama gives "internal error", or "not downloaded" if it answers 404.
 - The old variables `LANGCHAIN_TRACING` and `LANGCHAIN_HANDLER` make every investigation fail, without a leak. Compose does not pass them on.
 - `https` to Ollama works only with a publicly trusted certificate, because the settings for others are ignored together with the proxy settings.
+
+## Phase 12 leftovers
+
+The plan's own list of later work is in its last section. These came up while building.
+
+- Phase 15: Safari needs `https` for the session cookie. Chromium and Firefox keep it on `http://localhost`. Check Safari again behind the reverse proxy.
+- A password change is not in the audit log, because it belongs to an account and not to an organization. The same is true for using a reset link.
+- The list of services asks for the health of each one separately, which means many requests with hundreds of services.
+- `pnpm smoke:ui` does not run in CI, like the other smoke tests.
 
 ## Documents
 

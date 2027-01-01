@@ -1,10 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test } from 'vitest'
+import MembersPage from '@/app/(signed-in)/members/page'
 import { Frame } from '@/components/frame'
 import { useApi } from '@/lib/api'
 import { SessionProvider, useSession } from '@/lib/session'
 import { ACME, broken, empty, fakeApi, GLOBEX, json, me, refuse } from './fake-api'
+import { renderPage } from './page'
 import { router } from './router'
 
 function Names() {
@@ -121,4 +123,22 @@ test('signs out', async () => {
   await waitFor(() => expect(router.path).toBe('/login'))
   expect(api.sent('POST', '/v1/auth/logout')).toHaveLength(1)
   expect(document.body.textContent).not.toContain('planted')
+})
+
+test('a change made before the page knows of another organization names the one it shows, and is refused', async () => {
+  const api = fakeApi({
+    'GET /v1/auth/me': () => json(me()),
+    'GET /v1/members': () => json({ members: [] }),
+    'GET /v1/invites': () => json({ invites: [] }),
+    'PATCH /v1/organization': ({ headers }) =>
+      headers.get('X-Organization-Id') === GLOBEX.id ? json({}) : refuse(409, 'organization_changed'),
+  })
+  renderPage(<MembersPage />)
+  const rename = await screen.findByRole('button', { name: 'Rename' })
+  expect(api.sent('GET', '/v1/members')[0]!.headers.get('X-Organization-Id')).toBe(ACME.id)
+  api.routes['GET /v1/auth/me'] = inGlobex
+  await userEvent.click(rename)
+  await screen.findByText('You are now working in Globex.')
+  expect(api.sent('PATCH', '/v1/organization').map(({ headers }) => headers.get('X-Organization-Id'))).toEqual([ACME.id])
+  expect(screen.getByText('Only admins can see this.')).toBeTruthy()
 })

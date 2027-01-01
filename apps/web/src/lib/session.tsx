@@ -3,7 +3,8 @@
 import { usePathname, useRouter } from 'next/navigation'
 import { createContext, type ReactNode, use, useCallback, useEffect, useRef, useState } from 'react'
 import { SWRConfig } from 'swr'
-import { ApiFailure, explain, request, sessionRefusals } from './api'
+import { flushSync } from 'react-dom'
+import { ApiFailure, explain, request, sessionRefusals, showOrganization } from './api'
 import { loginPath } from './next-path'
 import type { Me, Role } from './types'
 
@@ -49,6 +50,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     (path: string) => {
       lastLoad.current++
       current.current = null
+      showOrganization(null)
       setMe(null)
       setFailure(null)
       router.replace(path)
@@ -69,7 +71,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const change = current.current && describeChange(current.current, next)
       if (change) announce(change)
       current.current = next
-      setMe(next)
+      // At once, so that nobody can click on the old page after this.
+      showOrganization(next.activeOrganization?.id ?? null)
+      flushSync(() => setMe(next))
       setFailure(null)
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error
@@ -88,12 +92,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     document.addEventListener('visibilitychange', checkIfVisible)
     sessionRefusals.addEventListener('not_signed_in', endHere)
     sessionRefusals.addEventListener('no_active_organization', check)
+    sessionRefusals.addEventListener('organization_changed', check)
     sessionRefusals.addEventListener('forbidden', check)
     return () => {
       window.removeEventListener('focus', check)
       document.removeEventListener('visibilitychange', checkIfVisible)
       sessionRefusals.removeEventListener('not_signed_in', endHere)
       sessionRefusals.removeEventListener('no_active_organization', check)
+      sessionRefusals.removeEventListener('organization_changed', check)
       sessionRefusals.removeEventListener('forbidden', check)
     }
   }, [refresh, endHere])

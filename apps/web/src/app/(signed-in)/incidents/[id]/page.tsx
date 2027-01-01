@@ -175,6 +175,8 @@ function StatusButtons({ status, change, done }: { status: Status; change: Chang
             type="button"
             aria-disabled={busy}
             onClick={(event) => {
+              // The second click of a double click, which may hit the button that took this one's place.
+              if (event.detail > 1) return
               if (!busy) setWanted(next)
               void submit(event, next)
             }}
@@ -225,10 +227,16 @@ function EditDialog({
   onClose: () => void
 }) {
   const { announce } = useSession()
-  const [title, setTitle] = useState(incident.title)
-  const [severity, setSeverity] = useState(incident.severity)
+  // As it was when this opened. Only what the person changes is sent, to keep what others have changed since.
+  const [before] = useState(incident)
+  const [title, setTitle] = useState(before.title)
+  const [severity, setSeverity] = useState(before.severity)
+  const changes = {
+    ...(title !== before.title && { title }),
+    ...(severity !== before.severity && { severity }),
+  }
   const form = useSubmit(
-    () => change({ title, severity }),
+    async () => (Object.keys(changes).length > 0 ? change(changes) : null),
     (changed) => {
       if (changed && wasScrubbed(title, changed.title)) announce(SECRET_REMOVED)
       done()

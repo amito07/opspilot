@@ -32,7 +32,8 @@ export function Form({
     if (isOnField) element.current?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus()
   }, [failure, isOnField])
   return (
-    <form ref={element} onSubmit={submit} noValidate aria-label={label}>
+    // The method only matters if a script fails: the browser would otherwise put the fields into the address.
+    <form ref={element} method="post" onSubmit={submit} noValidate aria-label={label}>
       <FailureContext value={failure}>
         <Failure failure={isOnField ? null : failure} />
         {children}

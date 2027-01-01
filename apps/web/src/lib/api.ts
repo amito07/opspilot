@@ -32,16 +32,26 @@ export class ApiFailure extends Error {
 
 /** Fires the code of each refusal that says something about the session itself. */
 export const sessionRefusals = new EventTarget()
-const SESSION_CODES = ['not_signed_in', 'no_active_organization', 'forbidden']
+const SESSION_CODES = ['not_signed_in', 'no_active_organization', 'organization_changed', 'forbidden']
+
+let shownOrganization: string | null = null
+
+/** Names the organization that is on the screen. The API refuses requests for it once another one is active. */
+export function showOrganization(id: string | null): void {
+  shownOrganization = id
+}
 
 /** Sends a request to the API. `path` comes after `/v1/`, and its variable parts must be encoded. */
 export async function request<T = void>(method: Method, path: string, body?: unknown): Promise<T> {
+  const headers = new Headers()
+  if (shownOrganization) headers.set('X-Organization-Id', shownOrganization)
+  if (body !== undefined) headers.set('Content-Type', 'application/json')
   let response: Response
   let text: string
   try {
     response = await fetch(`/v1/${path}`, {
       method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     text = await response.text()
@@ -101,6 +111,7 @@ export function useApiPages<T extends { nextCursor: string | null }>(path: strin
 const EXPLANATIONS: Record<string, string> = {
   busy: 'OpsPilot is busy. Try again in a few seconds.',
   forbidden: 'Your role does not allow this.',
+  organization_changed: 'Another organization is active now, so nothing was sent. Reload the page to go on.',
   not_found: 'This does not exist, or not in this organization.',
   origin_not_allowed:
     'Open OpsPilot at its configured address. On your own computer, that is usually http://localhost:3000, not 127.0.0.1.',

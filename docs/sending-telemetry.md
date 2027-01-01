@@ -37,7 +37,9 @@ The answer names the service, the environment and the `capabilities`. A credenti
 
 ## Revoke or rotate a credential
 
-An admin of the organization does this through the API. There is no screen or operator command for it. First [sign in](../README.md#accept-an-invite-and-sign-in) as an admin, which puts the session in `cookies.txt`, and set the two variables:
+In the browser, an admin opens the service and uses **Revoke** and **New credential**. The page also shows when each environment last sent something, and why records were rejected.
+
+There is no operator command for it. With the API, first [sign in](../README.md#accept-an-invite-and-sign-in) as an admin, which puts the session in `cookies.txt`, and set the two variables:
 
 ```bash
 API=http://127.0.0.1:3001/v1

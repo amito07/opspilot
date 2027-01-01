@@ -7,11 +7,16 @@ import { Form } from './form'
 /** Open for as long as it is on the page. The browser keeps the focus in it, and gives it back afterwards. */
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const element = useRef<HTMLDialogElement>(null)
+  const isShown = useRef(false)
   const id = useId()
   useLayoutEffect(() => {
     const dialog = element.current!
+    isShown.current = true
     dialog.showModal()
-    return () => dialog.close()
+    return () => {
+      isShown.current = false
+      dialog.close()
+    }
   }, [])
   return (
     <dialog
@@ -20,6 +25,12 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       onCancel={(event) => {
         // Whoever opened it decides.
         event.preventDefault()
+        onClose()
+      }}
+      onClose={({ currentTarget }) => {
+        // Browsers let a page refuse only a few presses of Escape, and then close it themselves.
+        if (!isShown.current || currentTarget.open) return
+        currentTarget.showModal()
         onClose()
       }}
     >

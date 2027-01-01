@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test } from 'vitest'
 import IncidentPage from '@/app/(signed-in)/incidents/[id]/page'
@@ -157,4 +157,35 @@ test('lists the investigations', async () => {
   open('viewer', { investigations: [investigation as unknown as IncidentDetail['investigations'][number]] })
   await screen.findByText('2027-01-01 10:40 UTC')
   expect(screen.getByText('Completed')).toBeTruthy()
+})
+
+test('the second click of a double click does not press the button that took its place', async () => {
+  let status = 'open'
+  const api = open('engineer', {}, [], {
+    [`GET ${PATH}`]: () => json(detail({ status })),
+    [`PATCH ${PATH}`]: ({ body }) => json(incident({ status: (status = (body as { status: string }).status) })),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'Mark as investigating' }), { detail: 1 })
+  await waitFor(() => expect(button('Mark as investigating')).toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: 'Resolve' }), { detail: 2 })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(api.sent('PATCH', PATH)).toMatchObject([{ body: { status: 'investigating' } }])
+})
+
+test('an edit sends only what was changed, also when somebody else changed the rest', async () => {
+  let severity = 'sev3'
+  const api = open('engineer', {}, [], {
+    [`GET ${PATH}`]: () => json(detail({ severity })),
+    [`PATCH ${PATH}`]: () => json(incident({ title: 'Payments are slower', severity })),
+  })
+  await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+  await userEvent.click(dialog().getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(api.sent('PATCH', PATH)).toEqual([])
+  await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  severity = 'sev1'
+  await userEvent.type(dialog().getByLabelText('Title'), 'er')
+  await userEvent.click(dialog().getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(api.sent('PATCH', PATH).map(({ body }) => body)).toEqual([{ title: 'Payments are slower' }])
 })

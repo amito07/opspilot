@@ -39,6 +39,7 @@ test('passes on the request with only the headers that the API needs', async () 
     cookie: '__Host-opspilot_session=abc',
     'idempotency-key': 'key',
     origin: 'http://localhost:3000',
+    'x-organization-id': '01900000-0000-7000-8000-00000000000a',
   }
   const headers = { ...expected, authorization: 'Bearer planted', 'x-forwarded-for': '1.2.3.4' }
   await POST(request('/v1/a%2Fb/accept?x=%2F&x=2', { method: 'POST', headers, body: '{"name":"Ada é"}' }))

@@ -1,7 +1,7 @@
 // The browser knows only the address of the web app. This passes its requests on to the API, which decides everything.
 const MAX_BODY_BYTES = 1_048_576 // as in the API
 const TIME_LIMIT_MS = 30_000
-const REQUEST_HEADERS = ['accept', 'content-type', 'cookie', 'idempotency-key', 'origin']
+const REQUEST_HEADERS = ['accept', 'content-type', 'cookie', 'idempotency-key', 'origin', 'x-organization-id']
 const ANSWER_HEADERS = ['cache-control', 'content-type', 'retry-after']
 // For senders, which use the API itself.
 const NOT_FOR_BROWSERS = /^\/v1\/(ingestion|integrations)(\/|$)/i

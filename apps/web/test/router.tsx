@@ -30,8 +30,8 @@ const subscribe = (listener: () => void) => {
 export const navigation = {
   useRouter: () => routerMethods,
   useParams: () => params,
-  usePathname: () => useSyncExternalStore(subscribe, () => window.location.pathname),
-  useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search)),
+  usePathname: () => useSyncExternalStore(subscribe, () => window.location.pathname, () => window.location.pathname),
+  useSearchParams: () => new URLSearchParams(useSyncExternalStore(subscribe, () => window.location.search, () => window.location.search)),
 }
 
 export const link = {
