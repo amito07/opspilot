@@ -117,7 +117,7 @@ test('a new key sends telemetry', async () => {
     expiresAt: null,
     revokedAt: null,
   })
-  expect((await ingest(key).expect(202)).body).toEqual({ accepted: 1, rejected: [] })
+  expect((await ingest(key).expect(202)).body).toEqual({ accepted: 1, duplicates: 0, rejected: [] })
   expect(await list(workspace)).toEqual([credential])
 })
 

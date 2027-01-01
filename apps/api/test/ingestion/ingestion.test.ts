@@ -101,7 +101,7 @@ test('stores logs under the credential’s organization, service and environment
   })
   const response = await send(key, { records: [record] }).expect(202)
 
-  expect(response.body).toEqual({ accepted: 1, rejected: [] })
+  expect(response.body).toEqual({ accepted: 1, duplicates: 0, rejected: [] })
   expect(await stored('application_logs', organizationId)).toEqual([
     {
       id: expect.any(String) as string,
@@ -125,7 +125,7 @@ test('stores metrics', async () => {
   const records = [metric({ unit: 'ms', attributes: { 'http.route': '/pay' } }), metric({ type: 'delta', value: 3 })]
   const response = await send(key, { records }, METRICS).expect(202)
 
-  expect(response.body).toEqual({ accepted: 2, rejected: [] })
+  expect(response.body).toEqual({ accepted: 2, duplicates: 0, rejected: [] })
   const place = { organization_id: organizationId, service_id: serviceId, environment_id: environmentId }
   const name = 'http.server.duration'
   expect(await stored('metric_samples', organizationId)).toMatchObject([
@@ -139,7 +139,7 @@ test('stores good records and reports bad ones by index', async () => {
   const records = [log({ message: 'first' }), log({ severity: 'loud' }), log({ message: 'third' })]
   const response = await send(key, { records }).expect(202)
 
-  expect(response.body).toEqual({ accepted: 2, rejected: [{ index: 1, reason: 'invalid_severity' }] })
+  expect(response.body).toEqual({ accepted: 2, duplicates: 0, rejected: [{ index: 1, reason: 'invalid_severity' }] })
   expect(await stored('application_logs', organizationId)).toMatchObject([{ message: 'first' }, { message: 'third' }])
 })
 
@@ -148,6 +148,7 @@ test('accepts a batch without any good record', async () => {
   const response = await send(key, { records: ['x', null] }).expect(202)
   expect(response.body).toEqual({
     accepted: 0,
+    duplicates: 0,
     rejected: [
       { index: 0, reason: 'invalid_record' },
       { index: 1, reason: 'invalid_record' },
@@ -164,7 +165,7 @@ test('keeps simultaneous organizations apart', async () => {
     Array.from({ length: 20 }, (_, batch) => {
       const { key } = senders[batch % 2]!
       const message = `from the ${names[batch % 2]}`
-      return send(key, { records: [log({ message }), log({ message })] }).expect(202)
+      return send(key, { records: ['a', 'b'].map((id) => log({ message, eventId: `${batch}${id}` })) }).expect(202)
     }),
   )
   for (const [index, { organizationId, serviceId }] of senders.entries()) {
@@ -324,20 +325,20 @@ describe('the body', () => {
     expect(response.body).toEqual(errorBody('too_many_records'))
     expect(await stored('application_logs', organizationId)).toEqual([])
 
-    await send(key, { records: Array.from({ length: 500 }, () => log()) }).expect(202, { accepted: 500, rejected: [] })
+    await send(key, { records: Array.from({ length: 500 }, (_, index) => log({ message: `log ${index}` })) }).expect(202, { accepted: 500, duplicates: 0, rejected: [] })
     expect(await stored('application_logs', organizationId)).toHaveLength(500)
   })
 
   test('accepts almost 1 MB and refuses more', async () => {
     const { organizationId, key } = await newSender()
-    const records = Array.from({ length: 70 }, () => log({ message: 'word '.repeat(2960) }))
+    const records = Array.from({ length: 70 }, (_, index) => log({ message: `${10 + index} ${'word '.repeat(2960)}` }))
     const json = JSON.stringify({ records })
     expect(json.length).toBeLessThan(MAX_BODY)
     const post = () =>
       http.post(LOGS).set('Authorization', `Bearer ${key}`).set('Content-Type', 'application/json')
 
     // Spaces after the JSON bring it to the exact size.
-    await post().send(json.padEnd(MAX_BODY)).expect(202, { accepted: 70, rejected: [] })
+    await post().send(json.padEnd(MAX_BODY)).expect(202, { accepted: 70, duplicates: 0, rejected: [] })
 
     const tooLarge = json.padEnd(MAX_BODY + 1)
     const plain = await post().send(tooLarge).expect(413)
@@ -359,7 +360,7 @@ describe('the body', () => {
     const { organizationId, key } = await newSender()
     const text = 'before\u0000 \ud800 after'
     const record = log({ message: text, attributes: { 'exception.message': text } })
-    await send(key, { records: [record] }).expect(202, { accepted: 1, rejected: [] })
+    await send(key, { records: [record] }).expect(202, { accepted: 1, duplicates: 0, rejected: [] })
     const kept = 'before  after'
     expect(await stored('application_logs', organizationId)).toMatchObject([
       { message: kept, attributes: { 'exception.message': kept } },
@@ -372,8 +373,9 @@ test('planted secrets are nowhere', async () => {
   const { organizationId, key } = await newSender()
   const responses: string[] = []
 
-  const texts = PLANTED.map(({ text }) =>
-    log({ message: text, attributes: { 'exception.message': text, 'user.note': text } }),
+  // With IDs, because two texts can be the same once their secrets are gone.
+  const texts = PLANTED.map(({ text }, index) =>
+    log({ eventId: `${index}`, message: text, attributes: { 'exception.message': text, 'user.note': text } }),
   )
   // The card number without separators is also a well-formed span ID.
   const misplaced = PLANTED.flatMap(({ secret }) => [

@@ -45,6 +45,7 @@ test('normalizes a log', () => {
     ),
   ).toEqual({
     record: {
+      recordKey: expect.any(Buffer) as Buffer,
       timestamp: new Date('2026-12-29T11:59:00.123Z'),
       severity: 'WARN',
       message: 'retrying for [redacted:email]',
@@ -72,6 +73,7 @@ test('normalizes a metric', () => {
     ),
   ).toEqual({
     record: {
+      recordKey: expect.any(Buffer) as Buffer,
       timestamp: new Date('2026-12-29T11:59:00.500Z'),
       name: 'http.server.duration',
       type: 'gauge',

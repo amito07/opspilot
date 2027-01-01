@@ -1,16 +1,22 @@
+import { randomUUIDv7 } from 'node:crypto'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { Injectable } from '@nestjs/common'
-import type { Transaction } from 'kysely'
+import type { InsertResult, Transaction } from 'kysely'
 import type { CredentialScope } from '../credentials/credential.guard.js'
 import type { Database } from '../database/schema.js'
 import { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
-import { type Parsed, parseLog, parseMetric, type Reason } from './records.js'
+import { type Keyed, type Parsed, parseLog, parseMetric, type Reason } from './records.js'
 
 export interface IngestionResult {
+  /** How many records are new. */
   accepted: number
+  /** How many valid records were stored before, or are more than once in the batch. */
+  duplicates: number
   rejected: { index: number; reason: Reason }[]
 }
+
+type Stored<T> = Keyed<T> & { id: string }
 
 const MAX_RECORDS = 500
 // `organizationId` is known only so that it gets an answer of its own.
@@ -21,39 +27,42 @@ export class IngestionService {
   constructor(private readonly tenants: TenantDatabase) {}
 
   storeLogs(scope: CredentialScope, body: unknown): Promise<IngestionResult> {
-    return this.store(scope, body, parseLog, async (trx, records) => {
-      const rows = records.map(({ traceId, spanId, attributes, ...same }) => ({
+    return this.store(scope, body, parseLog, (trx, records) => {
+      const rows = records.map(({ recordKey, traceId, spanId, attributes, ...same }) => ({
         ...scopeColumns(scope),
         ...same,
+        record_key: recordKey,
         trace_id: traceId,
         span_id: spanId,
         attributes: JSON.stringify(attributes),
       }))
-      await trx.insertInto('application_logs').values(rows).execute()
+      // Without naming a constraint, because that would need the right to read the table.
+      return trx.insertInto('application_logs').values(rows).onConflict((any) => any.doNothing()).executeTakeFirst()
     })
   }
 
   storeMetrics(scope: CredentialScope, body: unknown): Promise<IngestionResult> {
-    return this.store(scope, body, parseMetric, async (trx, records) => {
-      const rows = records.map(({ attributes, ...same }) => ({
+    return this.store(scope, body, parseMetric, (trx, records) => {
+      const rows = records.map(({ recordKey, attributes, ...same }) => ({
         ...scopeColumns(scope),
         ...same,
+        record_key: recordKey,
         attributes: JSON.stringify(attributes),
       }))
-      await trx.insertInto('metric_samples').values(rows).execute()
+      return trx.insertInto('metric_samples').values(rows).onConflict((any) => any.doNothing()).executeTakeFirst()
     })
   }
 
-  private async store<T>(
+  private async store<T extends { timestamp: Date }>(
     scope: CredentialScope,
     body: unknown,
     parse: (input: unknown, now: Date) => Parsed<T>,
-    insert: (trx: Transaction<Database>, records: T[]) => Promise<void>,
+    insert: (trx: Transaction<Database>, records: Stored<T>[]) => Promise<InsertResult>,
   ): Promise<IngestionResult> {
     const { records, environments } = readEnvelope(body, scope)
 
     const now = new Date()
-    const good: T[] = []
+    const good: Keyed<T>[] = []
     const rejected: IngestionResult['rejected'] = []
     for (const [index, input] of records.entries()) {
       // Reading a large batch takes long, so other requests get a turn between two records.
@@ -63,14 +72,27 @@ export class IngestionService {
       else rejected.push({ index, reason: parsed.reason })
     }
 
+    let accepted = 0
     if (good.length > 0 || environments.length > 0) {
       await this.tenants.run(scope.organizationId, async (trx) => {
         if (environments.length > 0) await checkEnvironments(trx, scope, environments)
-        if (good.length > 0) await insert(trx, good)
+        if (good.length > 0) accepted = Number((await insert(trx, readyToInsert(good))).numInsertedOrUpdatedRows)
       })
     }
-    return { accepted: good.length, rejected }
+    return { accepted, duplicates: good.length - accepted, rejected }
   }
+}
+
+/**
+ * Two batches with the same records must insert them in the same order. Otherwise each could wait for a record of the
+ * other, and Postgres would end one of them. The IDs keep the order in which the records were sent, which tells the
+ * lines of a stack trace apart from each other when all have the same time.
+ */
+function readyToInsert<T extends { timestamp: Date }>(records: Keyed<T>[]): Stored<T>[] {
+  const ids = records.map(() => randomUUIDv7()).sort()
+  return records
+    .map((record, index) => ({ ...record, id: ids[index]! }))
+    .sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime() || a.recordKey.compare(b.recordKey))
 }
 
 /** Checks everything about the request that needs no database, apart from the records themselves. */

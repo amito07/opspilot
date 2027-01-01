@@ -85,12 +85,12 @@ async function main(toRemove) {
 
   const logs = logBatch()
   const logsAnswer = await send('logs', key, logs.body)
-  const logsStored = { accepted: messages.length, rejected: logs.rejected }
+  const logsStored = { accepted: messages.length, duplicates: 0, rejected: logs.rejected }
   check('the log batch is accepted', logsAnswer.status === 202 && isDeepStrictEqual(logsAnswer.json, logsStored))
 
   const metrics = metricBatch()
   const metricsAnswer = await send('metrics', key, metrics.body)
-  const metricsStored = { accepted: 1, rejected: metrics.rejected }
+  const metricsStored = { accepted: 1, duplicates: 0, rejected: metrics.rejected }
   check(
     'the metric batch is accepted',
     metricsAnswer.status === 202 && isDeepStrictEqual(metricsAnswer.json, metricsStored),

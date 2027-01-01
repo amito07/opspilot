@@ -1,5 +1,6 @@
 import { filterAttributes, type AttributeValue } from '../redaction/attributes.js'
 import { scrub } from '../redaction/scrub.js'
+import { recordKey } from './record-key.js'
 
 export type Severity = 'TRACE' | 'DEBUG' | 'INFO' | 'WARN' | 'ERROR' | 'FATAL'
 
@@ -8,6 +9,7 @@ export type Reason =
   | 'invalid_record'
   | 'unknown_field'
   | 'record_too_large'
+  | 'invalid_event_id'
   | 'invalid_timestamp'
   | 'timestamp_too_old'
   | 'timestamp_in_future'
@@ -40,15 +42,18 @@ export interface MetricRecord {
   attributes: Record<string, AttributeValue>
 }
 
-export type Parsed<T> = { record: T } | { reason: Reason }
+/** A record with the key that recognizes it when it is sent again. */
+export type Keyed<T> = T & { recordKey: Buffer }
+export type Parsed<T> = { record: Keyed<T> } | { reason: Reason }
 
 const MAX_BYTES = 16_384
 const MAX_ATTRIBUTES = 50
+const MAX_EVENT_ID = 200
 const MAX_AGE_MS = 24 * 60 * 60 * 1000
 const MAX_AHEAD_MS = 5 * 60 * 1000
 
 // `serviceId` and `environment` are checked by the caller.
-const SHARED_FIELDS = ['serviceId', 'environment', 'timestamp', 'attributes']
+const SHARED_FIELDS = ['serviceId', 'environment', 'eventId', 'timestamp', 'attributes']
 const LOG_FIELDS = new Set([...SHARED_FIELDS, 'severity', 'message', 'traceId', 'spanId'])
 const METRIC_FIELDS = new Set([...SHARED_FIELDS, 'name', 'type', 'value', 'unit'])
 
@@ -104,7 +109,7 @@ export function parseMetric(input: unknown, now: Date): Parsed<MetricRecord> {
   }))
 }
 
-function parse<T>(
+function parse<T extends object>(
   input: unknown,
   known: Set<string>,
   read: (fields: Record<string, unknown>) => T,
@@ -114,7 +119,9 @@ function parse<T>(
     // Before anything else, so that the later checks only handle small input.
     if (isTooLarge(input)) throw new Rejection('record_too_large')
     if (!Object.keys(input).every((name) => known.has(name))) throw new Rejection('unknown_field')
-    return { record: read(input) }
+    const eventId = readEventId(input.eventId)
+    const record = read(input)
+    return { record: { ...record, recordKey: recordKey(eventId, record) } }
   } catch (error) {
     if (error instanceof Rejection) return { reason: error.reason }
     throw error
@@ -132,6 +139,12 @@ function isTooLarge(input: object): boolean {
     // `JSON.stringify` overflows the stack on deeply nested objects, even some within the limit.
     return true
   }
+}
+
+function readEventId(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string' || value === '' || value.length > MAX_EVENT_ID) throw new Rejection('invalid_event_id')
+  return value
 }
 
 function readTimestamp(value: unknown, now: Date): Date {

@@ -49,7 +49,7 @@ export function tellStory(incidentStart) {
 export async function sendStory(key, story) {
   for (const [path, records] of Object.entries(story)) {
     const { status, json } = await send(path, key, JSON.stringify({ records }))
-    const stored = { accepted: records.length, rejected: [] }
+    const stored = { accepted: records.length, duplicates: 0, rejected: [] }
     check(`all ${records.length} ${path} are accepted`, status === 202 && isDeepStrictEqual(json, stored))
   }
 }
