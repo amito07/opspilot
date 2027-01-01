@@ -40,6 +40,9 @@ export class ApiFailure extends Error {
 export const sessionRefusals = new EventTarget()
 const SESSION_CODES = ['not_signed_in', 'no_active_organization', 'organization_changed', 'forbidden']
 
+// Nothing is lost or doubled if these are sent again.
+const REPEATABLE = ['auth/login', 'auth/logout']
+
 let shownOrganization: string | null = null
 
 /** Names the organization that is on the screen. The API refuses requests for it once another one is active. */
@@ -57,7 +60,7 @@ export async function request<T = void>(
   body?: unknown,
   { idempotencyKey }: { idempotencyKey?: string } = {},
 ): Promise<T> {
-  const isRepeatable = method === 'GET' || idempotencyKey !== undefined
+  const isRepeatable = method === 'GET' || idempotencyKey !== undefined || REPEATABLE.includes(path)
   const headers = new Headers()
   if (shownOrganization) headers.set('X-Organization-Id', shownOrganization)
   if (body !== undefined) headers.set('Content-Type', 'application/json')

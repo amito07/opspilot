@@ -161,3 +161,9 @@ test('a service of another organization is not shown', async () => {
   renderPage(<ServicePage />)
   await screen.findByText('This does not exist, or not in this organization.')
 })
+
+test('tells a viewer who can connect a service that has no credential', async () => {
+  open('viewer')
+  renderPage(<ServicePage />)
+  await screen.findByText('Nothing can arrive without a credential. Ask an admin of your organization to create one.')
+})

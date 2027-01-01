@@ -44,7 +44,7 @@ test('when the session has ended, hides everything and goes to the login', async
   await screen.findByText(/planted/)
   api.routes['GET /v1/auth/me'] = () => refuse(401, 'not_signed_in')
   fireEvent.focus(window)
-  await waitFor(() => expect(router.path).toBe(`/login?next=${encodeURIComponent('/incidents/1?a=b')}`))
+  await waitFor(() => expect(router.path).toBe(`/login?next=${encodeURIComponent('/incidents/1?a=b')}&ended=1`))
   expect(document.body.textContent).not.toContain('planted')
 })
 
@@ -141,4 +141,11 @@ test('a change made before the page knows of another organization names the one 
   await screen.findByText('You are now working in Globex.')
   expect(api.sent('PATCH', '/v1/organization').map(({ headers }) => headers.get('X-Organization-Id'))).toEqual([ACME.id])
   expect(screen.getByText('Only admins can see this.')).toBeTruthy()
+})
+
+test('somebody who was never signed in is not told that a session ended', async () => {
+  fakeApi({ 'GET /v1/auth/me': () => refuse(401, 'not_signed_in') })
+  router.go('/incidents')
+  show()
+  await waitFor(() => expect(router.path).toBe('/login?next=%2Fincidents'))
 })

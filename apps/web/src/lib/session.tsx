@@ -59,7 +59,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   )
   const endHere = useCallback(() => {
     const { pathname, search } = window.location
-    end(loginPath(pathname + search))
+    end(loginPath(pathname + search, current.current !== null))
   }, [end])
 
   const refresh = useCallback(async () => {

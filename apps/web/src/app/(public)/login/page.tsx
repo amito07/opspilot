@@ -11,7 +11,9 @@ const never = () => () => {}
 
 export default function LoginPage() {
   const router = useRouter()
-  const wanted = useSearchParams().get('next')
+  const params = useSearchParams()
+  const wanted = params.get('next')
+  const hasEnded = params.has('ended')
   // Once, because the address changes while the next page opens.
   const [next] = useState(() => safeNext(wanted))
 
@@ -29,7 +31,7 @@ export default function LoginPage() {
   return (
     <main className="narrow">
       <h1>Sign in to OpsPilot</h1>
-      {wanted !== null && <p>Sign in to go on.</p>}
+      {wanted !== null && <p>{hasEnded && 'Your session has ended. '}Sign in to go on.</p>}
       {isReady ? (
         <LoginForm
           done={() => {

@@ -11,6 +11,7 @@ export function safeNext(value: string | null): string {
   return url.pathname + url.search
 }
 
-export function loginPath(next: string): string {
-  return `/login?next=${encodeURIComponent(next)}`
+/** `hasEnded` if somebody was signed in until now, which the login page then says. */
+export function loginPath(next: string, hasEnded: boolean): string {
+  return `/login?next=${encodeURIComponent(next)}${hasEnded ? '&ended=1' : ''}`
 }

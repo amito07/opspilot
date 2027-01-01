@@ -40,6 +40,7 @@ export default function IncidentPage() {
   const timeline = useApiPages<Timeline>(`${path}/timeline`)
   const [isEditing, setEditing] = useState(false)
   const canChange = can('engineer')
+  const shownStatus = useRef<HTMLSpanElement>(null)
 
   // When an investigation has made a step, the timeline has a new entry.
   const { reload: reloadTimeline } = timeline
@@ -62,6 +63,12 @@ export default function IncidentPage() {
   const reload = () => {
     void reloadIncident()
     timeline.reload()
+  }
+  const statusChanged = async () => {
+    timeline.reload()
+    await reloadIncident()
+    // The button that had the focus is gone.
+    shownStatus.current?.focus()
   }
   const showAsItIs = () => {
     announce('Somebody else has changed this incident. This is how it is now.')
@@ -99,7 +106,7 @@ export default function IncidentPage() {
         <dl className="facts">
           <dt>Status</dt>
           <dd>
-            <span className={`tag ${STATUSES[status].look}`}>{STATUSES[status].text}</span>
+            <span ref={shownStatus} tabIndex={-1} className={`tag ${STATUSES[status].look}`}>{STATUSES[status].text}</span>
           </dd>
           <dt>Severity</dt>
           <dd>{SEVERITIES[incident.severity as Severity]}</dd>
@@ -113,7 +120,7 @@ export default function IncidentPage() {
           </dd>
         </dl>
         {status === 'closed' && <p>The incident is closed. Reopen it to change it.</p>}
-        {canChange && <StatusButtons key={status} status={status} change={change} done={reload} />}
+        {canChange && <StatusButtons key={status} status={status} change={change} done={statusChanged} />}
       </section>
 
       <section className="card">
@@ -190,9 +197,9 @@ export default function IncidentPage() {
 type Change = (body: object) => Promise<Incident | null>
 
 /** They share one submission, so that a second click on another button is not sent either. */
-function StatusButtons({ status, change, done }: { status: Status; change: Change; done: () => void }) {
+function StatusButtons({ status, change, done }: { status: Status; change: Change; done: () => Promise<void> }) {
   const [wanted, setWanted] = useState<Status | null>(null)
-  const { submit, busy, failure } = useSubmit((next) => change({ status: next }), done)
+  const { submit, busy, failure } = useSubmit((next) => change({ status: next }), () => void done())
   return (
     <>
       <Failure failure={failure} />

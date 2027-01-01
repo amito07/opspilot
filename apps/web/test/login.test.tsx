@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { renderToString } from 'react-dom/server'
 import { expect, test } from 'vitest'
 import LoginPage from '@/app/(public)/login/page'
-import { fakeApi, type Handler, json, me, refuse } from './fake-api'
+import { broken, fakeApi, type Handler, json, me, refuse } from './fake-api'
 import { router } from './router'
 
 const signedOut = () => refuse(401, 'not_signed_in')
@@ -71,4 +71,16 @@ test('the page has no form before its scripts run, and no form ever puts a passw
   fakeApi({ 'GET /v1/auth/me': signedOut })
   render(<LoginPage />)
   expect((await screen.findByLabelText('Password')).closest('form')!.method).toBe('post')
+})
+
+test('without an answer, a login says nothing about saving', async () => {
+  await signIn(broken)
+  await screen.findByText('OpsPilot does not answer. Try again in a moment.')
+})
+
+test('says when a session has ended', async () => {
+  router.go('/login?next=%2Fincidents&ended=1')
+  fakeApi({ 'GET /v1/auth/me': signedOut })
+  render(<LoginPage />)
+  await screen.findByText('Your session has ended. Sign in to go on.')
 })

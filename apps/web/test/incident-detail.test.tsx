@@ -227,3 +227,13 @@ test('an edit sends only what was changed, also when somebody else changed the r
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(api.sent('PATCH', PATH).map(({ body }) => body)).toEqual([{ title: 'Payments are slower' }])
 })
+
+test('after a change of the status, the keyboard goes on from there', async () => {
+  let status = 'open'
+  open('engineer', {}, [], {
+    [`GET ${PATH}`]: () => json(detail({ status })),
+    [`PATCH ${PATH}`]: () => json(incident({ status: (status = 'resolved') })),
+  })
+  await userEvent.click(await screen.findByRole('button', { name: 'Resolve' }))
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('Resolved'))
+})

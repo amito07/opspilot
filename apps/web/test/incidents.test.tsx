@@ -153,3 +153,11 @@ test('says when a secret was removed from the title', async () => {
   await userEvent.click(create())
   await screen.findByText('Something that looked like a secret was removed.')
 })
+
+test('a filter by a service of another organization is dropped', async () => {
+  router.go('/incidents?status=open&serviceId=01900000-0000-7000-8000-000000000099')
+  open('viewer')
+  renderPage(<IncidentsPage />)
+  await waitFor(() => expect(router.path).toBe('/incidents?status=open'))
+  await screen.findByText('INC-014')
+})

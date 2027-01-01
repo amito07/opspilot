@@ -52,13 +52,23 @@ function Invite({ token }: { token: string }) {
       return true
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error
-      setFailure(error)
+      if (error.code === 'sign_in_required') {
+        // The session has ended since this page was opened.
+        setMe(null)
+        setNeedsLogin(true)
+      } else setFailure(error)
       return false
     }
   }, (hasJoined) => (hasJoined ? open() : undefined))
 
   const signOut = useSubmit(
-    () => request('POST', 'auth/logout'),
+    async () => {
+      try {
+        await request('POST', 'auth/logout')
+      } catch (error) {
+        if (!(error instanceof ApiFailure) || error.code !== 'not_signed_in') throw error
+      }
+    },
     () => {
       setFailure(null)
       setNeedsLogin(false)
