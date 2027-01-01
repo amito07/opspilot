@@ -12,13 +12,14 @@ import { fixtures } from '../isolation/fixtures.js'
 import { captureOutput, startApp } from '../test-app.js'
 import { testUrls, urlsFor } from '../test-database.js'
 
-// Every test creates and drops days, so each has a database of its own.
+// Every test creates and drops days, so each has a database of its own: a copy of one that was set up once.
 const database = () => `opspilot_days_${randomBytes(6).toString('hex')}_test`
 const passwords = { migrator: 'migrator_dev', api: 'api_dev', worker: 'worker_dev' }
 const DROP = 'select app.drop_expired_telemetry() as count'
 const CREATE = 'select app.create_telemetry_days() as count'
 const TODAY = `date_trunc('day', now() at time zone 'UTC')::date`
 
+const template = database()
 const server = new Client({ connectionString: testUrls.admin })
 let name: string
 let urls: ReturnType<typeof urlsFor>
@@ -27,14 +28,16 @@ let api: Client
 let org: Organization
 let apps: NestExpressApplication[]
 
-const setUp = (retentionDays?: number) =>
-  setUpDatabase({ adminUrl: testUrls.admin, database: name, passwords, retentionDays })
+const setUp = (retentionDays?: number, of = name) =>
+  setUpDatabase({ adminUrl: testUrls.admin, database: of, passwords, retentionDays })
 
 beforeAll(async () => {
   await server.connect()
+  await setUp(undefined, template)
 })
 
 afterAll(async () => {
+  await server.query(`drop database if exists ${escapeIdentifier(template)} with (force)`)
   await server.end()
 })
 
@@ -42,7 +45,7 @@ beforeEach(async () => {
   name = database()
   urls = urlsFor(name)
   apps = []
-  await setUp()
+  await server.query(`create database ${escapeIdentifier(name)} template ${escapeIdentifier(template)}`)
   admin = new Client({ connectionString: urls.admin })
   api = new Client({ connectionString: urls.api })
   await admin.connect()

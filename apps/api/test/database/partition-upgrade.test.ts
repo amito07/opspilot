@@ -4,12 +4,13 @@ import { join } from 'node:path'
 import { Client, escapeIdentifier } from 'pg'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { ensureRoles } from '../../src/database/roles.js'
-import { testUrls, urlsFor } from '../test-database.js'
+import { SETUP_LOCK_ID } from '../../src/database/setup.js'
+import { urlsFor } from '../test-database.js'
 
 const MIGRATIONS = join(import.meta.dirname, '../../migrations')
 const name = `opspilot_upgrade_${randomBytes(6).toString('hex')}_test`
 const urls = urlsFor(name)
-const server = new Client({ connectionString: testUrls.admin })
+const server = new Client({ connectionString: urlsFor('postgres').admin })
 const admin = new Client({ connectionString: urls.admin })
 const migrator = new Client({ connectionString: urls.migrator })
 
@@ -24,7 +25,10 @@ beforeAll(async () => {
   await server.connect()
   await server.query(`create database ${escapeIdentifier(name)}`)
   await admin.connect()
+  // As in setup, because the roles belong to the whole server and other tests set them at the same time.
+  await server.query('select pg_advisory_lock($1)', [SETUP_LOCK_ID])
   await ensureRoles(admin, name, { migrator: 'migrator_dev', api: 'api_dev', worker: 'worker_dev' })
+  await server.query('select pg_advisory_unlock($1)', [SETUP_LOCK_ID])
   await migrator.connect()
 })
 
