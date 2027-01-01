@@ -135,7 +135,7 @@ Teams, incident assignments, service events, knowledge tables and trace spans ar
 **Lifecycles**
 
 - Incident: `open -> investigating -> resolved -> closed`; it can be reopened. Severity is `sev1` to `sev4`.
-- Investigation: `queued -> running -> completed | inconclusive | failed | cancelled`.
+- Investigation: `queued -> running -> completed | inconclusive | failed | cancelled`. Before another attempt, it goes back from `running` to `queued`.
 
 ## 7. Ingestion
 
@@ -172,7 +172,7 @@ The API inserts the investigation and its job in one transaction. `Idempotency-K
 
 - Workers claim with `FOR UPDATE SKIP LOCKED`, taking a 60-second lease renewed every 10 seconds. An expired lease makes the job claimable again. A worker that could not renew for 45 seconds stops by itself.
 - Every worker write checks that it still holds the lease, so a stalled worker cannot overwrite a newer one.
-- Three attempts, 5 and 20 seconds apart, then `failed` with a safe error message. In between, the investigation is `queued` with the last `errorCode`. A missing model, the time limit and a third lost worker are final. Failed jobs are kept for inspection.
+- Three attempts, 5 and 20 seconds apart, then `failed` with a safe error message. In between, the investigation is `queued` with the last `errorCode`. A missing model, the time limit and a worker lost in the third attempt are final. Failed jobs are kept for inspection.
 - A worker that is stopped normally gives its job back, which costs no attempt.
 - At most two running investigations per organization; others wait in the queue. One AI engine does one investigation at a time.
 - Cancellation takes effect at once in the database and takes the lease away. The worker notices it at its next renewal or write, and can save nothing in between.

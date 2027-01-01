@@ -212,7 +212,7 @@ Ask for its status until it is `completed`, `inconclusive`, `failed` or `cancell
 curl -b cookies.txt "$API/investigations/<investigation ID>"
 ```
 
-After most failures, the investigation is tried again by itself, 5 and then 20 seconds later. In between it is `queued` again, and `errorCode` says why the last attempt failed. It becomes `failed` after the third attempt, or at once if another attempt would not help: when the model is not downloaded, or when it took over 8 minutes.
+After most failures, the investigation is tried again by itself, 5 and then 20 seconds later. In between it is `queued` again, and `errorCode` says why the last attempt failed. It becomes `failed` after the third attempt, or at once if another attempt would not help: when the model is not downloaded, or when it took too long: 5 minutes for the model's answer, or 8 for everything.
 
 At most two investigations of an organization run at the same time. The others wait as `queued`.
 
@@ -302,7 +302,7 @@ pnpm operator show-report --organization <organization ID> --investigation <inve
 
 `--wait` waits up to a minute for the investigation to finish. Without it, the command shows the current state.
 
-If the AI engine is stopped during an investigation, it gives the investigation back, and goes on with it after the next start. If it is killed or loses its connection, the investigation stays `running` for up to a minute, and is then started again. Each time it begins from the start. After three attempts that ended this way, it is `failed`.
+If the AI engine is stopped during an investigation, it gives the investigation back, and goes on with it after the next start. If it is killed or loses its connection, the investigation stays `running` for up to a minute, and is then started again. Each time it begins from the start. If its third attempt ends this way, it is `failed`.
 
 ## Ports (this computer only)
 

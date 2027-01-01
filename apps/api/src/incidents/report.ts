@@ -69,7 +69,7 @@ const FAILURES = new Map([
   ['llm_error', 'The investigation failed because the AI model reported an error.'],
   ['invalid_model_output', 'The investigation failed because the AI model gave an invalid answer.'],
   ['timeout', 'The investigation failed because it took too long.'],
-  ['worker_lost', 'The investigation failed because the AI engine stopped three times while working on it.'],
+  ['worker_lost', 'The investigation failed because the AI engine stopped during its last attempt.'],
   ['internal_error', 'The investigation failed because of an internal error.'],
 ])
 

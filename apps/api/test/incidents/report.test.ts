@@ -161,6 +161,7 @@ Hypothesis 2                 Evidence: WEAK
     ['failed', 'timeout', 'The investigation failed because it took too long.'],
     ['failed', 'internal_error', 'The investigation failed because of an internal error.'],
     ['failed', 'planted', 'The investigation failed for an unknown reason.'],
+    ['failed', 'worker_lost', 'The investigation failed because the AI engine stopped during its last attempt.'],
     ['failed', 'constructor', 'The investigation failed for an unknown reason.'],
     ['failed', null, 'The investigation failed for an unknown reason.'],
   ])('prints a %s investigation (%s) without a report', (status, errorCode, sentence) => {
