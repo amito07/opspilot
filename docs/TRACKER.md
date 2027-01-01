@@ -1,6 +1,6 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 8 is done. Next is the plan for Phase 9 (reliable jobs).
+**Now:** The Phase 9 plan is written and waits for approval.
 **Progress:** 9 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
@@ -172,6 +172,7 @@ The plan's own list of later work is in its last section. These came up while bu
 - Phase 6 plan: `docs/superpowers/plans/2026-12-30-phase-06-services-and-incidents.md`
 - Phase 7 plan: `docs/superpowers/plans/2027-01-01-phase-07-full-ingestion.md`
 - Phase 8 plan: `docs/superpowers/plans/2027-01-01-phase-08-simulator.md`
+- Phase 9 plan: `docs/superpowers/plans/2027-01-01-phase-09-reliable-jobs.md`
 - Phase 11 plan: `docs/superpowers/plans/2026-12-30-phase-11-local-model.md`
 
 Each later phase gets its own detailed plan when the one before it is 🟢.
