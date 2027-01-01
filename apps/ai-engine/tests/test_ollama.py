@@ -14,12 +14,21 @@ from langchain_core.tracers.langchain import wait_for_all_tracers
 
 from app import ollama as ollama_module
 from app.config import load_settings
-from app.llm import LlmFailed, ModelAnswer, create_provider
+from app.llm import LlmFailed, Reply, ToolCall, answer_schema, create_provider
 from app.ollama import OllamaProvider
 
 pytestmark = pytest.mark.anyio
 
 SECRET = "secret-telemetry"
+SCHEMA = answer_schema(["E1"])
+TOOL = {
+    "type": "function",
+    "function": {
+        "name": "list_metrics",
+        "description": "d",
+        "parameters": {"type": "object", "properties": {"service": {"type": "string"}}},
+    },
+}
 ANSWER = json.dumps({"summary": "The pool ran empty", "hypotheses": [], "next_steps": []})
 
 
@@ -44,6 +53,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         self.do_POST()
+
+    def end_headers(self) -> None:
+        self.send_header("Connection", "close")  # or the next call may use the closed connection
+        super().end_headers()
 
     def start_answer(self) -> None:
         self.send_response(200)
@@ -127,7 +140,10 @@ def provider_for(server: Server, **limits: float) -> OllamaProvider:
 
 async def assert_fails(provider: OllamaProvider, code: str) -> None:
     with pytest.raises(LlmFailed) as error:
-        await provider.analyze("the instructions", SECRET)
+        await provider.analyze("the instructions", SECRET, SCHEMA)
+    assert error.value.code == code
+    with pytest.raises(LlmFailed) as error:
+        await provider.choose_checks("the instructions", SECRET, [TOOL])
     assert error.value.code == code
     assert str(error.value) == code
     assert error.value.__cause__ is None
@@ -143,22 +159,72 @@ def test_the_settings_choose_the_model():
 
 async def test_asks_the_model_for_the_answer_format(ollama):
     ollama.answers(ANSWER)
-    assert await provider_for(ollama).analyze("the instructions", "the data") == ANSWER
+    reply = await provider_for(ollama).analyze("the instructions", "the data", SCHEMA)
+    assert reply == Reply(ANSWER, 12, 34)
     [request] = ollama.requests
     assert request["model"] == "qwen3.5:4b"
     assert request["think"] is False
-    assert request["format"] == ModelAnswer.model_json_schema()
-    assert request["options"] == {"num_ctx": 8192, "num_predict": 3000, "temperature": 0.2}
+    assert request["format"] == SCHEMA
+    assert not request.get("tools")
+    assert request["options"] == {"num_ctx": 16384, "num_predict": 3000, "temperature": 0.2}
     assert [(m["role"], m["content"]) for m in request["messages"]] == [
         ("system", "the instructions"),
         ("user", "the data"),
     ]
 
 
+def answers_with_calls(server: Server, *calls: object) -> None:
+    def respond(handler: Handler) -> None:
+        handler.start_answer()
+        message = {"role": "assistant", "content": "", "tool_calls": calls}
+        handler.send_line("", message=message)
+        handler.send_line("", done=True, done_reason="stop", prompt_eval_count=12, eval_count=34)
+        handler.end_answer()
+
+    server.respond = respond
+
+
+async def test_asks_the_model_to_choose_tools(ollama):
+    arguments = {"service": "shop"}
+    answers_with_calls(ollama, {"function": {"name": "list_metrics", "arguments": arguments}})
+    reply = await provider_for(ollama).choose_checks("the instructions", "the data", [TOOL])
+    assert reply == Reply([ToolCall("list_metrics", arguments)], 12, 34)
+    [request] = ollama.requests
+    assert request["tools"] == [TOOL]
+    assert not request.get("format")
+    assert [message["content"] for message in request["messages"]] == [
+        "the instructions",
+        "the data",
+    ]
+
+
+async def test_the_model_chooses_no_tool(ollama):
+    ollama.answers("done")
+    reply = await provider_for(ollama).choose_checks("the instructions", "the data", [TOOL])
+    assert reply == Reply([], 12, 34)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        {"function": {"name": "list_metrics", "arguments": SECRET}},
+        {"function": {"name": "list_metrics"}},
+        {"function": {"arguments": {}}},
+        SECRET,
+    ],
+)
+async def test_a_tool_call_that_cannot_be_read(ollama, call):
+    answers_with_calls(ollama, call)
+    with pytest.raises(LlmFailed) as error:
+        await provider_for(ollama).choose_checks("the instructions", SECRET, [TOOL])
+    assert error.value.code == "invalid_model_output"
+    assert SECRET not in repr(error.value)
+
+
 async def test_logs_the_use_of_the_model_without_any_text(ollama, caplog):
     ollama.answers(ANSWER)
     with caplog.at_level(logging.INFO, "app.worker"):
-        await provider_for(ollama).analyze("the instructions", SECRET)
+        await provider_for(ollama).analyze("the instructions", SECRET, SCHEMA)
     [record] = [record for record in caplog.records if record.name == "app.worker"]
     line = json.loads(record.message)
     assert line.pop("durationMs") >= 0
@@ -256,7 +322,7 @@ async def test_telemetry_goes_only_to_ollama(ollama, other_server, monkeypatch, 
         monkeypatch.setenv(name, other_server.url)
     monkeypatch.setenv("NO_PROXY", "")
     ollama.answers(ANSWER)
-    await provider_for(ollama).analyze("i", SECRET)
+    await provider_for(ollama).analyze("i", SECRET, SCHEMA)
     wait_for_all_tracers()
     assert len(ollama.requests) == 1
     assert other_server.requests == []

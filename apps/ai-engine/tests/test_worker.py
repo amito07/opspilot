@@ -10,6 +10,7 @@ import urllib.request
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -18,10 +19,11 @@ import pytest
 from conftest import WORKER_URL
 from fastapi.testclient import TestClient
 
+from app import investigation as investigation_module
 from app import main as main_module
 from app import worker as worker_module
 from app.config import Settings, load_settings
-from app.llm import FakeProvider, LlmFailed, LlmProvider
+from app.llm import FakeProvider, LlmFailed, LlmProvider, Reply
 from app.worker import Worker
 
 pytestmark = pytest.mark.anyio
@@ -89,13 +91,15 @@ class HeldProvider(FakeProvider):
         self.answer = answer
         self.calls = 0
 
-    async def analyze(self, instructions: str, data: str) -> str:
+    async def analyze(self, instructions: str, data: str, schema: dict[str, object]) -> Reply[str]:
         self.calls += 1
         if self.calls > 1:
-            return await super().analyze(instructions, data)
+            return await super().analyze(instructions, data, schema)
         self.asked.set()
         await self.released.wait()
-        return self.answer or await super().analyze(instructions, data)
+        if self.answer:
+            return Reply(self.answer, 0, 0)
+        return await super().analyze(instructions, data, schema)
 
 
 class UnusualError(BaseException):
@@ -109,11 +113,11 @@ class FailingProvider(FakeProvider):
         self.error = error
         self.times = times
 
-    async def analyze(self, instructions: str, data: str) -> str:
+    async def analyze(self, instructions: str, data: str, schema: dict[str, object]) -> Reply[str]:
         if self.times:
             self.times -= 1
             raise self.error
-        return await super().analyze(instructions, data)
+        return await super().analyze(instructions, data, schema)
 
 
 async def test_finishes_a_queued_investigation(telemetry):
@@ -160,7 +164,9 @@ async def test_names_the_failure_of_the_model_and_takes_the_next_job(telemetry, 
     telemetry.log("pool empty")
     first = telemetry.start_investigation()
     second = telemetry.start_investigation()
-    async with running(worker_for(FailingProvider(LlmFailed(code), times=attempts))):
+    # An answer that cannot be used is asked for once more in the same attempt.
+    times = attempts * 2 if code == "invalid_model_output" else attempts
+    async with running(worker_for(FailingProvider(LlmFailed(code), times))):
         await wait_for_status(telemetry, first, "failed", code, "failed")
         await wait_for_status(telemetry, second, *COMPLETED)
     assert telemetry.attempts(first) == attempts
@@ -220,12 +226,14 @@ async def test_two_workers_share_the_queue(telemetry):
     both_busy = asyncio.Event()
 
     class SharedProvider(FakeProvider):
-        async def analyze(self, instructions: str, data: str) -> str:
+        async def analyze(
+            self, instructions: str, data: str, schema: dict[str, object]
+        ) -> Reply[str]:
             asked.append(json.loads(data)["title"])
             if len(asked) == 2:
                 both_busy.set()
             await both_busy.wait()  # one worker alone would never get past this
-            return await super().analyze(instructions, data)
+            return await super().analyze(instructions, data, schema)
 
     provider = SharedProvider()
     async with running(worker_for(provider), worker_for(provider)):
@@ -355,15 +363,18 @@ async def test_recovers_when_the_server_accepts_but_never_answers(telemetry, pro
         await wait_for_status(telemetry, telemetry.start_investigation(), *COMPLETED)
 
 
-async def test_keeps_a_result_whose_commit_was_not_confirmed(telemetry, proxy, caplog):
+async def test_keeps_a_result_whose_commit_was_not_confirmed(telemetry, proxy, caplog, monkeypatch):
+    finish = investigation_module._finish
+
+    async def finish_before_the_loss(*args: Any) -> None:
+        await finish(*args)
+        proxy.loses_commit_reply = True  # so it is the commit of the result, not of a step
+
+    monkeypatch.setattr(investigation_module, "_finish", finish_before_the_loss)
     caplog.set_level(logging.INFO)
     telemetry.log("pool empty")
     investigation_id = telemetry.start_investigation()
-    provider = HeldProvider()
-    async with running(worker_for(provider, proxy.url)):
-        await asyncio.wait_for(provider.asked.wait(), 10)
-        proxy.loses_commit_reply = True
-        provider.released.set()
+    async with running(worker_for(FakeProvider(), proxy.url)):
         await wait_until(lambda: "attempt_finished" in caplog.text)
     assert not proxy.loses_commit_reply
     assert [line["errorType"] for line in log_lines(caplog, "worker_error")] == ["OperationalError"]
@@ -599,7 +610,7 @@ def test_shutdown_does_not_wait_forever_for_a_job(telemetry, monkeypatch, can_sa
 
 
 class EndlessProvider(FakeProvider):
-    async def analyze(self, instructions: str, data: str) -> str:
+    async def analyze(self, instructions: str, data: str, schema: dict[str, object]) -> Reply[str]:
         await asyncio.Event().wait()
         raise AssertionError
 

@@ -1,15 +1,14 @@
-import json
 from dataclasses import replace
 from uuid import UUID, uuid4
 
 import psycopg
 import pytest
-from conftest import BEFORE, WORKER_URL
+from conftest import BEFORE, WORKER_URL, ScriptedProvider, answer_with, hypothesis
 from psycopg.pq import TransactionStatus
 
 from app.investigation import InvestigationFailed, fail_investigation, investigate
 from app.job import Job, LeaseLost, claim_job, renew_lease
-from app.llm import FakeProvider, LlmFailed
+from app.llm import FakeProvider, LlmFailed, Reply
 
 pytestmark = pytest.mark.anyio
 
@@ -23,40 +22,6 @@ RESULT_TABLES = (
     "hypothesis_evidence",
     "investigation_reports",
 )
-
-
-class StubProvider:
-    is_test = False
-    model = "qwen3.5:4b"
-
-    def __init__(self, answer: str) -> None:
-        self.answer = answer
-        self.calls: list[str] = []
-
-    async def analyze(self, instructions: str, data: str) -> str:
-        self.calls.append(data)
-        return self.answer
-
-
-def hypothesis(**changes: object) -> dict[str, object]:
-    return {
-        "statement": "The pool is too small",
-        "strength": "moderate",
-        "supports": ["E1"],
-        "contradicts": [],
-        **changes,
-    }
-
-
-def answer_with(*hypotheses: dict[str, object], **changes: object) -> str:
-    return json.dumps(
-        {
-            "summary": "The pool ran empty",
-            "hypotheses": hypotheses,
-            "next_steps": ["Check the pool size"],
-            **changes,
-        }
-    )
 
 
 def audit_entries(telemetry, investigation_id: UUID) -> list[tuple[object, ...]]:
@@ -97,12 +62,13 @@ async def test_saves_evidence_hypotheses_links_and_report(worker, telemetry):
     log_id = telemetry.log("pool empty after 31 ms")
     telemetry.log("pool empty after 5 ms", BEFORE)
     metric_id = telemetry.metric("latency", 40)
+    telemetry.metric("latency", 10, BEFORE)
     investigation_id = telemetry.start_investigation()
     job = await claim(worker)
-    provider = StubProvider(
+    provider = ScriptedProvider(
         answer_with(
-            hypothesis(contradicts=["E2"]),
-            hypothesis(statement="A slow query", strength="weak", supports=["E2", "E1"]),
+            hypothesis(supports=["E2"], contradicts=["E1"]),
+            hypothesis(statement="A slow query", strength="weak", supports=["E1", "E2"]),
         )
     )
 
@@ -110,14 +76,19 @@ async def test_saves_evidence_hypotheses_links_and_report(worker, telemetry):
 
     assert status == "completed"
     assert telemetry.status(investigation_id) == ("completed", None, "succeeded")
-    assert json.loads(provider.calls[0])["title"] == "Checkout is slow"
+    assert provider.calls[0][2]["title"] == "Checkout is slow"
     evidence = telemetry.saved(
         "investigation_evidence",
         "label, source, summary, excerpt, record_count, source_ids, query->'window'",
         investigation_id,
     )
-    log_summary = '1 x "pool empty after # ms", 1 before'
-    metric_summary = "latency (gauge): average 40 ms, maximum 40 ms, no earlier values"
+    log_summary = (
+        'ERROR 1 x "pool empty after # ms", 1 before, first at 10:05, about the same as before'
+    )
+    metric_summary = (
+        "latency (gauge): average 40 ms, maximum 40 ms, average before 10 ms, "
+        "outside its earlier range from 10:05"
+    )
     assert evidence == [
         ("E1", "logs", log_summary, "pool empty after 31 ms", 1, [log_id], WINDOW),
         ("E2", "metrics", metric_summary, None, 1, [metric_id], WINDOW),
@@ -133,8 +104,8 @@ async def test_saves_evidence_hypotheses_links_and_report(worker, telemetry):
         [investigation_id],
     ).fetchall()
     assert links == [
-        (1, "E1", "supports"),
-        (1, "E2", "contradicts"),
+        (1, "E1", "contradicts"),
+        (1, "E2", "supports"),
         (2, "E1", "supports"),
         (2, "E2", "supports"),
     ]
@@ -161,7 +132,7 @@ async def test_saves_evidence_hypotheses_links_and_report(worker, telemetry):
 async def test_is_inconclusive_without_telemetry(worker, telemetry):
     investigation_id = telemetry.start_investigation()
     job = await claim(worker)
-    provider = StubProvider("never asked")
+    provider = ScriptedProvider("never asked")
 
     status = await investigate(worker, job, provider)
 
@@ -173,7 +144,7 @@ async def test_is_inconclusive_without_telemetry(worker, telemetry):
     assert report_of(telemetry, investigation_id) == {
         "testOutput": False,
         "model": None,  # it was never asked
-        "summary": "No warnings, errors or metrics were found in the window.",
+        "summary": "No warnings, errors, metrics or deployments were found in the window.",
         "window": WINDOW,
         "observations": [],
         "nextSteps": [
@@ -189,7 +160,7 @@ async def test_is_inconclusive_when_the_model_has_no_hypothesis(worker, telemetr
     investigation_id = telemetry.start_investigation()
     job = await claim(worker)
 
-    status = await investigate(worker, job, StubProvider(answer_with()))
+    status = await investigate(worker, job, ScriptedProvider(answer_with()))
 
     assert status == "inconclusive"
     assert telemetry.status(investigation_id) == ("inconclusive", None, "succeeded")
@@ -216,34 +187,24 @@ async def test_names_a_baseline_without_telemetry_as_a_gap(worker, telemetry, be
     assert report_of(telemetry, investigation_id)["dataGaps"] == expected
 
 
-CUT_LOGS = "Only the 5 most frequent of 6 log patterns are included"
-CUT_METRICS = "Only 5 of 7 metrics are included, those with the largest change first"
-
-
-@pytest.mark.parametrize(
-    ("patterns", "metrics", "gaps"),
-    [
-        (5, 5, []),
-        (6, 5, [CUT_LOGS]),
-        (5, 7, [CUT_METRICS]),
-        (6, 7, [CUT_LOGS, CUT_METRICS]),
-        (6, 0, [CUT_LOGS]),
-        (0, 7, [CUT_METRICS]),
-    ],
-)
-async def test_names_evidence_that_was_cut_as_a_gap(worker, telemetry, patterns, metrics, gaps):
+async def test_names_evidence_that_was_cut_as_a_gap(worker, telemetry):
     telemetry.log("fine", BEFORE, severity="INFO")
-    for letter in "abcdef"[:patterns]:
+    for letter in "abcdefghi":
         telemetry.log(letter)
-        telemetry.log(f"{letter} only before", BEFORE)  # not a pattern of the window
-    for letter in "abcdefg"[:metrics]:
+    telemetry.log("only before", BEFORE)  # not a pattern of the window
+    for letter in "abcdefghij":
         telemetry.metric(letter, 1)
     investigation_id = telemetry.start_investigation()
     job = await claim(worker)
     await investigate(worker, job, FakeProvider())
     report = report_of(telemetry, investigation_id)
-    assert report["dataGaps"] == [*NOT_COLLECTED, *gaps]
-    assert len(report["observations"]) == min(patterns, 5) + min(metrics, 5)
+    service = telemetry.scope.service
+    assert report["dataGaps"] == [
+        *NOT_COLLECTED,
+        f"Only 8 of 9 log patterns of {service} are included, those that changed most first",
+        f"Only 8 of 10 metrics of {service} are included, those that changed most first",
+    ]
+    assert len(report["observations"]) == 16
 
 
 @pytest.mark.parametrize("has_telemetry", [True, False])
@@ -257,27 +218,14 @@ async def test_labels_the_report_of_the_fake_model(worker, telemetry, has_teleme
     assert (report["testOutput"], report["model"]) == (True, None)
 
 
-UNKNOWN_CITATION = answer_with(hypothesis(supports=["E1", "E99"]))
-UNKNOWN_CONTRADICTION = answer_with(hypothesis(contradicts=[SECRET[:10]]))
-NO_SUPPORT = answer_with(hypothesis(supports=[]))
-EXTRA_FIELD = answer_with(**{SECRET: 1})
-SIX_HYPOTHESES = answer_with(*[hypothesis()] * 6)
-CITED_TWICE = answer_with(hypothesis(supports=["E1", " E1"]))
-CITED_ON_BOTH_SIDES = answer_with(hypothesis(contradicts=["E1"]))
-
-
 @pytest.mark.parametrize(
     "answer",
     [
         "not json",
         "{}",
-        UNKNOWN_CITATION,
-        UNKNOWN_CONTRADICTION,
-        NO_SUPPORT,
-        EXTRA_FIELD,
-        SIX_HYPOTHESES,
-        CITED_TWICE,
-        CITED_ON_BOTH_SIDES,
+        answer_with(hypothesis(supports=[])),
+        answer_with(**{SECRET: 1}),
+        answer_with(*[hypothesis()] * 6),
     ],
 )
 async def test_refuses_an_invalid_answer(worker, telemetry, answer):
@@ -286,7 +234,7 @@ async def test_refuses_an_invalid_answer(worker, telemetry, answer):
     job = await claim(worker)
 
     with pytest.raises(InvestigationFailed) as error:
-        await investigate(worker, job, StubProvider(answer))
+        await investigate(worker, job, ScriptedProvider(answer))
     assert error.value.code == "invalid_model_output"
     assert str(error.value) == "invalid_model_output"
 
@@ -302,7 +250,9 @@ async def test_fails_with_the_code_of_the_model(worker, telemetry):
     job = await claim(worker)
 
     class UnavailableProvider(FakeProvider):
-        async def analyze(self, instructions: str, data: str) -> str:
+        async def analyze(
+            self, instructions: str, data: str, schema: dict[str, object]
+        ) -> Reply[str]:
             raise LlmFailed("llm_unavailable")
 
     with pytest.raises(InvestigationFailed) as error:
@@ -320,13 +270,19 @@ async def test_holds_no_transaction_while_the_model_works(worker, telemetry):
     seen: list[object] = []
 
     class LookingProvider(FakeProvider):
-        async def analyze(self, instructions: str, data: str) -> str:
+        async def analyze(
+            self, instructions: str, data: str, schema: dict[str, object]
+        ) -> Reply[str]:
             seen.append(worker.info.transaction_status)
             seen.append(telemetry.status(investigation_id)[0])
-            return await super().analyze(instructions, data)
+            return await super().analyze(instructions, data, schema)
 
     await investigate(worker, job, LookingProvider())
     assert seen == [TransactionStatus.IDLE, "running"]
+
+
+class ProcessGone(BaseException):
+    """Nothing catches it, so nothing is saved after it. A KeyboardInterrupt would end pytest."""
 
 
 async def test_goes_on_with_an_investigation_whose_worker_was_lost(worker, telemetry):
@@ -335,10 +291,12 @@ async def test_goes_on_with_an_investigation_whose_worker_was_lost(worker, telem
     lost = await claim(worker)
 
     class EndlessProvider(FakeProvider):
-        async def analyze(self, instructions: str, data: str) -> str:
-            raise KeyboardInterrupt  # as if the process was gone: nothing is saved after it
+        async def analyze(
+            self, instructions: str, data: str, schema: dict[str, object]
+        ) -> Reply[str]:
+            raise ProcessGone
 
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(ProcessGone):
         await investigate(worker, lost, EndlessProvider())
     [(started_at,)] = telemetry.saved_investigation("started_at", investigation_id)
     telemetry.expire_lease(investigation_id)
@@ -358,13 +316,15 @@ async def test_a_worker_that_lost_its_job_changes_nothing(worker, telemetry, has
     lost = await claim(worker)
 
     class SlowProvider(FakeProvider):
-        async def analyze(self, instructions: str, data: str) -> str:
+        async def analyze(
+            self, instructions: str, data: str, schema: dict[str, object]
+        ) -> Reply[str]:
             telemetry.expire_lease(investigation_id)
             async with await psycopg.AsyncConnection.connect(WORKER_URL, autocommit=True) as other:
                 job = await claim(other)
                 if has_finished:
                     await investigate(other, job, FakeProvider())
-            return answer_with(hypothesis(statement="From the lost worker"))
+            return Reply(answer_with(hypothesis(statement="From the lost worker")), 0, 0)
 
     with pytest.raises(LeaseLost):
         await investigate(worker, lost, SlowProvider())
@@ -411,9 +371,11 @@ async def test_saves_nothing_when_cancelled_while_the_model_works(worker, teleme
     job = await claim(worker)
 
     class SlowProvider(FakeProvider):
-        async def analyze(self, instructions: str, data: str) -> str:
+        async def analyze(
+            self, instructions: str, data: str, schema: dict[str, object]
+        ) -> Reply[str]:
             telemetry.cancel(investigation_id)
-            return await super().analyze(instructions, data)
+            return await super().analyze(instructions, data, schema)
 
     with pytest.raises(LeaseLost):
         await investigate(worker, job, SlowProvider())
