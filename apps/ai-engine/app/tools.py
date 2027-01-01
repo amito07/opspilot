@@ -93,6 +93,14 @@ class Toolbox:
     def services(self) -> list[str]:
         return list(self._scopes)
 
+    def called_services(self) -> list[str]:
+        """Those that the incident's service calls and that can be read."""
+        return [
+            other.name
+            for other in self.neighbours
+            if other.is_called and other.name in self._scopes
+        ]
+
     def schemas(self) -> list[dict[str, object]]:
         """The tools as a model is told about them. No parameter names an organization or a time."""
         return [

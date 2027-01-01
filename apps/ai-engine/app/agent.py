@@ -31,6 +31,8 @@ from app.tools import Toolbox, ToolResult, open_toolbox
 
 MAX_EVIDENCE = 30
 _MAX_CALLS_AT_ONCE = 5
+# So that one with many connections leaves checks and room for evidence.
+_MAX_CALLED_AT_FIRST = 3
 
 # Explanations are sent along shortened, because the evidence has to fit into the prompt too.
 _MAX_EXPLANATIONS = 3
@@ -152,6 +154,9 @@ class _Agent:
         started = time.monotonic()
         silence = await self.toolbox.check_silence()
         await self._add(ToolCall("find_silence", dict(own)), silence, "first_look", started)
+        # The cause is often in there, and the model does not always think of looking.
+        for name in self.toolbox.called_services()[:_MAX_CALLED_AT_FIRST]:
+            await self._run_tool(ToolCall("list_metrics", {"service": name}), "first_look")
         if not self.toolbox.has_sent_before():
             self._note(_NO_BASELINE)
         return {"round": 1, "checks": [], "found_new": bool(self.evidence)}

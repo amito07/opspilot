@@ -188,7 +188,7 @@ first look -> plan -> run tools -> form hypotheses -> try to disprove -> run too
                                           +--> rules -> report -> persist
 ```
 
-**[Decided in Phase 10]** The first look (round 1) is fixed in code: logs, metrics and deployments of the incident's service, and whether it went silent. The model chooses the checks of round 2, and in round 3 it must try to disprove its draft. A trial did not show that round 3 helps, so Phase 14 measures it.
+**[Decided in Phase 10]** The first look (round 1) is fixed in code: logs, metrics and deployments of the incident's service, whether it went silent, and since 2027-01-02 the metrics of up to three services that it calls, because the model often did not ask for them. The model chooses the checks of round 2, and in round 3 it must try to disprove its draft. A trial did not show that round 3 helps, so Phase 14 measures it.
 
 ### Tools
 
