@@ -150,10 +150,30 @@ class Telemetry:
         assert row
         return row[0], row[1], row[2]
 
-    def set_status(self, investigation_id: UUID, status: str) -> None:
+    def expire_lease(self, investigation_id: UUID) -> None:
+        """As if its worker had not been heard of for a minute."""
         self.admin.execute(
-            "update investigations set status = %s where id = %s", [status, investigation_id]
+            "update jobs set lease_expires_at = now() where investigation_id = %s",
+            [investigation_id],
         )
+
+    def cancel(self, investigation_id: UUID) -> None:
+        """What the API does when a person cancels."""
+        self.admin.execute(
+            "with v as (update investigations set status = 'cancelled' where id = %s) "
+            "update jobs set status = 'cancelled', lease_token = null, lease_expires_at = null "
+            "where investigation_id = %s",
+            [investigation_id, investigation_id],
+        )
+
+    def saved_investigation(self, columns: str, investigation_id: UUID) -> list[tuple[Any, ...]]:
+        return self.admin.execute(
+            f"select {columns} from investigations where id = %s",  # noqa: S608
+            [investigation_id],
+        ).fetchall()
+
+    def attempts(self, investigation_id: UUID) -> int:
+        return self.saved("jobs", "attempts", investigation_id)[0][0]
 
     def saved(self, table: str, columns: str, investigation_id: UUID) -> list[tuple[Any, ...]]:
         return self.admin.execute(

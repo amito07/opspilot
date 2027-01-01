@@ -7,9 +7,13 @@ import { fixtures } from '../isolation/fixtures.js'
 import { testUrls, urlsFor } from '../test-database.js'
 
 interface Job {
-  job_id: string
   organization_id: string
   investigation_id: string
+}
+
+interface Claim extends Job {
+  lease_token: string
+  attempt: number
 }
 
 // Claiming looks across organizations, so these tests need a database that no other test writes to.
@@ -53,27 +57,45 @@ async function queueJob(organization: Organization, createdAt = new Date()): Pro
      )
      insert into jobs (organization_id, investigation_id, created_at)
      select organization_id, id, $3 from investigation
-     returning id as job_id, organization_id, investigation_id`,
+     returning organization_id, investigation_id`,
     [organization.id, organization.rows.incidents, createdAt],
   )
   return rows[0]!
 }
 
-async function claim(client = worker): Promise<Job[]> {
-  return (await client.query<Job>('select * from app.claim_job()')).rows
+async function claim(client = worker): Promise<Claim[]> {
+  return (await client.query<Claim>('select * from app.claim_job()')).rows
+}
+
+const first = (job: Job): Claim => ({ ...job, lease_token: expect.any(String) as string, attempt: 1 })
+const change = (job: Job, assignment: string) =>
+  admin.query(`update jobs set ${assignment} where investigation_id = $1`, [job.investigation_id])
+const expire = (job: Job) => change(job, 'lease_expires_at = now()')
+
+/** Runs this many claims at the same moment, each on its own connection. */
+async function claimAtOnce(count: number): Promise<Claim[]> {
+  const workers = Array.from({ length: count }, () => new Client({ connectionString: urls.worker }))
+  try {
+    await Promise.all(workers.map((client) => client.connect()))
+    return (await Promise.all(workers.map((client) => claim(client)))).flat()
+  } finally {
+    await Promise.all(workers.map((client) => client.end()))
+  }
 }
 
 test('claims the oldest queued job and marks it running', async () => {
   const newer = await queueJob(a, new Date('2026-01-02'))
   const older = await queueJob(b, new Date('2026-01-01'))
-  expect(await claim()).toEqual([older])
+  expect(await claim()).toEqual([first(older)])
   const { rows } = await admin.query(
-    'select id, status, started_at is not null as started from jobs where id = any($1) order by created_at',
-    [[older.job_id, newer.job_id]],
+    `select investigation_id as id, status, started_at is not null as started, attempts,
+       round(extract(epoch from lease_expires_at - now()))::int between 55 and 60 as "isHeld"
+     from jobs where investigation_id = any($1) order by created_at`,
+    [[older.investigation_id, newer.investigation_id]],
   )
   expect(rows).toEqual([
-    { id: older.job_id, status: 'running', started: true },
-    { id: newer.job_id, status: 'queued', started: false },
+    { id: older.investigation_id, status: 'running', started: true, attempts: 1, isHeld: true },
+    { id: newer.investigation_id, status: 'queued', started: false, attempts: 0, isHeld: null },
   ])
 })
 
@@ -81,18 +103,64 @@ test('returns no row when nothing is queued', async () => {
   expect(await claim()).toEqual([])
 })
 
-test('gives 20 simultaneous claims 20 different jobs', async () => {
+test('gives simultaneous claims different jobs', async () => {
+  const organizations: Organization[] = []
+  for (let index = 0; index < 5; index++) organizations.push(await createOrganization(admin, fixtures))
   const queued: Job[] = []
-  for (let index = 0; index < 20; index++) queued.push(await queueJob(index % 2 ? a : b))
-  const workers = queued.map(() => new Client({ connectionString: urls.worker }))
-  try {
-    await Promise.all(workers.map((client) => client.connect()))
-    const claimed = (await Promise.all(workers.map((client) => claim(client)))).flat()
-    const byId = (left: Job, right: Job) => left.job_id.localeCompare(right.job_id)
-    expect(claimed.sort(byId)).toEqual(queued.sort(byId))
-  } finally {
-    await Promise.all(workers.map((client) => client.end()))
-  }
+  for (const organization of [...organizations, ...organizations]) queued.push(await queueJob(organization))
+  const ids = (jobs: Job[]) => jobs.map((job) => job.investigation_id).sort()
+  expect(ids(await claimAtOnce(20))).toEqual(ids(queued))
+})
+
+test('at most two jobs of an organization run at once', async () => {
+  for (let index = 0; index < 5; index++) await queueJob(a)
+  const claimed = await claimAtOnce(10)
+  expect(claimed).toHaveLength(2)
+  const other = await queueJob(b)
+  expect(await claim()).toEqual([first(other)])
+  expect(await claim()).toEqual([])
+
+  // A lost one does not count, and is the oldest.
+  await expire(claimed[0]!)
+  const again = await claim()
+  expect(again).toMatchObject([{ investigation_id: claimed[0]!.investigation_id, attempt: 2 }])
+  expect(await claim()).toEqual([])
+  await change(claimed[1]!, `status = 'succeeded', lease_token = null, lease_expires_at = null`)
+  expect(await claim()).toHaveLength(1)
+})
+
+test('takes over a job only when its lease has run out', async () => {
+  const job = await queueJob(a)
+  const [claimed] = await claim()
+  expect(await claim()).toEqual([])
+  await expire(job)
+  const [again] = await claim()
+  expect(again).toEqual({ ...first(job), attempt: 2 })
+  expect(again!.lease_token).not.toBe(claimed!.lease_token)
+  expect(await claim()).toEqual([])
+})
+
+test('leaves a job alone that is to run later', async () => {
+  const later = await queueJob(a, new Date('2026-01-01'))
+  const now = await queueJob(a)
+  await change(later, `run_after = now() + interval '1 minute'`)
+  expect(await claim()).toEqual([first(now)])
+  expect(await claim()).toEqual([])
+  await change(later, 'run_after = now()')
+  expect(await claim()).toEqual([first(later)])
+})
+
+test('a job has a lease exactly while it runs', async () => {
+  const job = await queueJob(a)
+  await expect(change(job, `status = 'running'`)).rejects.toMatchObject({ code: '23514' })
+  await claim()
+  await expect(change(job, `status = 'failed'`)).rejects.toMatchObject({ code: '23514' })
+})
+
+test('a claim shows the worker nothing else of the organization', async () => {
+  await queueJob(a)
+  expect(await claim()).toHaveLength(1)
+  expect((await worker.query('select from jobs')).rowCount).toBe(0)
 })
 
 test('skips a job that another transaction holds', async () => {
@@ -100,8 +168,8 @@ test('skips a job that another transaction holds', async () => {
   const free = await queueJob(a, new Date('2026-01-02'))
   await admin.query('begin')
   try {
-    await admin.query('select from jobs where id = $1 for update', [held.job_id])
-    expect(await claim()).toEqual([free])
+    await admin.query('select from jobs where investigation_id = $1 for update', [held.investigation_id])
+    expect(await claim()).toEqual([first(free)])
     expect(await claim()).toEqual([])
   } finally {
     await admin.query('rollback')
@@ -131,6 +199,6 @@ test('the migrator role cannot change a queued job of another organization', asy
   } finally {
     await migrator.end()
   }
-  const { rows } = await admin.query('select status from jobs where id = $1', [job.job_id])
+  const { rows } = await admin.query('select status from jobs where investigation_id = $1', [job.investigation_id])
   expect(rows).toEqual([{ status: 'queued' }])
 })

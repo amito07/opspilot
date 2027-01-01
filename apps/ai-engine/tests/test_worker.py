@@ -393,6 +393,53 @@ async def test_a_cancelled_worker_ends_and_leaves_the_investigation_running(tele
     assert telemetry.status(investigation_id) == ("running", None, "running")
 
 
+async def test_another_worker_finishes_what_a_killed_one_left(telemetry):
+    telemetry.log("pool empty")
+    investigation_id = telemetry.start_investigation()
+    provider = HeldProvider()
+    killed = asyncio.create_task(worker_for(provider).run())
+    await asyncio.wait_for(provider.asked.wait(), 10)
+    killed.cancel()
+    await asyncio.wait({killed}, timeout=5)
+    async with running(worker_for(FakeProvider())):
+        await wait_for_status(telemetry, telemetry.start_investigation(), *COMPLETED)
+        assert telemetry.status(investigation_id) == ("running", None, "running")  # the lease holds
+        telemetry.expire_lease(investigation_id)
+        await wait_for_status(telemetry, investigation_id, *COMPLETED)
+    assert telemetry.attempts(investigation_id) == 2
+    assert len(telemetry.saved("investigation_reports", "id", investigation_id)) == 1
+
+
+async def test_gives_up_on_an_investigation_that_keeps_ending_its_worker(telemetry):
+    telemetry.log("pool empty")
+    investigation_id = telemetry.start_investigation()
+    later = telemetry.start_investigation()
+    telemetry.admin.execute(
+        "update jobs set status = 'running', attempts = 3, lease_token = gen_random_uuid(), "
+        "lease_expires_at = now() where investigation_id = %s",
+        [investigation_id],
+    )
+    provider = FakeProvider()
+    async with running(worker_for(provider)):
+        await wait_for_status(telemetry, investigation_id, "failed", "worker_lost", "failed")
+        await wait_for_status(telemetry, later, *COMPLETED)
+
+
+async def test_stops_working_on_a_cancelled_investigation(telemetry, caplog):
+    caplog.set_level(logging.INFO)
+    telemetry.log("pool empty")
+    first = telemetry.start_investigation()
+    provider = HeldProvider()  # never released
+    async with running(worker_for(provider, renew_seconds=0.1)):
+        await asyncio.wait_for(provider.asked.wait(), 10)
+        telemetry.cancel(first)
+        await wait_for_status(telemetry, telemetry.start_investigation(), *COMPLETED)
+    assert telemetry.status(first) == ("cancelled", None, "cancelled")
+    assert telemetry.saved("investigation_reports", "id", first) == []
+    assert [line["investigationId"] for line in log_lines(caplog, "lease_lost")] == [str(first)]
+    assert log_lines(caplog, "worker_error") == []
+
+
 def log_lines(caplog: pytest.LogCaptureFixture, event: str) -> list[dict[str, object]]:
     lines = [
         json.loads(record.getMessage()) for record in caplog.records if record.name == "app.worker"

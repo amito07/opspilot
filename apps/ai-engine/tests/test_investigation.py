@@ -1,12 +1,14 @@
 import json
-from uuid import UUID
+from dataclasses import replace
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
-from conftest import BEFORE
+from conftest import BEFORE, WORKER_URL
 from psycopg.pq import TransactionStatus
 
 from app.investigation import InvestigationFailed, fail_investigation, investigate
+from app.job import Job, LeaseLost, claim_job, renew_lease
 from app.llm import FakeProvider, LlmFailed
 
 pytestmark = pytest.mark.anyio
@@ -72,8 +74,10 @@ def finished(**details: str) -> tuple[object, ...]:
     return ("system", None, "investigation.finished", True, details)
 
 
-async def claim(worker: psycopg.AsyncConnection) -> None:
-    await worker.execute("select from app.claim_job()")
+async def claim(worker: psycopg.AsyncConnection) -> Job:
+    job = await claim_job(worker)
+    assert job
+    return job
 
 
 def report_of(telemetry, investigation_id: UUID) -> dict[str, object]:
@@ -94,7 +98,7 @@ async def test_saves_evidence_hypotheses_links_and_report(worker, telemetry):
     telemetry.log("pool empty after 5 ms", BEFORE)
     metric_id = telemetry.metric("latency", 40)
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
+    job = await claim(worker)
     provider = StubProvider(
         answer_with(
             hypothesis(contradicts=["E2"]),
@@ -102,7 +106,7 @@ async def test_saves_evidence_hypotheses_links_and_report(worker, telemetry):
         )
     )
 
-    status = await investigate(worker, telemetry.place.organization_id, investigation_id, provider)
+    status = await investigate(worker, job, provider)
 
     assert status == "completed"
     assert telemetry.status(investigation_id) == ("completed", None, "succeeded")
@@ -156,10 +160,10 @@ async def test_saves_evidence_hypotheses_links_and_report(worker, telemetry):
 
 async def test_is_inconclusive_without_telemetry(worker, telemetry):
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
+    job = await claim(worker)
     provider = StubProvider("never asked")
 
-    status = await investigate(worker, telemetry.place.organization_id, investigation_id, provider)
+    status = await investigate(worker, job, provider)
 
     assert status == "inconclusive"
     assert provider.calls == []
@@ -183,11 +187,9 @@ async def test_is_inconclusive_without_telemetry(worker, telemetry):
 async def test_is_inconclusive_when_the_model_has_no_hypothesis(worker, telemetry):
     telemetry.log("pool empty")
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
+    job = await claim(worker)
 
-    status = await investigate(
-        worker, telemetry.place.organization_id, investigation_id, StubProvider(answer_with())
-    )
+    status = await investigate(worker, job, StubProvider(answer_with()))
 
     assert status == "inconclusive"
     assert telemetry.status(investigation_id) == ("inconclusive", None, "succeeded")
@@ -208,8 +210,8 @@ async def test_names_a_baseline_without_telemetry_as_a_gap(worker, telemetry, be
     elif before == "metric":
         telemetry.metric("latency", 1, BEFORE)
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
-    await investigate(worker, telemetry.place.organization_id, investigation_id, FakeProvider())
+    job = await claim(worker)
+    await investigate(worker, job, FakeProvider())
     expected = [*NOT_COLLECTED, NOTHING_BEFORE] if is_gap else NOT_COLLECTED
     assert report_of(telemetry, investigation_id)["dataGaps"] == expected
 
@@ -237,8 +239,8 @@ async def test_names_evidence_that_was_cut_as_a_gap(worker, telemetry, patterns,
     for letter in "abcdefg"[:metrics]:
         telemetry.metric(letter, 1)
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
-    await investigate(worker, telemetry.place.organization_id, investigation_id, FakeProvider())
+    job = await claim(worker)
+    await investigate(worker, job, FakeProvider())
     report = report_of(telemetry, investigation_id)
     assert report["dataGaps"] == [*NOT_COLLECTED, *gaps]
     assert len(report["observations"]) == min(patterns, 5) + min(metrics, 5)
@@ -249,8 +251,8 @@ async def test_labels_the_report_of_the_fake_model(worker, telemetry, has_teleme
     if has_telemetry:
         telemetry.log("pool empty")
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
-    await investigate(worker, telemetry.place.organization_id, investigation_id, FakeProvider())
+    job = await claim(worker)
+    await investigate(worker, job, FakeProvider())
     report = report_of(telemetry, investigation_id)
     assert (report["testOutput"], report["model"]) == (True, None)
 
@@ -281,15 +283,14 @@ CITED_ON_BOTH_SIDES = answer_with(hypothesis(contradicts=["E1"]))
 async def test_refuses_an_invalid_answer(worker, telemetry, answer):
     telemetry.log("pool empty")
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
-    organization_id = telemetry.place.organization_id
+    job = await claim(worker)
 
     with pytest.raises(InvestigationFailed) as error:
-        await investigate(worker, organization_id, investigation_id, StubProvider(answer))
+        await investigate(worker, job, StubProvider(answer))
     assert error.value.code == "invalid_model_output"
     assert str(error.value) == "invalid_model_output"
 
-    outcome = await fail_investigation(worker, organization_id, investigation_id, error.value.code)
+    outcome = await fail_investigation(worker, job, error.value.code)
     assert outcome == ("failed", "invalid_model_output")
     assert telemetry.status(investigation_id) == ("failed", "invalid_model_output", "failed")
     assert_nothing_saved(telemetry, investigation_id)
@@ -298,17 +299,16 @@ async def test_refuses_an_invalid_answer(worker, telemetry, answer):
 async def test_fails_with_the_code_of_the_model(worker, telemetry):
     telemetry.log("pool empty")
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
-    organization_id = telemetry.place.organization_id
+    job = await claim(worker)
 
     class UnavailableProvider(FakeProvider):
         async def analyze(self, instructions: str, data: str) -> str:
             raise LlmFailed("llm_unavailable")
 
     with pytest.raises(InvestigationFailed) as error:
-        await investigate(worker, organization_id, investigation_id, UnavailableProvider())
+        await investigate(worker, job, UnavailableProvider())
     assert error.value.code == "llm_unavailable"
-    await fail_investigation(worker, organization_id, investigation_id, error.value.code)
+    await fail_investigation(worker, job, error.value.code)
     assert telemetry.status(investigation_id) == ("failed", "llm_unavailable", "failed")
     assert_nothing_saved(telemetry, investigation_id)
 
@@ -316,7 +316,7 @@ async def test_fails_with_the_code_of_the_model(worker, telemetry):
 async def test_holds_no_transaction_while_the_model_works(worker, telemetry):
     telemetry.log("pool empty")
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
+    job = await claim(worker)
     seen: list[object] = []
 
     class LookingProvider(FakeProvider):
@@ -325,64 +325,109 @@ async def test_holds_no_transaction_while_the_model_works(worker, telemetry):
             seen.append(telemetry.status(investigation_id)[0])
             return await super().analyze(instructions, data)
 
-    await investigate(worker, telemetry.place.organization_id, investigation_id, LookingProvider())
+    await investigate(worker, job, LookingProvider())
     assert seen == [TransactionStatus.IDLE, "running"]
 
 
-@pytest.mark.parametrize("status", ["running", "completed", "failed", "cancelled"])
-async def test_starts_only_a_queued_investigation(worker, telemetry, status):
-    investigation_id = telemetry.start_investigation()
-    telemetry.set_status(investigation_id, status)
-    provider = StubProvider(answer_with())
-    with pytest.raises(RuntimeError, match="not queued"):
-        await investigate(worker, telemetry.place.organization_id, investigation_id, provider)
-    assert telemetry.status(investigation_id)[0] == status
-
-
-async def test_saves_nothing_when_the_job_is_not_running(worker, telemetry):
+async def test_goes_on_with_an_investigation_whose_worker_was_lost(worker, telemetry):
     telemetry.log("pool empty")
-    investigation_id = telemetry.start_investigation()  # never claimed
-    with pytest.raises(RuntimeError, match="job is not running"):
-        await investigate(worker, telemetry.place.organization_id, investigation_id, FakeProvider())
-    assert telemetry.status(investigation_id) == ("running", None, "queued")
-    assert_nothing_saved(telemetry, investigation_id)
-
-
-async def test_cannot_investigate_for_another_organization(worker, telemetry, orgs):
     investigation_id = telemetry.start_investigation()
-    with pytest.raises(RuntimeError, match="not queued"):
-        await investigate(worker, orgs.b, investigation_id, FakeProvider())
-    with pytest.raises(RuntimeError, match="No such investigation"):
-        await fail_investigation(worker, orgs.b, investigation_id, "internal_error")
-    assert telemetry.status(investigation_id) == ("queued", None, "queued")
+    lost = await claim(worker)
+
+    class EndlessProvider(FakeProvider):
+        async def analyze(self, instructions: str, data: str) -> str:
+            raise KeyboardInterrupt  # as if the process was gone: nothing is saved after it
+
+    with pytest.raises(KeyboardInterrupt):
+        await investigate(worker, lost, EndlessProvider())
+    [(started_at,)] = telemetry.saved_investigation("started_at", investigation_id)
+    telemetry.expire_lease(investigation_id)
+    job = await claim(worker)
+    assert (job.investigation_id, job.attempt) == (investigation_id, 2)
+    assert await investigate(worker, job, FakeProvider()) == "completed"
+    assert telemetry.status(investigation_id) == ("completed", None, "succeeded")
+    # When the first attempt started.
+    assert telemetry.saved_investigation("started_at", investigation_id) == [(started_at,)]
+    assert audit_entries(telemetry, investigation_id) == [finished(status="completed")]
+
+
+@pytest.mark.parametrize("has_finished", [False, True])
+async def test_a_worker_that_lost_its_job_changes_nothing(worker, telemetry, has_finished):
+    telemetry.log("pool empty")
+    investigation_id = telemetry.start_investigation()
+    lost = await claim(worker)
+
+    class SlowProvider(FakeProvider):
+        async def analyze(self, instructions: str, data: str) -> str:
+            telemetry.expire_lease(investigation_id)
+            async with await psycopg.AsyncConnection.connect(WORKER_URL, autocommit=True) as other:
+                job = await claim(other)
+                if has_finished:
+                    await investigate(other, job, FakeProvider())
+            return answer_with(hypothesis(statement="From the lost worker"))
+
+    with pytest.raises(LeaseLost):
+        await investigate(worker, lost, SlowProvider())
+    if has_finished:
+        # What it asks for is over, so it learns how it ended.
+        assert await fail_investigation(worker, lost, "internal_error") == ("completed", None)
+        assert telemetry.status(investigation_id) == ("completed", None, "succeeded")
+        assert len(telemetry.saved("investigation_reports", "id", investigation_id)) == 1
+        assert audit_entries(telemetry, investigation_id) == [finished(status="completed")]
+    else:
+        with pytest.raises(LeaseLost):
+            await fail_investigation(worker, lost, "internal_error")
+        assert telemetry.status(investigation_id) == ("running", None, "running")
+        assert_nothing_saved(telemetry, investigation_id)
+        assert audit_entries(telemetry, investigation_id) == []
+    statements = telemetry.saved("investigation_hypotheses", "statement", investigation_id)
+    assert ("From the lost worker",) not in statements
+
+
+@pytest.mark.parametrize("wrong", ["lease_token", "organization_id"])
+async def test_starts_nothing_without_the_right_lease(worker, telemetry, orgs, wrong):
+    telemetry.log("pool empty")
+    investigation_id = telemetry.start_investigation()
+    job = replace(await claim(worker), **{wrong: orgs.b if wrong == "organization_id" else uuid4()})
+    with pytest.raises(LeaseLost):
+        await investigate(worker, job, FakeProvider())
+    with pytest.raises(LeaseLost):
+        await fail_investigation(worker, job, "internal_error")
+    assert not await renew_lease(worker, job)
+    assert telemetry.status(investigation_id) == ("queued", None, "running")
+
+
+async def test_renews_a_lease(worker, telemetry):
+    investigation_id = telemetry.start_investigation()
+    job = await claim(worker)
+    telemetry.expire_lease(investigation_id)
+    assert await renew_lease(worker, job)
+    assert await claim_job(worker) is None
 
 
 async def test_saves_nothing_when_cancelled_while_the_model_works(worker, telemetry):
     telemetry.log("pool empty")
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
+    job = await claim(worker)
 
     class SlowProvider(FakeProvider):
         async def analyze(self, instructions: str, data: str) -> str:
-            telemetry.set_status(investigation_id, "cancelled")
+            telemetry.cancel(investigation_id)
             return await super().analyze(instructions, data)
 
-    organization_id = telemetry.place.organization_id
-    with pytest.raises(RuntimeError, match="no longer running"):
-        await investigate(worker, organization_id, investigation_id, SlowProvider())
+    with pytest.raises(LeaseLost):
+        await investigate(worker, job, SlowProvider())
     assert_nothing_saved(telemetry, investigation_id)
-    outcome = await fail_investigation(worker, organization_id, investigation_id, "internal_error")
-    assert outcome == ("cancelled", None)
-    assert telemetry.status(investigation_id) == ("cancelled", None, "failed")
+    assert await fail_investigation(worker, job, "internal_error") == ("cancelled", None)
+    assert telemetry.status(investigation_id) == ("cancelled", None, "cancelled")
 
 
 async def test_a_failure_never_replaces_a_saved_result(worker, telemetry):
     telemetry.log("pool empty")
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
-    organization_id = telemetry.place.organization_id
-    await investigate(worker, organization_id, investigation_id, FakeProvider())
-    outcome = await fail_investigation(worker, organization_id, investigation_id, "internal_error")
+    job = await claim(worker)
+    await investigate(worker, job, FakeProvider())
+    outcome = await fail_investigation(worker, job, "internal_error")
     assert outcome == ("completed", None)
     assert telemetry.status(investigation_id) == ("completed", None, "succeeded")
 
@@ -390,28 +435,19 @@ async def test_a_failure_never_replaces_a_saved_result(worker, telemetry):
 async def test_records_the_end_of_an_investigation_once(worker, telemetry):
     telemetry.log("pool empty")
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
-    organization_id = telemetry.place.organization_id
-    await investigate(worker, organization_id, investigation_id, FakeProvider())
+    job = await claim(worker)
+    await investigate(worker, job, FakeProvider())
     assert audit_entries(telemetry, investigation_id) == [finished(status="completed")]
     # Too late to change the result, so there is nothing to record.
-    await fail_investigation(worker, organization_id, investigation_id, "internal_error")
+    await fail_investigation(worker, job, "internal_error")
     assert audit_entries(telemetry, investigation_id) == [finished(status="completed")]
 
 
 async def test_records_a_failure_once(worker, telemetry):
     investigation_id = telemetry.start_investigation()
-    await claim(worker)
-    organization_id = telemetry.place.organization_id
+    job = await claim(worker)
     for _ in range(2):
-        await fail_investigation(worker, organization_id, investigation_id, "timeout")
+        await fail_investigation(worker, job, "timeout")
         assert audit_entries(telemetry, investigation_id) == [
             finished(status="failed", errorCode="timeout")
         ]
-
-
-async def test_records_nothing_when_the_result_is_not_saved(worker, telemetry):
-    investigation_id = telemetry.start_investigation()  # never claimed
-    with pytest.raises(RuntimeError, match="job is not running"):
-        await investigate(worker, telemetry.place.organization_id, investigation_id, FakeProvider())
-    assert audit_entries(telemetry, investigation_id) == []

@@ -233,6 +233,10 @@ export interface JobsTable {
   organization_id: string
   investigation_id: string
   status: Generated<string>
+  attempts: Generated<number>
+  run_after: Generated<Date>
+  lease_token: string | null
+  lease_expires_at: OptionalDate
   started_at: OptionalDate
   finished_at: OptionalDate
   created_at: Generated<Date>
