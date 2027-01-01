@@ -1,14 +1,17 @@
 import asyncio
+import json
 import secrets
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from app.evidence import Scope
+from app.llm import Reply, ToolCall
 
 # `pnpm db:test` recreates this database. The API tests run at the same time and use another one.
 ADMIN_URL = "postgresql://opspilot:opspilot_dev@127.0.0.1:5435/opspilot_worker_test"
@@ -63,6 +66,66 @@ DURING = START + timedelta(minutes=5)
 BEFORE = START - timedelta(minutes=5)
 
 
+class ScriptedProvider:
+    """A model that answers as told. The last answer repeats. After the last checks come none."""
+
+    is_test = False
+    model = "qwen3.5:4b"
+
+    def __init__(
+        self,
+        *answers: str | Exception,
+        checks: Sequence[list[ToolCall] | Exception] = (),
+        tokens: int = 0,
+    ) -> None:
+        self.answers = list(answers)
+        self.checks = list(checks)
+        self.tokens = tokens
+        # What each call was sent: the kind, the instructions and the data.
+        self.calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    @property
+    def kinds(self) -> list[str]:
+        return [kind for kind, _, _ in self.calls]
+
+    async def choose_checks(
+        self, instructions: str, data: str, tools: list[dict[str, object]]
+    ) -> Reply[list[ToolCall]]:
+        self.calls.append(("checks", instructions, json.loads(data)))
+        chosen = self.checks.pop(0) if self.checks else []
+        if isinstance(chosen, Exception):
+            raise chosen
+        return Reply(chosen, self.tokens, 0)
+
+    async def analyze(self, instructions: str, data: str, schema: dict[str, object]) -> Reply[str]:
+        self.calls.append(("answer", instructions, json.loads(data)))
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return Reply(answer, self.tokens, 0)
+
+
+def hypothesis(**changes: object) -> dict[str, object]:
+    return {
+        "statement": "The pool is too small",
+        "strength": "moderate",
+        "supports": ["E1"],
+        "contradicts": [],
+        **changes,
+    }
+
+
+def answer_with(*hypotheses: dict[str, object], **changes: object) -> str:
+    return json.dumps(
+        {
+            "summary": "The pool ran empty",
+            "hypotheses": hypotheses,
+            "next_steps": ["Check the pool size"],
+            **changes,
+        }
+    )
+
+
 class Place(NamedTuple):
     """Where telemetry belongs."""
 
@@ -76,7 +139,14 @@ class Telemetry:
         self.admin = admin
         self.place = place
         self.elsewhere = elsewhere
-        self.scope = Scope(*place, start=START, end=END)
+        self.scope = Scope(*place, service=self.service_name(place), start=START, end=END)
+
+    def service_name(self, place: Place) -> str:
+        row = self.admin.execute(
+            "select name from services where id = %s", [place.service_id]
+        ).fetchone()
+        assert row
+        return row[0]
 
     def create_day(self, at: datetime) -> None:
         # Setup creates only the days around today, and these tests use fixed dates.
@@ -107,16 +177,67 @@ class Telemetry:
         kind: str = "gauge",
         unit: str | None = "ms",
         place: Place | None = None,
+        server: str | None = None,
     ) -> UUID:
         self.create_day(at)
         row = self.admin.execute(
             "insert into metric_samples "
-            "(organization_id, service_id, environment_id, timestamp, name, type, value, unit) "
-            "values (%s, %s, %s, %s, %s, %s, %s, %s) returning id",
-            [*(place or self.place), at, name, kind, value, unit],
+            "(organization_id, service_id, environment_id, timestamp, name, type, value, unit, "
+            "attributes) values (%s, %s, %s, %s, %s, %s, %s, %s, %s) returning id",
+            [
+                *(place or self.place),
+                at,
+                name,
+                kind,
+                value,
+                unit,
+                Jsonb({"server.address": server} if server else {}),
+            ],
         ).fetchone()
         assert row
         return row[0]
+
+    def deployment(
+        self,
+        version: str,
+        at: datetime = DURING,
+        description: str | None = None,
+        status: str = "succeeded",
+        place: Place | None = None,
+    ) -> UUID:
+        self.create_day(at)
+        return insert_id(
+            self.admin,
+            "insert into deployment_events "
+            "(organization_id, service_id, environment_id, timestamp, version, status, description)"
+            " values (%s, %s, %s, %s, %s, %s, %s) returning id",
+            [*(place or self.place), at, version, status, description],
+        )
+
+    def follow_up(self, parent_id: UUID, note: str | None) -> UUID:
+        """Queue another investigation of the same incident, as the API does."""
+        investigation_id = insert_id(
+            self.admin,
+            "insert into investigations "
+            "(organization_id, incident_id, parent_investigation_id, note) "
+            "select organization_id, incident_id, id, %s from investigations where id = %s "
+            "returning id",
+            [note, parent_id],
+        )
+        self.admin.execute(
+            "insert into jobs (organization_id, investigation_id) values (%s, %s)",
+            [self.place.organization_id, investigation_id],
+        )
+        return investigation_id
+
+    def review(self, hypothesis_id: UUID, decision: str) -> None:
+        self.admin.execute(
+            "insert into hypothesis_reviews "
+            "(organization_id, investigation_id, hypothesis_id, reviewer_id, decision, note) "
+            "select organization_id, investigation_id, id, gen_random_uuid(), %s, 'a private note' "
+            "from investigation_hypotheses where id = %s",
+            [decision, hypothesis_id],
+        )
 
     def start_investigation(self, title: str = "Checkout is slow") -> UUID:
         """Create an incident and a queued investigation, as the operator command does."""
@@ -218,14 +339,19 @@ def telemetry(orgs) -> Iterator[Telemetry]:
         for table in (
             "audit_events",
             "investigation_reports",
+            "hypothesis_reviews",
             "hypothesis_evidence",
             "investigation_hypotheses",
             "investigation_evidence",
+            "investigation_steps",
+            "llm_calls",
             "jobs",
             "investigations",
             "incidents",
             "application_logs",
             "metric_samples",
+            "deployment_events",
+            "service_dependencies",
             "service_environments",
         ):
             admin.execute(

@@ -2,7 +2,8 @@ import type { ServerResponse } from 'node:http'
 import { Body, Controller, Get, Headers, HttpCode, Param, Post, Req, Res } from '@nestjs/common'
 import { Access, type SessionRequest } from '../auth/access.guard.js'
 import { ApiError } from '../http/api-error.js'
-import { readBody, readChoice, readId, readText } from '../http/input.js'
+import { invalidField, readBody, readChoice, readId, readText } from '../http/input.js'
+import { type FollowUp, MAX_FOLLOW_UP_NOTE } from './incidents.js'
 import { InvestigationsService } from './investigations.service.js'
 import { DECISIONS, MAX_NOTE } from './reviews.js'
 
@@ -24,12 +25,13 @@ export class InvestigationsController {
   ) {
     const incidentId = readId(id, 'id')
     const idempotencyKey = readIdempotencyKey(key)
-    readBody(body, [])
+    const followUp = readFollowUp(body)
     const { investigation, isNew } = await this.investigations.start(
       session.organizationId!,
       session.userId,
       incidentId,
       idempotencyKey,
+      followUp,
     )
     if (!isNew) response.statusCode = 200
     return investigation
@@ -56,6 +58,12 @@ export class InvestigationsController {
     return this.investigations.report(session.organizationId!, readId(id, 'id'))
   }
 
+  @Get('investigations/:id/steps')
+  @Access('viewer')
+  steps(@Req() { session }: SessionRequest, @Param('id') id: string) {
+    return this.investigations.steps(session.organizationId!, readId(id, 'id'))
+  }
+
   @Get('investigations/:id/evidence/:evidenceId')
   @Access('viewer')
   evidence(@Req() { session }: SessionRequest, @Param('id') id: string, @Param('evidenceId') evidenceId: string) {
@@ -77,6 +85,17 @@ export class InvestigationsController {
       note: note === undefined || note === null ? null : readText(note, 'note', MAX_NOTE),
     })
   }
+}
+
+/** Null counts as left out, because that is how an investigation without them is returned. */
+function readFollowUp(body: unknown): FollowUp | null {
+  const { parentInvestigationId, note } = readBody(body, ['parentInvestigationId', 'note'])
+  const text = note === undefined || note === null ? null : readText(note, 'note', MAX_FOLLOW_UP_NOTE)
+  if (parentInvestigationId !== undefined && parentInvestigationId !== null) {
+    return { parentId: readId(parentInvestigationId, 'parentInvestigationId'), note: text }
+  }
+  if (text !== null) throw invalidField('note', 'needs a parentInvestigationId')
+  return null
 }
 
 /** Two header lines arrive as one text with a comma and a space between them, so they are refused too. */

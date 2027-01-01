@@ -228,6 +228,18 @@ const CHANGES: Record<string, (workspace: Workspace) => Change | Promise<Change>
       details: { added: ['tenant.plan'], removed: [] },
     }
   },
+  'PUT v1/services/:id/dependencies': async (workspace) => {
+    const { id } = await addService(workspace)
+    const body = { name: 'database', environments: ['production'] }
+    const other = await send('post', 'services', workspace.admin.cookie, body).expect(201)
+    const dependsOn = [(other.body as { id: string }).id]
+    return {
+      request: () => send('put', `services/${id}/dependencies`, workspace.admin.cookie, { dependsOn }),
+      action: 'service.dependencies_changed',
+      target: () => id,
+      details: { added: ['database'], removed: [] },
+    }
+  },
   'POST v1/services/:id/environments': async (workspace) => {
     const { id } = await addService(workspace)
     return {

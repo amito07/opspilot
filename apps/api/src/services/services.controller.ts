@@ -1,7 +1,9 @@
 import { Body, Controller, Get, Param, Patch, Post, Put, Req } from '@nestjs/common'
 import { Access, type SessionRequest } from '../auth/access.guard.js'
+import { UUID } from '../database/tenant-database.js'
 import { invalidField, readBody, readId, readSlug } from '../http/input.js'
 import { isAllowedName, MAX_CUSTOM_ATTRIBUTES } from '../redaction/custom-attributes.js'
+import { invalidDependencies, MAX_DEPENDENCIES } from './dependencies.js'
 import { ServicesService } from './services.service.js'
 
 const MAX_ENVIRONMENTS = 20
@@ -47,6 +49,14 @@ export class ServicesController {
     return this.services.setAttributes(session.organizationId!, session.userId, serviceId, names)
   }
 
+  @Put(':id/dependencies')
+  @Access('admin')
+  setDependencies(@Req() { session }: SessionRequest, @Param('id') id: string, @Body() body: unknown) {
+    const serviceId = readId(id, 'id')
+    const ids = readServiceIds(readBody(body, ['dependsOn']).dependsOn)
+    return this.services.setDependencies(session.organizationId!, session.userId, serviceId, ids)
+  }
+
   @Post(':id/environments')
   @Access('admin')
   addEnvironment(@Req() { session }: SessionRequest, @Param('id') id: string, @Body() body: unknown) {
@@ -64,6 +74,15 @@ function readAttributeNames(value: unknown): string[] {
   }
   const rule = `must be a list of up to ${MAX_CUSTOM_ATTRIBUTES} different names of attributes`
   throw invalidField('attributes', `${rule}. Names for credentials, SQL, headers and bodies are not allowed`)
+}
+
+function readServiceIds(value: unknown): string[] {
+  // The length comes first, so that the other steps only handle small input.
+  if (Array.isArray(value) && value.length <= MAX_DEPENDENCIES) {
+    const ids = value.filter((id): id is string => typeof id === 'string' && UUID.test(id))
+    if (ids.length === value.length) return ids
+  }
+  throw invalidDependencies()
 }
 
 function readEnvironments(value: unknown): string[] {

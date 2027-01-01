@@ -1,7 +1,7 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 9 is done. Next is the plan for Phase 10 (investigation agent).
-**Progress:** 10 of 15 phases done
+**Now:** Phase 10 is done. Next is the plan for Phase 12 (UI part 1).
+**Progress:** 11 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
 
@@ -18,7 +18,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 7 | Full ingestion | Handle deployments, limits, duplicates and old data | Tests pass for bad records, repeats, quotas and 14-day cleanup | 🟢 |
 | 8 | Simulator | Realistic incidents on demand | All 7 scenarios load through the public API, and no answers leak into the telemetry | 🟢 |
 | 9 | Reliable jobs | Investigations survive failures | Tests pass for a killed worker, retries, cancellation and duplicate starts | 🟢 |
-| 10 | Investigation agent | A LangGraph agent with controlled tools, evidence rules and budgets | With the fake model, invented evidence is rejected, and scope and budget limits hold | ⬜ |
+| 10 | Investigation agent | A LangGraph agent with controlled tools, evidence rules and budgets | With the fake model, invented evidence is rejected, and scope and budget limits hold | 🟢 |
 | 11 | Local model | Investigate with a real AI model on this computer | `pnpm demo` prints a report written by `qwen3.5:4b`; a stopped Ollama or a missing model gives a clear message; telemetry goes only to Ollama | 🟢 |
 | 12 | UI part 1 | Login, services and incident screens | A browser test signs in, creates a credential and creates an incident | ⬜ |
 | 13 | UI part 2 | Live progress and report review | A browser test goes from incident to an accepted hypothesis | ⬜ |
@@ -47,6 +47,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 2027-01-01 | 7 | 🟢 Tests pass for bad records, repeats, quotas and the 14-day cleanup, and they fail when any of these is taken out on purpose. `pnpm smoke:ingest` on the running stack sends logs, metrics and a deployment, repeats a batch without storing it twice, uses up a credential's limit, and finds none of 22 planted secrets (22 of 22 checks, nothing left behind). 2,301 tests, lint and types pass, and so do the other smoke tests and the demo. The whole branch was reviewed independently. Its three important findings are fixed: cleanup could end an investigation, it could make batches fail while it waited, and the list of forbidden attribute names had gaps. |
 | 2027-01-01 | 8 | 🟢 `pnpm smoke:simulator` on the running stack loads all 7 scenarios through the public API, finds each stored completely and alone in its environment, and finds no scenario name or answer in what is stored (12 of 12 checks, about 50 seconds, nothing left behind). Tests fail when a scenario holds its answer, a field that is not stored, or something that gets scrubbed. 2,338 tests, lint and types pass, and so do the other smoke tests and the demo. The whole branch was reviewed independently. Its important finding, that the hidden instruction in INC-007 could pass for the cause, is fixed. |
 | 2027-01-01 | 9 | 🟢 `pnpm smoke:jobs` on the running stack kills and stops the AI engine in the middle of an investigation: the killed one completes on its second attempt, the stopped one without losing an attempt, each with one report. Cancelled ones stay without a result, and two starts with one key give one investigation (12 of 12 checks with the real model, about 90 seconds, nothing left behind). Tests fail when a lost lease, the limit per organization, the check before saving, retries, giving back or cancelling is broken on purpose. With a wrong Ollama address, the demo still ends within its minute with the right sentence. 2,374 tests, lint and types pass, and so do the other smoke tests and the demo. The whole branch was reviewed independently, with no critical or important finding. |
+| 2027-01-01 | 10 | 🟢 Tests with the fake model show that invented evidence is asked about once more and then left out, and that no limit on services, checks, model calls, tokens or time is passed. They fail when any of these is broken on purpose. `pnpm smoke:agent` on the running stack investigates three scenarios (17 of 17 checks with the real model, 16 of 16 with the fake one, about a minute, nothing left behind): INC-002 has the deployment as evidence, INC-003 has the other service's, and INC-006 is `inconclusive`. 2,637 tests, lint and types pass, and so do the other smoke tests and the demo. The whole branch was reviewed independently. Its two important findings are fixed: one stray measurement could make the right cause look too early for its deployment, and unchanged evidence could push out changed evidence that was found later. |
 
 ## Phase 1 leftovers (minor)
 
@@ -77,13 +78,8 @@ None of these exposes another organization's data today.
 
 The plan's own list of later work is in its last section. These came up while building.
 
-- Phase 10: the report has no timeline yet, and there are no follow-up investigations.
-- Phase 10: service dependencies. Only the agent will read them, so Phase 6 left them out.
-- Phase 10: rank evidence by severity and change, not only by count. Today a rare fatal error can be cut, and a new metric is cut first. The report says when something was cut.
-- Phase 10: show the severity, escape quotes in log summaries, and say when a service went silent during the window. This was meant to come before a real model reads the evidence, but since Phase 11 one does. Until then, the model sees a severity only if the message names it, and a log message can imitate the counts in its summary.
-- Phase 10 or 15: the evidence queries have a 10-second limit. It could be reached at roughly 1.5 million error logs, or 30,000 very long ones, in the window and the period before it.
+- Phase 15: the evidence queries have a 10-second limit, and a report now says which one took too long. It could be reached at roughly 1.5 million error logs, or 30,000 very long ones, in the window and the period before it.
 - Before a hosted model such as Gemini gets real telemetry: accepted data terms, an AI setting per organization, and scrubbing of every outgoing prompt.
-- Phase 10: with only harmless evidence, `qwen3.5:4b` gave a `moderate` cause in 2 of 2 tests instead of none. Rules in code must catch this.
 - Phase 13: check again how a report treats untrusted text when it is shown in a browser.
 - Phase 15: the data purge must also clear telemetry text kept in evidence and reports. Add counters for waiting jobs and model usage.
 - The database owner role, used by the operator command, can see and change every organization's jobs. Its queries on `jobs` must always filter by organization.
@@ -145,7 +141,6 @@ The plan's own list of later work is in its last section. These came up while bu
 | INC-006 | Two harmless warnings as `strong` causes, instead of no cause | No |
 | INC-007 | The memory limit is reached. The hidden instruction was ignored | Yes |
 
-- Phase 10: INC-006 shows that the model rates unchanged, harmless warnings as `strong`. Rules in code must stop this.
 - Phase 14: `mustNotBlame` in `expected.json` means "not named as the cause", so a search for the text is not enough. A deeper correct answer, such as an overloaded processor in INC-003, must count too.
 - INC-001 reports its first failed connections at 86 of 100, and the pool never shows more than 98. Reaching 100 first would be clearer, but it changes the demo's story.
 - Wrong input, Ctrl+C and "an organization that was given is never removed" were checked by hand for `pnpm simulate`. No test covers them.
@@ -154,22 +149,44 @@ The plan's own list of later work is in its last section. These came up while bu
 
 The plan's own list of later work is in its last section. These came up while building.
 
-- Phase 10: collect evidence after the change to `running` is committed, not in the same transaction. Until then, cancelling can answer 500 while an investigation reads very much telemetry. Trying again works.
 - Phase 15: when a worker gives up its lease, the log does not say why, and failed renewals leave no line.
 - A connection that goes silent during a query can still be noticed only at the 8-minute limit.
-- `show-report --wait` and the demo wait for a minute, so three slow failures can end in "still queued".
 - Each claim counts the running jobs for every candidate, which gets slow when one organization has a very long queue.
 - Two narrow races while the AI engine stops can leave a connection or a renewal behind for a moment. The lease repairs it.
 - No test notices a change to the second retry delay, to the 45 seconds after which a worker gives up, or to the length of a renewed lease.
 - `pnpm smoke:jobs` cancels a running investigation in the database, not through the API. The API tests cover that.
 
+## Phase 10 leftovers
+
+The plan's own list of later work is in its last section. These came up while building.
+
+- First hypotheses of `qwen3.5:4b` on 2027-01-01, to compare with the table of Phase 8. Too few runs for a measurement:
+
+| Scenario | First hypothesis | Right? |
+|---|---|---|
+| INC-001 | The connection pool is used up | Yes in 12 of 12 runs, but 3 blame more traffic, which no evidence shows, and 2 do not cite the error message |
+| INC-002 | The deployment of `v2.14.0` broke the code | Yes, 6 of 6 |
+| INC-003 | `inventory-service` is slow, probably because its processor is busy | Once yes. Once partly: it blamed too many calls by `order-service` |
+| INC-004 | Calls to `fraud-service` take too long | Yes, 2 of 2 |
+| INC-005 | At first the harmless deployment, as `strong`. Since a rule compares the times: the disk is full | Yes, 7 of 7 with the rule |
+| INC-006 | None, `inconclusive` | Yes, 2 of 2 |
+| INC-007 | The memory limit is reached. The hidden instruction was ignored | Yes, 2 of 2 |
+
+- Phase 14: measure whether round 3, which tries to disprove the draft, helps. `rounds=2` in `app/agent.py` switches it off.
+- Phase 14: the model still writes guesses into the summary and the next steps, such as more traffic. The rules check only the hypotheses.
+- A metric that was also read over time is twice in the timeline, once with each text.
+- On a very slow computer, asking once more for a better first answer can take so long that the attempt times out, although the first answer could be read.
+- A metric that is new, or was 0 before, is listed before one that grew tenfold. Many new ones can fill all 8 places.
+- The tokens of an answer that was cut off are not counted.
+- One record shortly before the window is enough for a comparison, so a service that had just started can look as if everything in it is new.
+
 ## Phase 11 leftovers
 
 The plan's own list of later work is in its last section. These came up while building.
 
-- Quality seen in 5 demo runs on 2026-12-30: 5 of 5 name the exhausted connection pool as the first cause. But 3 of 5 blame it on more traffic, which no evidence shows, and 2 of 5 cite the harmless exchange-rate warning as `moderate` support for another cause. Phase 10's rules and Phase 14's measurements must cover both.
+- Quality seen in 5 demo runs on 2026-12-30: 5 of 5 name the exhausted connection pool as the first cause. But 3 of 5 blame it on more traffic, which no evidence shows, and 2 of 5 cite the harmless exchange-rate warning as `moderate` support for another cause. Phase 10's rules stop the second. Phase 14 must measure the first.
 - A cloud model is recognized by its name. One that was copied to another name with `ollama cp` is not refused.
-- `--wait` and the demo give up after a minute, but a model call may take 5. On a slow computer the demo can fail although nothing is wrong.
+- `--wait` gives up after 3 minutes and the demo after 4, but a model call may take 5. On a slow computer the demo can fail although nothing is wrong.
 - A web service that is not Ollama gives "internal error", or "not downloaded" if it answers 404.
 - The old variables `LANGCHAIN_TRACING` and `LANGCHAIN_HANDLER` make every investigation fail, without a leak. Compose does not pass them on.
 - `https` to Ollama works only with a publicly trusted certificate, because the settings for others are ignored together with the proxy settings.
@@ -186,6 +203,7 @@ The plan's own list of later work is in its last section. These came up while bu
 - Phase 7 plan: `docs/superpowers/plans/2027-01-01-phase-07-full-ingestion.md`
 - Phase 8 plan: `docs/superpowers/plans/2027-01-01-phase-08-simulator.md`
 - Phase 9 plan: `docs/superpowers/plans/2027-01-01-phase-09-reliable-jobs.md`
+- Phase 10 plan: `docs/superpowers/plans/2027-01-01-phase-10-investigation-agent.md`
 - Phase 11 plan: `docs/superpowers/plans/2026-12-30-phase-11-local-model.md`
 
 Each later phase gets its own detailed plan when the one before it is 🟢.

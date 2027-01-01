@@ -4,13 +4,16 @@ import { recordAudit } from '../audit/audit.js'
 import type { Database } from '../database/schema.js'
 import { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
-import { insertInvestigation } from './incidents.js'
-import { readContent, readInvestigation } from './report.js'
+import { type FollowUp, insertInvestigation } from './incidents.js'
+import { readContent, readInvestigation, type TimelineEntry } from './report.js'
 import { addReview, type Decision, type Review, readReviews } from './reviews.js'
 
 export interface Investigation {
   id: string
   incidentId: string
+  /** The one that this follows up on, and what a person asked it to look at. */
+  parentInvestigationId: string | null
+  note: string | null
   status: string
   errorCode: string | null
   createdAt: Date
@@ -38,6 +41,24 @@ export interface Report {
   evidence: { id: string; label: string; source: string; summary: string; recordCount: number }[]
   nextSteps: string[]
   dataGaps: string[]
+  /** What changed, by time. Empty in reports from before Phase 10. */
+  timeline: TimelineEntry[]
+}
+
+/** What the newest run did so far. An investigation has several if it was tried again. */
+export interface Steps {
+  /** Null before the first step. */
+  attempt: number | null
+  steps: {
+    position: number
+    kind: string
+    tool: string | null
+    service: string | null
+    status: string
+    evidenceCount: number | null
+    startedAt: Date
+    finishedAt: Date
+  }[]
 }
 
 @Injectable()
@@ -50,10 +71,17 @@ export class InvestigationsService {
     callerId: string,
     incidentId: string,
     idempotencyKey: string,
+    followUp: FollowUp | null,
   ): Promise<{ investigation: Investigation; isNew: boolean }> {
     return this.tenants.run(organizationId, async (trx) => {
       const actor = { type: 'user', id: callerId } as const
-      const { id, isNew } = await insertInvestigation(trx, { organizationId, actor, incidentId, idempotencyKey })
+      const { id, isNew } = await insertInvestigation(trx, {
+        organizationId,
+        actor,
+        incidentId,
+        idempotencyKey,
+        followUp,
+      })
       return { investigation: await findInvestigation(trx, id), isNew }
     })
   }
@@ -93,7 +121,7 @@ export class InvestigationsService {
       }
       // Neither can happen unless the worker saved something wrong. The errors hold none of the content.
       if (!report) throw new Error('The investigation has no report')
-      const { testOutput, model, summary, window, observations, nextSteps, dataGaps } = readContent(report)
+      const { testOutput, model, summary, window, observations, nextSteps, dataGaps, timeline } = readContent(report)
       const reviews = await readReviews(trx, investigationId)
       // Field by field, so that nothing else in the stored content gets out.
       return {
@@ -112,7 +140,31 @@ export class InvestigationsService {
         })),
         nextSteps,
         dataGaps,
+        timeline: timeline.map(({ at, evidence, text }) => ({ at, evidence, text })),
       }
+    })
+  }
+
+  steps(organizationId: string, investigationId: string): Promise<Steps> {
+    return this.tenants.run(organizationId, async (trx) => {
+      const { id } = await findInvestigation(trx, investigationId)
+      const newest = await trx
+        .selectFrom('investigation_steps')
+        .select(['run_id', 'attempt'])
+        .where('investigation_id', '=', id)
+        .orderBy('id', 'desc')
+        .limit(1)
+        .executeTakeFirst()
+      if (!newest) return { attempt: null, steps: [] }
+      const steps = await trx
+        .selectFrom('investigation_steps')
+        .select(['position', 'kind', 'tool', 'service', 'status', 'evidence_count as evidenceCount'])
+        .select(['started_at as startedAt', 'finished_at as finishedAt'])
+        .where('investigation_id', '=', id)
+        .where('run_id', '=', newest.run_id)
+        .orderBy('position')
+        .execute()
+      return { attempt: newest.attempt, steps }
     })
   }
 
@@ -161,6 +213,8 @@ function selectInvestigations(trx: Transaction<Database>) {
     .select([
       'id',
       'incident_id as incidentId',
+      'parent_investigation_id as parentInvestigationId',
+      'note',
       'status',
       'error_code as errorCode',
       'created_at as createdAt',

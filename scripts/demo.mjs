@@ -50,7 +50,8 @@ async function readResult(organizationId, investigationId) {
           'label', label,
           'sourceIds', source_ids,
           'storedSources', case source when 'logs' then ${storedRecords('application_logs')}
-            else ${storedRecords('metric_samples')} end,
+            when 'metrics' then ${storedRecords('metric_samples')}
+            else ${storedRecords('deployment_events')} end,
           'poolErrors', ${storedRecords('application_logs', `message like '%${POOL_ERROR}%'`)}
         )), '[]') from investigation_evidence e where ${ofInvestigation})
     )`),
@@ -80,7 +81,10 @@ function checkResult({ status, report, hypotheses, evidence }, model) {
     evidence.length > 0 &&
       evidence.every(({ sourceIds, storedSources }) => sourceIds.length > 0 && storedSources === sourceIds.length),
   )
-  check('the pool error is cited', evidence.some(({ id, poolErrors }) => poolErrors > 0 && cited.includes(id)))
+  const poolError = evidence.find(({ poolErrors }) => poolErrors > 0)
+  check('the pool error is in the evidence', poolError !== undefined)
+  // A real model may rest the same cause on the metrics alone. How often it does is for the evaluation to measure.
+  if (model.isFake) check('the pool error is cited', cited.includes(poolError?.id))
 }
 
 async function main(toRemove) {
@@ -129,5 +133,5 @@ To remove it with everything in it, and the accounts of people who are only in t
 // Set once there is something to keep.
 let kept
 // Longer than show-report waits, so that its own sentence is shown.
-await run(main, { limitMs: 120_000 })
+await run(main, { limitMs: 240_000 })
 if (kept) printHowToContinue(kept)

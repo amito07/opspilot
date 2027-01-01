@@ -14,6 +14,7 @@
     "smoke:incidents": "node scripts/smoke-incidents.mjs",
     "smoke:simulator": "node scripts/smoke-simulator.mjs",
     "smoke:jobs": "node scripts/smoke-jobs.mjs",
+    "smoke:agent": "node scripts/smoke-agent.mjs",
     "demo": "node scripts/demo.mjs",
     "simulate": "node scripts/simulate.mjs",
     "operator": "docker compose run --rm operator",

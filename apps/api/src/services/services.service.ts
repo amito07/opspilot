@@ -6,6 +6,7 @@ import type { Database } from '../database/schema.js'
 import { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
 import { lockForAdmin } from '../members/members.service.js'
+import { type NamedService, readDependencies, replaceDependencies } from './dependencies.js'
 
 export interface Environment {
   id: string
@@ -19,6 +20,9 @@ export interface Service {
   /** What it may send in addition to the fixed list of attributes. */
   attributes: string[]
   environments: Environment[]
+  /** The services that it calls, and those that call it. */
+  dependsOn: NamedService[]
+  usedBy: NamedService[]
 }
 
 @Injectable()
@@ -95,6 +99,16 @@ export class ServicesService {
     })
   }
 
+  /** Replaces the whole list. The next investigation uses it. */
+  setDependencies(organizationId: string, callerId: string, serviceId: string, dependsOn: string[]): Promise<Service> {
+    return this.change(organizationId, callerId, async (trx) => {
+      // The ID as the database writes it, because the given one can have capitals.
+      const { id } = await readService(trx, serviceId)
+      await replaceDependencies(trx, { organizationId, actor: { type: 'user', id: callerId }, serviceId: id, dependsOn })
+      return readService(trx, id)
+    })
+  }
+
   addEnvironment(organizationId: string, callerId: string, serviceId: string, name: string): Promise<Environment> {
     return this.change(organizationId, callerId, async (trx) => {
       // The ID as the database writes it, because the given one can have capitals.
@@ -148,10 +162,13 @@ async function readServices(trx: Transaction<Database>, serviceId?: string): Pro
     .$if(serviceId !== undefined, (select) => select.where('service_id', '=', serviceId!))
     .orderBy('name')
     .execute()
+  const { dependsOn, usedBy } = await readDependencies(trx)
   const byService = Map.groupBy(environments, (environment) => environment.service_id)
   return services.map((service) => ({
     ...service,
     environments: (byService.get(service.id) ?? []).map(({ id, name }) => ({ id, name })),
+    dependsOn: dependsOn.get(service.id) ?? [],
+    usedBy: usedBy.get(service.id) ?? [],
   }))
 }
 

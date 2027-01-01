@@ -20,13 +20,14 @@ import { formatReport, loadInvestigation } from '../incidents/report.js'
 import { toMilliseconds } from '../ingestion/records.js'
 import { createInvite } from '../members/invites.service.js'
 import { createOperatorReset } from '../members/password-resets.service.js'
-import { createCredential, createOrganization } from './operator.js'
+import { addDependency, createCredential, createOrganization } from './operator.js'
 
 const COMMANDS = {
   'create-organization': ['name'],
   'invite-admin': ['organization', 'email'],
   'reset-password': ['email'],
   'create-credential': ['organization', 'service', 'environment', 'capabilities', 'expires-in-days'],
+  'add-dependency': ['organization', 'service', 'depends-on'],
   'create-incident': ['organization', 'service', 'environment', 'title', 'severity', 'from', 'to'],
   'start-investigation': ['organization', 'incident'],
   'show-report': ['organization', 'investigation', 'wait'],
@@ -41,11 +42,11 @@ interface Waiting {
   limitMs: number
 }
 
-/** Runs one command and returns the only thing to print: the new ID, key or link token, or the report. */
+/** Runs one command and returns the only thing to print: the new ID, key or link token, the report, or what was done. */
 export async function main(
   args: string[],
   env: NodeJS.ProcessEnv,
-  waiting: Waiting = { intervalMs: 1000, limitMs: 60_000 },
+  waiting: Waiting = { intervalMs: 1000, limitMs: 180_000 },
 ): Promise<string> {
   const run = readCommand(args, waiting)
   const connectionString = env.MIGRATOR_DATABASE_URL?.trim()
@@ -103,6 +104,14 @@ function readCommand(
   if (command === 'show-report') {
     const investigationId = readId('investigation', required('investigation'))
     return (tenants) => showReport(tenants, { organizationId, investigationId }, values.wait ? waiting : undefined)
+  }
+  if (command === 'add-dependency') {
+    const service = readName('service', required('service'))
+    const dependsOn = readName('depends-on', required('depends-on'))
+    return async (tenants) => {
+      await addDependency(tenants, { organizationId, service, dependsOn })
+      return `${service} depends on ${dependsOn}`
+    }
   }
   if (command === 'create-incident') {
     const place = {
