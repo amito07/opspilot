@@ -26,6 +26,7 @@ export type Reason =
   | 'invalid_version'
   | 'invalid_status'
   | 'invalid_description'
+  | 'too_many_series'
 
 export interface LogRecord {
   timestamp: Date

@@ -95,6 +95,30 @@ export interface ApplicationLogsTable extends TelemetryTable, WithAttributes {
   span_id: string | null
 }
 
+export interface MetricSeriesTable {
+  id: Generated<string>
+  organization_id: string
+  service_id: string
+  environment_id: string
+  /** The start of the UTC day on which the series arrived. */
+  timestamp: Date
+  record_key: Buffer
+}
+
+export interface IngestionRejectionsTable {
+  id: Generated<string>
+  organization_id: string
+  service_id: string
+  environment_id: string
+  source: string
+  reason: string
+  field: string | null
+  /** A bigint, which arrives as text. */
+  count: ColumnType<string, number, number>
+  first_seen_at: Generated<Date>
+  last_seen_at: Generated<Date>
+}
+
 export interface DeploymentEventsTable extends TelemetryTable {
   version: string
   status: string
@@ -242,6 +266,8 @@ export interface Database {
   application_logs: ApplicationLogsTable
   metric_samples: MetricSamplesTable
   deployment_events: DeploymentEventsTable
+  metric_series: MetricSeriesTable
+  ingestion_rejections: IngestionRejectionsTable
   incidents: IncidentsTable
   incident_comments: IncidentCommentsTable
   investigations: InvestigationsTable

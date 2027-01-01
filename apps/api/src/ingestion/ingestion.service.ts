@@ -2,12 +2,16 @@ import { randomUUIDv7 } from 'node:crypto'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 import { Inject, Injectable } from '@nestjs/common'
 import type { InsertResult, Transaction } from 'kysely'
+import type { Capability } from '../credentials/capabilities.js'
 import type { CredentialScope } from '../credentials/credential.guard.js'
 import type { Database } from '../database/schema.js'
 import { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
 import { useQuota } from './quota.js'
-import { type Keyed, type Parsed, parseDeployment, parseLog, parseMetric, type Reason } from './records.js'
+import { recordKey } from './record-key.js'
+import { type Keyed, type MetricRecord, type Parsed, parseDeployment, parseLog, parseMetric, type Reason } from './records.js'
+import { recordRejections } from './rejections.js'
+import { admitSeries } from './series.js'
 
 export interface IngestionResult {
   /** How many records are new. */
@@ -58,7 +62,7 @@ export class IngestionService {
   }
 
   storeLogs(scope: CredentialScope, body: unknown): Promise<IngestionResult> {
-    return this.store(scope, body, parseLog, (trx, records) => {
+    return this.store('logs', scope, body, parseLog, (trx, records) => {
       const rows = records.map(({ recordKey, traceId, spanId, attributes, ...same }) => ({
         ...scopeColumns(scope),
         ...same,
@@ -73,7 +77,8 @@ export class IngestionService {
   }
 
   storeMetrics(scope: CredentialScope, body: unknown): Promise<IngestionResult> {
-    return this.store(scope, body, parseMetric, (trx, records) => {
+    const seriesOf = ({ name, type, unit, attributes }: MetricRecord) => recordKey(null, { name, type, unit, attributes })
+    return this.store('metrics', scope, body, parseMetric, (trx, records) => {
       const rows = records.map(({ recordKey, attributes, ...same }) => ({
         ...scopeColumns(scope),
         ...same,
@@ -81,21 +86,24 @@ export class IngestionService {
         attributes: JSON.stringify(attributes),
       }))
       return trx.insertInto('metric_samples').values(rows).onConflict((any) => any.doNothing()).executeTakeFirst()
-    })
+    }, seriesOf)
   }
 
   storeDeployments(scope: CredentialScope, body: unknown): Promise<IngestionResult> {
-    return this.store(scope, body, parseDeployment, (trx, records) => {
+    return this.store('deployments', scope, body, parseDeployment, (trx, records) => {
       const rows = records.map(({ recordKey, ...same }) => ({ ...scopeColumns(scope), ...same, record_key: recordKey }))
       return trx.insertInto('deployment_events').values(rows).onConflict((any) => any.doNothing()).executeTakeFirst()
     })
   }
 
+  /** With `seriesOf`, only the records whose series still fits into today's limit are stored. */
   private async store<T extends { timestamp: Date }>(
+    source: Capability,
     scope: CredentialScope,
     body: unknown,
     parse: (input: unknown, now: Date) => Parsed<T>,
     insert: (trx: Transaction<Database>, records: Stored<T>[]) => Promise<InsertResult>,
+    seriesOf?: (record: T) => Buffer,
   ): Promise<IngestionResult> {
     const { records, environments } = readEnvelope(body, scope)
     // Before the records are read, because that takes the most work. And in a transaction of its own, so that the
@@ -103,23 +111,34 @@ export class IngestionService {
     await this.tenants.run(scope.organizationId, (trx) => useQuota(trx, scope, records.length, this.recordsPerMinute))
 
     const now = new Date()
-    const good: Keyed<T>[] = []
+    let good: { index: number; record: Keyed<T> }[] = []
     const rejected: IngestionResult['rejected'] = []
     for (const [index, input] of records.entries()) {
       // Reading a large batch takes long, so other requests get a turn between two records.
       if (index > 0) await nextTurn()
       const parsed = parse(input, now)
-      if ('record' in parsed) good.push(parsed.record)
+      if ('record' in parsed) good.push({ index, record: parsed.record })
       else rejected.push({ index, reason: parsed.reason })
     }
 
     let accepted = 0
-    if (good.length > 0 || environments.length > 0) {
-      await this.tenants.run(scope.organizationId, async (trx) => {
-        if (environments.length > 0) await checkEnvironments(trx, scope, environments)
-        if (good.length > 0) accepted = Number((await insert(trx, readyToInsert(good))).numInsertedOrUpdatedRows)
-      })
-    }
+    await this.tenants.run(scope.organizationId, async (trx) => {
+      if (environments.length > 0) await checkEnvironments(trx, scope, environments)
+      if (seriesOf && good.length > 0) {
+        const withSeries = good.map((each) => ({ ...each, series: seriesOf(each.record) }))
+        const admitted = await admitSeries(trx, scope, withSeries.map(({ series }) => series))
+        const isAdmitted = ({ series }: { series: Buffer }) => admitted.has(series.toString('hex'))
+        good = withSeries.filter(isAdmitted)
+        const refused = withSeries.filter((each) => !isAdmitted(each))
+        rejected.push(...refused.map(({ index }) => ({ index, reason: 'too_many_series' as const })))
+        rejected.sort((a, b) => a.index - b.index)
+      }
+      if (good.length > 0) {
+        const rows = readyToInsert(good.map(({ record }) => record))
+        accepted = Number((await insert(trx, rows)).numInsertedOrUpdatedRows)
+      }
+      await recordRejections(trx, scope, source, rejected.map(({ reason }) => reason))
+    })
     return { accepted, duplicates: good.length - accepted, rejected }
   }
 }
