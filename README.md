@@ -22,6 +22,7 @@ On Linux, Ollama listens only on the computer's own address, which containers ca
 | `pnpm smoke:login` | Check sign-in, roles, invites and password resets with test accounts, then remove them |
 | `pnpm smoke:incidents` | Take a test incident from its creation to its end, check the report, the audit log and that another organization sees nothing, then remove it |
 | `pnpm smoke:simulator` | Load all seven simulated incidents, check that they are stored completely and give no answer away, then remove them |
+| `pnpm smoke:jobs` | Kill and stop the AI engine in the middle of test investigations, cancel others, check that none is lost, then remove them. Takes about a minute and a half, in which the AI engine is away a few times. Other investigations go on afterwards |
 | `pnpm demo` | Send an incident's telemetry, have it investigated, print and check the report, then remove it. See [Demo](#demo) |
 | `pnpm simulate` | List realistic incidents, or load one to look at. See [Simulate an incident](#simulate-an-incident) |
 | `pnpm check` | Run linting, type checks and tests, then the speed tests on their own. Starts its own test database in Docker |
@@ -205,10 +206,21 @@ curl -b cookies.txt "$API/incidents/<incident ID>/investigations" -H "Origin: $O
 
 `Idempotency-Key` is a text of your choice, with 1 to 200 visible ASCII characters and no spaces. If you send the same request again, for example after a timeout, the same key gives you the same investigation and starts no second one. Use a new key for each new investigation.
 
-Ask for its status until it is `completed`, `inconclusive` or `failed`. `inconclusive` means that the report has no hypothesis. A failed investigation has no report, and `errorCode` says why:
+Ask for its status until it is `completed`, `inconclusive`, `failed` or `cancelled`. `inconclusive` means that the report has no hypothesis. A failed investigation has no report, and `errorCode` says why:
 
 ```bash
 curl -b cookies.txt "$API/investigations/<investigation ID>"
+```
+
+After most failures, the investigation is tried again by itself, 5 and then 20 seconds later. In between it is `queued` again, and `errorCode` says why the last attempt failed. It becomes `failed` after the third attempt, or at once if another attempt would not help: when the model is not downloaded, or when it took over 8 minutes.
+
+At most two investigations of an organization run at the same time. The others wait as `queued`.
+
+An engineer or admin can cancel one that has not ended. It takes effect at once, and nothing of it is saved. The incident stays as it is:
+
+```bash
+curl -b cookies.txt "$API/investigations/<investigation ID>/cancel" -H "Origin: $ORIGIN" \
+  -H "Content-Type: application/json" --data '{}'
 ```
 
 Read the report. Each hypothesis names the evidence for and against it by its label, such as `E1`. The list `evidence` has the ID for each label, which opens it:
@@ -290,7 +302,7 @@ pnpm operator show-report --organization <organization ID> --investigation <inve
 
 `--wait` waits up to a minute for the investigation to finish. Without it, the command shows the current state.
 
-If the AI engine is killed during an investigation, that investigation stays `running` until Phase 9 adds recovery. Start a new one for the same incident.
+If the AI engine is stopped during an investigation, it gives the investigation back, and goes on with it after the next start. If it is killed or loses its connection, the investigation stays `running` for up to a minute, and is then started again. Each time it begins from the start. After three attempts that ended this way, it is `failed`.
 
 ## Ports (this computer only)
 

@@ -170,11 +170,12 @@ Scrubbing reduces risk but cannot catch everything, so senders should filter at 
 
 The API inserts the investigation and its job in one transaction. `Idempotency-Key` is required and unique per organization; repeating it returns the original investigation, and reusing it with a different body returns `409`.
 
-- Workers claim with `FOR UPDATE SKIP LOCKED`, taking a 60-second lease renewed every 20 seconds. An expired lease makes the job claimable again.
+- Workers claim with `FOR UPDATE SKIP LOCKED`, taking a 60-second lease renewed every 10 seconds. An expired lease makes the job claimable again. A worker that could not renew for 45 seconds stops by itself.
 - Every worker write checks that it still holds the lease, so a stalled worker cannot overwrite a newer one.
-- Three attempts with exponential backoff, then `failed` with a safe error message. Failed jobs are kept for inspection.
-- At most two running investigations per organization; others wait in the queue.
-- Cancellation sets a flag, checked before every tool and model call.
+- Three attempts, 5 and 20 seconds apart, then `failed` with a safe error message. In between, the investigation is `queued` with the last `errorCode`. A missing model, the time limit and a third lost worker are final. Failed jobs are kept for inspection.
+- A worker that is stopped normally gives its job back, which costs no attempt.
+- At most two running investigations per organization; others wait in the queue. One AI engine does one investigation at a time.
+- Cancellation takes effect at once in the database and takes the lease away. The worker notices it at its next renewal or write, and can save nothing in between.
 
 ## 9. Investigation
 
