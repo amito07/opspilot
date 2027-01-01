@@ -19,6 +19,7 @@ export type AuditAction =
   | 'service.created'
   | 'service.renamed'
   | 'service.attributes_changed'
+  | 'service.dependencies_changed'
   | 'environment.created'
   | 'credential.created'
   | 'credential.revoked'

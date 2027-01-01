@@ -1,4 +1,4 @@
-import { randomBytes, randomInt } from 'node:crypto'
+import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 
 export type Write = 'insert' | 'update' | 'delete'
 export type Grant = 'select' | Write
@@ -92,6 +92,21 @@ export const fixtures: Record<string, Fixture> = {
     bulkChange: () => ({ name: randomName() }),
     grants: { opspilot_api: ['select', 'insert'], opspilot_worker: ['select'] },
     insertable: { opspilot_api: 'all', opspilot_worker: [] },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
+  },
+  service_dependencies: {
+    tenantColumn: 'organization_id',
+    parents: ['services'],
+    // On itself, because each organization here has only one service. The API refuses that, the table does not.
+    row: (organizationId, ids) => ({
+      organization_id: organizationId,
+      service_id: ids.services,
+      depends_on_id: ids.services,
+    }),
+    change: () => ({ created_at: new Date() }),
+    bulkChange: () => ({ created_at: new Date() }),
+    grants: { opspilot_api: ['select', 'insert', 'delete'], opspilot_worker: ['select'] },
+    insertable: { opspilot_api: ['organization_id', 'service_id', 'depends_on_id'], opspilot_worker: [] },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   integration_credentials: {
@@ -282,13 +297,57 @@ export const fixtures: Record<string, Fixture> = {
   },
   investigations: {
     tenantColumn: 'organization_id',
-    parents: ['incidents'],
-    row: (organizationId, ids) => ({ organization_id: organizationId, incident_id: ids.incidents }),
+    parents: ['incidents', 'investigations'],
+    row: (organizationId, ids) => ({
+      organization_id: organizationId,
+      incident_id: ids.incidents,
+      // None while the organization has no investigation yet.
+      parent_investigation_id: ids.investigations ?? null,
+    }),
     change: () => ({ status: 'failed', error_code: randomName(), started_at: new Date(), finished_at: new Date() }),
     bulkChange: () => ({ status: 'failed' }),
     grants: { opspilot_api: ['select', 'insert'], opspilot_worker: ['select', 'update'] },
-    insertable: { opspilot_api: ['organization_id', 'incident_id', 'idempotency_key'], opspilot_worker: [] },
+    insertable: {
+      opspilot_api: ['organization_id', 'incident_id', 'idempotency_key', 'parent_investigation_id', 'note'],
+      opspilot_worker: [],
+    },
     updatable: { opspilot_api: [], opspilot_worker: ['status', 'error_code', 'started_at', 'finished_at'] },
+  },
+  investigation_steps: {
+    tenantColumn: 'organization_id',
+    parents: ['investigations'],
+    row: (organizationId, ids) => ({
+      organization_id: organizationId,
+      investigation_id: ids.investigations,
+      run_id: randomUUID(),
+      attempt: 1,
+      position: 1,
+      kind: 'first_look',
+      status: 'succeeded',
+      started_at: new Date(),
+    }),
+    change: () => ({ status: 'failed' }),
+    bulkChange: () => ({ status: 'failed' }),
+    grants: { opspilot_api: ['select'], opspilot_worker: ['select', 'insert'] },
+    insertable: { opspilot_api: [], opspilot_worker: 'all' },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
+  },
+  llm_calls: {
+    tenantColumn: 'organization_id',
+    parents: ['investigations'],
+    row: (organizationId, ids) => ({
+      organization_id: organizationId,
+      investigation_id: ids.investigations,
+      attempt: 1,
+      purpose: 'plan',
+      duration_ms: 1,
+      outcome: 'ok',
+    }),
+    change: () => ({ outcome: 'timeout' }),
+    bulkChange: () => ({ outcome: 'timeout' }),
+    grants: { opspilot_api: [], opspilot_worker: ['insert'] },
+    insertable: { opspilot_api: [], opspilot_worker: 'all' },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
   },
   investigation_evidence: {
     tenantColumn: 'organization_id',
@@ -338,12 +397,13 @@ export const fixtures: Record<string, Fixture> = {
     }),
     change: () => ({ note: randomName() }),
     bulkChange: () => ({ note: randomName() }),
-    grants: { opspilot_api: ['select', 'insert'], opspilot_worker: [] },
+    grants: { opspilot_api: ['select', 'insert'], opspilot_worker: ['select'] },
     insertable: {
       opspilot_api: ['organization_id', 'investigation_id', 'hypothesis_id', 'reviewer_id', 'decision', 'note'],
       opspilot_worker: [],
     },
     updatable: { opspilot_api: [], opspilot_worker: [] },
+    hidden: { opspilot_worker: ['investigation_id', 'reviewer_id', 'note', 'created_at'] },
   },
   hypothesis_evidence: {
     tenantColumn: 'organization_id',

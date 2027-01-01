@@ -143,6 +143,41 @@ test('refuses an organization that does not exist', async () => {
   expect(await rowsOf('services', organizationId)).toEqual([])
 })
 
+describe('a dependency between services', () => {
+  const env = { MIGRATOR_DATABASE_URL: testUrls.migrator }
+  const add = (organizationId: string, service: string, dependsOn: string) =>
+    main(['add-dependency', '--organization', organizationId, '--service', service, '--depends-on', dependsOn], env)
+  const addServices = async (...names: string[]) => {
+    const organizationId = await createOrganization(tenants, randomName())
+    await admin.query('insert into services (organization_id, name) select $1, unnest($2::text[])', [organizationId, names])
+    return organizationId
+  }
+
+  test('is added to the others, once', async () => {
+    const organizationId = await addServices('shop', 'stock', 'fraud')
+    await expect(add(organizationId, 'shop', 'stock')).resolves.toBe('shop depends on stock')
+    await add(organizationId, 'shop', 'fraud')
+    await add(organizationId, 'shop', 'stock')
+    const { rows } = await admin.query(
+      `select actor_type, details from audit_events
+       where organization_id = $1 and action = 'service.dependencies_changed' order by id`,
+      [organizationId],
+    )
+    expect(rows).toEqual([
+      { actor_type: 'operator', details: { added: ['stock'], removed: [] } },
+      { actor_type: 'operator', details: { added: ['fraud'], removed: [] } },
+    ])
+  })
+
+  test('needs two services of the organization', async () => {
+    const organizationId = await addServices('shop', 'stock')
+    await addServices('fraud')
+    await expect(add(organizationId, 'shop', 'shop')).rejects.toThrow('A service cannot depend on itself')
+    await expect(add(organizationId, 'shop', 'fraud')).rejects.toThrow('The organization does not have both services')
+    await expect(add(organizationId, 'Shop', 'stock')).rejects.toThrow('--service must be')
+  })
+})
+
 describe('the operator command', () => {
   const env = { MIGRATOR_DATABASE_URL: testUrls.migrator }
   const credential = (changes: Record<string, string> = {}) => [

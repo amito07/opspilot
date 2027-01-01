@@ -53,6 +53,11 @@ export async function loadScenario(scenario, organizationId, onPlace = () => {})
   const sent = {}
   for (const [service, telemetry] of Object.entries(scenario.tell(start))) {
     sent[service] = await sendTelemetry(service === scenario.service ? key : await createKey(service), telemetry)
+    // The incident's service calls every other one in a scenario.
+    if (service !== scenario.service) {
+      const calls = ['--service', scenario.service, '--depends-on', service]
+      await operator(['add-dependency', ...organization, ...calls], /^[a-z0-9-]+ depends on [a-z0-9-]+$/)
+    }
   }
   const window = ['--from', new Date(start).toISOString(), '--to', new Date(end).toISOString()]
   const about = ['--title', scenario.title, '--severity', scenario.severity]

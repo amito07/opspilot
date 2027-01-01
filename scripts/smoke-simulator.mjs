@@ -41,6 +41,10 @@ async function main(toRemove) {
     const isComplete = isDeepStrictEqual(await readCounts(organizationId, environment), sent)
     check(`${scenario.id} is stored completely, and alone in its environment`, isComplete)
   }
+  const calls = await sql(`select string_agg(s.name || ' ' || o.name, ',' order by s.name) from service_dependencies d
+    join services s on s.id = d.service_id join services o on o.id = d.depends_on_id
+    where d.organization_id = '${organizationId}'`)
+  check('the services that call another one are declared', calls === 'order-service inventory-service,payment-service fraud-service')
   const incidents = await sql(`select id from incidents where organization_id = '${organizationId}' order by id`)
   const expectedIncidents = loaded.map(({ incidentId }) => incidentId).sort()
   check('every scenario has its incident', isDeepStrictEqual(incidents.split(/\r?\n/), expectedIncidents))

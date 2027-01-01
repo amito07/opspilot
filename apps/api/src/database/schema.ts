@@ -50,6 +50,15 @@ export interface ServiceEnvironmentsTable {
   created_at: Generated<Date>
 }
 
+/** `service_id` calls `depends_on_id`. */
+export interface ServiceDependenciesTable {
+  id: Generated<string>
+  organization_id: string
+  service_id: string
+  depends_on_id: string
+  created_at: Generated<Date>
+}
+
 export interface IntegrationCredentialsTable {
   id: Generated<string>
   organization_id: string
@@ -164,11 +173,30 @@ export interface InvestigationsTable {
   incident_id: string
   /** Null for the operator. */
   idempotency_key: string | null
+  /** The earlier investigation that this one follows up on. */
+  parent_investigation_id: string | null
+  note: string | null
   status: Generated<string>
   error_code: string | null
   started_at: OptionalDate
   finished_at: OptionalDate
   created_at: Generated<Date>
+}
+
+export interface InvestigationStepsTable {
+  id: Generated<string>
+  organization_id: string
+  investigation_id: string
+  run_id: string
+  attempt: number
+  position: number
+  kind: string
+  tool: string | null
+  service: string | null
+  status: string
+  evidence_count: number | null
+  started_at: Date
+  finished_at: Generated<Date>
 }
 
 export interface InvestigationEvidenceTable {
@@ -267,6 +295,7 @@ export interface Database {
   invites: InvitesTable
   services: ServicesTable
   service_environments: ServiceEnvironmentsTable
+  service_dependencies: ServiceDependenciesTable
   integration_credentials: IntegrationCredentialsTable
   ingestion_usage: IngestionUsageTable
   application_logs: ApplicationLogsTable
@@ -277,6 +306,7 @@ export interface Database {
   incidents: IncidentsTable
   incident_comments: IncidentCommentsTable
   investigations: InvestigationsTable
+  investigation_steps: InvestigationStepsTable
   investigation_evidence: InvestigationEvidenceTable
   investigation_hypotheses: InvestigationHypothesesTable
   hypothesis_reviews: HypothesisReviewsTable

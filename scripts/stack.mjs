@@ -18,6 +18,8 @@ const TABLES = [
   'investigation_hypotheses',
   'investigation_evidence',
   'investigation_reports',
+  'investigation_steps',
+  'llm_calls',
   'jobs',
   'investigations',
   'incident_comments',
@@ -31,6 +33,7 @@ const TABLES = [
   'ingestion_usage',
   'integration_credentials',
   'service_environments',
+  'service_dependencies',
   'services',
   'organizations',
 ]
