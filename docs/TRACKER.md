@@ -1,6 +1,6 @@
 # OpsPilot MVP Tracker
 
-**Now:** Phase 7 is done. Next is the plan for Phase 8 (simulator).
+**Now:** The Phase 8 plan is written and waits for approval.
 **Progress:** 8 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
@@ -150,6 +150,7 @@ The plan's own list of later work is in its last section. These came up while bu
 - Phase 5 plan: `docs/superpowers/plans/2026-12-29-phase-05-login-and-roles.md`
 - Phase 6 plan: `docs/superpowers/plans/2026-12-30-phase-06-services-and-incidents.md`
 - Phase 7 plan: `docs/superpowers/plans/2027-01-01-phase-07-full-ingestion.md`
+- Phase 8 plan: `docs/superpowers/plans/2027-01-01-phase-08-simulator.md`
 - Phase 11 plan: `docs/superpowers/plans/2026-12-30-phase-11-local-model.md`
 
 Each later phase gets its own detailed plan when the one before it is 🟢.
