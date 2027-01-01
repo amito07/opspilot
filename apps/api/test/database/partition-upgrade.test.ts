@@ -93,7 +93,9 @@ test('makes a job whose worker was lost claimable again, and leaves the others a
     { status: 'succeeded', attempts: 0, held: false },
     { status: 'failed', attempts: 0, held: false },
   ])
-  const claims = []
-  for (let turn = 0; turn < 3; turn++) claims.push(...(await admin.query('select attempt from app.claim_job()')).rows)
+  const claims: { attempt: number }[] = []
+  for (let turn = 0; turn < 3; turn++) {
+    claims.push(...(await admin.query<{ attempt: number }>('select attempt from app.claim_job()')).rows)
+  }
   expect(claims).toEqual([{ attempt: 2 }, { attempt: 1 }])
 })
