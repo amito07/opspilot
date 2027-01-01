@@ -190,6 +190,33 @@ async def test_names_a_baseline_without_telemetry_as_a_gap(worker, telemetry, be
     assert report_of(telemetry, investigation_id)["dataGaps"] == expected
 
 
+async def test_a_follow_up_knows_the_earlier_result(worker, telemetry):
+    telemetry.log("pool empty")
+    parent_id = telemetry.start_investigation()
+    answer = answer_with(
+        hypothesis(statement="First"), hypothesis(statement="Second", strength="weak")
+    )
+    await investigate(worker, await claim(worker), ScriptedProvider(answer))
+    [(first,), _] = telemetry.saved("investigation_hypotheses", "id", parent_id)
+    for decision in ("accepted", "rejected"):  # the newest counts
+        telemetry.review(first, decision)
+    follow_up_id = telemetry.follow_up(parent_id, "Look at the cache")
+    provider = ScriptedProvider(answer)
+    job = await claim(worker)
+    assert job.investigation_id == follow_up_id
+    assert await investigate(worker, job, provider) == "completed"
+    assert provider.calls[0][2]["follow_up"] == {
+        "note": "Look at the cache",
+        "earlier_explanations": [
+            {"statement": "First", "strength": "moderate", "person": "rejected"},
+            {"statement": "Second", "strength": "weak", "person": "undecided"},
+        ],
+    }
+    assert "private" not in str(provider.calls)
+    for table in ("investigation_reports", "investigation_steps"):
+        assert "cache" not in str(telemetry.saved(table, f"{table}::text", follow_up_id))
+
+
 async def test_the_timeline_has_what_changed_in_the_order_of_time(worker, telemetry):
     def at(minute: int) -> datetime:
         return START + timedelta(minutes=minute)

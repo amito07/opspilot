@@ -51,7 +51,7 @@ async function readResult(organizationId, investigationId) {
           'sourceIds', source_ids,
           'storedSources', case source when 'logs' then ${storedRecords('application_logs')}
             when 'metrics' then ${storedRecords('metric_samples')}
-            else ${storedRecords('deployments')} end,
+            else ${storedRecords('deployment_events')} end,
           'poolErrors', ${storedRecords('application_logs', `message like '%${POOL_ERROR}%'`)}
         )), '[]') from investigation_evidence e where ${ofInvestigation})
     )`),

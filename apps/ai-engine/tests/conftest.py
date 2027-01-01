@@ -214,6 +214,31 @@ class Telemetry:
             [*(place or self.place), at, version, status, description],
         )
 
+    def follow_up(self, parent_id: UUID, note: str | None) -> UUID:
+        """Queue another investigation of the same incident, as the API does."""
+        investigation_id = insert_id(
+            self.admin,
+            "insert into investigations "
+            "(organization_id, incident_id, parent_investigation_id, note) "
+            "select organization_id, incident_id, id, %s from investigations where id = %s "
+            "returning id",
+            [note, parent_id],
+        )
+        self.admin.execute(
+            "insert into jobs (organization_id, investigation_id) values (%s, %s)",
+            [self.place.organization_id, investigation_id],
+        )
+        return investigation_id
+
+    def review(self, hypothesis_id: UUID, decision: str) -> None:
+        self.admin.execute(
+            "insert into hypothesis_reviews "
+            "(organization_id, investigation_id, hypothesis_id, reviewer_id, decision, note) "
+            "select organization_id, investigation_id, id, gen_random_uuid(), %s, 'a private note' "
+            "from investigation_hypotheses where id = %s",
+            [decision, hypothesis_id],
+        )
+
     def start_investigation(self, title: str = "Checkout is slow") -> UUID:
         """Create an incident and a queued investigation, as the operator command does."""
         organization_id = self.place.organization_id
@@ -314,6 +339,7 @@ def telemetry(orgs) -> Iterator[Telemetry]:
         for table in (
             "audit_events",
             "investigation_reports",
+            "hypothesis_reviews",
             "hypothesis_evidence",
             "investigation_hypotheses",
             "investigation_evidence",

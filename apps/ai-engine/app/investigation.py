@@ -4,7 +4,7 @@ from uuid import UUID
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
-from app.agent import Budgets, Case, Outcome, run_agent
+from app.agent import Budgets, Case, EarlierHypothesis, FollowUp, Outcome, run_agent
 from app.evidence import Evidence, Scope, describe_period, utc_text
 from app.job import Job, lock_job, lock_unfinished
 from app.llm import LlmFailed, LlmProvider, ModelAnswer, ModelHypothesis
@@ -75,14 +75,27 @@ async def _start(connection: AsyncConnection[Any], job: Job) -> Case:
         "and s.id = i.service_id "
         "where v.organization_id = %s and v.id = %s and v.status in ('queued', 'running') "
         "and i.organization_id = v.organization_id and i.id = v.incident_id "
-        "returning i.title, i.service_id, i.environment_id, s.name, i.window_start, i.window_end",
+        "returning i.title, i.service_id, i.environment_id, s.name, i.window_start, i.window_end, "
+        "v.parent_investigation_id, v.note",
         [job.organization_id, job.investigation_id],
     )
     row = await cursor.fetchone()
     if row is None:
         raise RuntimeError("The investigation has ended, but its job has not")
-    title, service_id, environment_id, service, start, end = row
-    return Case(title, Scope(job.organization_id, service_id, environment_id, service, start, end))
+    title, service_id, environment_id, service, start, end, parent_id, note = row
+    scope = Scope(job.organization_id, service_id, environment_id, service, start, end)
+    if parent_id is None:
+        return Case(title, scope)
+    cursor = await connection.execute(
+        "select h.statement, h.strength, (select r.decision from hypothesis_reviews r "
+        "  where r.organization_id = h.organization_id and r.hypothesis_id = h.id "
+        "  order by r.id desc limit 1) "
+        "from investigation_hypotheses h "
+        "where h.organization_id = %s and h.investigation_id = %s order by h.position",
+        [job.organization_id, parent_id],
+    )
+    earlier = [EarlierHypothesis(*values) for values in await cursor.fetchall()]
+    return Case(title, scope, FollowUp(note, earlier))
 
 
 def _build_report(

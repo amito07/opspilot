@@ -64,10 +64,11 @@ class ToolResult:
 
 @dataclass(frozen=True)
 class Neighbour:
-    """A service that the incident's service calls, or that calls it."""
+    """A service that the incident's service calls, or that calls it, or both."""
 
     name: str
-    relation: str
+    is_called: bool
+    is_caller: bool
 
 
 class Toolbox:
@@ -214,10 +215,7 @@ async def open_toolbox(connection: AsyncConnection[Any], scope: Scope) -> Toolbo
         rows = await cursor.fetchall()
     others, neighbours, gaps = [], [], []
     for service_id, name, environment_id, is_called, is_caller in rows[:MAX_NEIGHBOURS]:
-        relations = [f"{scope.service} calls it"] * is_called + [
-            f"it calls {scope.service}"
-        ] * is_caller
-        neighbours.append(Neighbour(name, " and ".join(relations)))
+        neighbours.append(Neighbour(name, is_called, is_caller))
         if environment_id is None:
             gaps.append(f"{name} could not be checked, because it has no environment of this name")
         else:

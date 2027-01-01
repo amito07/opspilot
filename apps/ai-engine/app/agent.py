@@ -32,6 +32,10 @@ from app.tools import Toolbox, ToolResult, open_toolbox
 MAX_EVIDENCE = 30
 _MAX_CALLS_AT_ONCE = 5
 
+# Explanations are sent along shortened, because the evidence has to fit into the prompt too.
+_MAX_EXPLANATIONS = 3
+_MAX_STATEMENT = 200
+
 # Without the model there can be no better answer a moment later, and a person may have to act.
 _FATAL = ("llm_unavailable", "llm_model_missing")
 
@@ -65,9 +69,25 @@ _RESERVED_TOKENS = 20_000
 
 
 @dataclass(frozen=True)
+class EarlierHypothesis:
+    statement: str
+    strength: str
+    decision: str | None  # the newest of a person
+
+
+@dataclass(frozen=True)
+class FollowUp:
+    """What a person asks for after an earlier investigation of the same incident."""
+
+    note: str | None
+    hypotheses: list[EarlierHypothesis]  # the strongest of the model first
+
+
+@dataclass(frozen=True)
 class Case:
     title: str
     scope: Scope
+    follow_up: FollowUp | None = None
 
 
 @dataclass(frozen=True)
@@ -222,7 +242,8 @@ class _Agent:
         started = time.monotonic()
         about = self._about()
         if self.draft:
-            about["explanations"] = [item.statement for item in self.draft[1].hypotheses]
+            drafts = self.draft[1].hypotheses[:_MAX_EXPLANATIONS]
+            about["explanations"] = [_shorten(draft.statement) for draft in drafts]
         data, _ = build_data(about, self.evidence)
         tools = self.toolbox.schemas()
         reply = await self._ask(
@@ -320,15 +341,26 @@ class _Agent:
 
     def _about(self) -> dict[str, object]:
         scope = self.case.scope
-        return {
+        about: dict[str, object] = {
             "title": self.case.title,
             "service": scope.service,
             "window": describe_period(scope.start, scope.end),
-            "connected_services": [
-                {"service": neighbour.name, "relation": neighbour.relation}
-                for neighbour in self.toolbox.neighbours
-            ],
+            "calls": [other.name for other in self.toolbox.neighbours if other.is_called],
+            "called_by": [other.name for other in self.toolbox.neighbours if other.is_caller],
         }
+        if follow_up := self.case.follow_up:
+            about["follow_up"] = {
+                "note": follow_up.note,
+                "earlier_explanations": [
+                    {
+                        "statement": _shorten(earlier.statement),
+                        "strength": earlier.strength,
+                        "person": earlier.decision or "undecided",
+                    }
+                    for earlier in follow_up.hypotheses[:_MAX_EXPLANATIONS]
+                ],
+            }
+        return about
 
     def _optional_time(self) -> float:
         return self.budgets.optional_seconds - (time.monotonic() - self.started)
@@ -447,6 +479,11 @@ _TOOL_SUBJECTS = {
     "get_deployment_history": "Deployments",
     "find_silence": "The last records",
 }
+
+
+def _shorten(statement: str) -> str:
+    is_short = len(statement) <= _MAX_STATEMENT
+    return statement if is_short else statement[: _MAX_STATEMENT - 1] + "…"
 
 
 def _count(number: int) -> str:

@@ -35,6 +35,8 @@ afterAll(async () => {
 interface Investigation {
   id: string
   incidentId: string
+  parentInvestigationId: string | null
+  note: string | null
   status: string
   errorCode: string | null
   createdAt: string
@@ -80,6 +82,8 @@ test('starts an investigation and its job', async () => {
   expect(first).toEqual({
     id: expect.any(String) as string,
     incidentId: incident.id,
+    parentInvestigationId: null,
+    note: null,
     status: 'queued',
     errorCode: null,
     createdAt: TIME,
@@ -269,6 +273,93 @@ test.each([
   ])
 })
 
+test.each(['completed', 'inconclusive'])('follows up on an investigation that is %s', async (status) => {
+  const workspace = await addWorkspace(http)
+  const { engineer } = workspace
+  const incident = await create(http, workspace)
+  const { id: parentId } = await addResult(workspace.id, incident.id, { status })
+  const output = captureOutput()
+  const secret = 'password=planted-hunter2'
+  const body = { parentInvestigationId: parentId.toUpperCase(), note: `  Look at the cache. ${secret}  ` }
+  const response = await start(http, engineer, incident.id, 'first', body).expect(201)
+  const followUp = response.body as Investigation
+  expect(followUp.parentInvestigationId).toBe(parentId)
+  expect(followUp.note).toMatch(/^Look at the cache\. /)
+  // The same again, and without a note.
+  expect((await start(http, engineer, incident.id, 'first', body).expect(200)).body).toEqual(followUp)
+  const plain = await start(http, engineer, incident.id, 'second', { ...body, note: null }).expect(201)
+  expect(plain.body).toMatchObject({ parentInvestigationId: parentId, note: null })
+
+  const { entries } = await stored(incident)
+  expect(entries.filter(({ action }) => action === 'investigation.started').map(({ details }) => details)).toEqual([{}, {}])
+  const rows = await queryAsAdmin('select * from investigations where incident_id = $1', [incident.id])
+  for (const text of [response.text, JSON.stringify(rows), JSON.stringify(entries), output.text()]) {
+    expect(text).not.toContain('planted')
+  }
+  expect(JSON.stringify(entries) + output.text()).not.toContain('cache')
+})
+
+test('a key with another parent or note is refused', async () => {
+  const workspace = await addWorkspace(http)
+  const { engineer } = workspace
+  const incident = await create(http, workspace)
+  const [first, second] = [await addResult(workspace.id, incident.id), await addResult(workspace.id, incident.id)]
+  const body = { parentInvestigationId: first.id, note: 'planted' }
+  await start(http, engineer, incident.id, 'key', body).expect(201)
+  await start(http, engineer, incident.id, 'plain').expect(201)
+  const before = await stored(incident)
+  for (const [key, other] of [
+    ['key', {}],
+    ['key', { ...body, note: 'another' }],
+    ['key', { ...body, note: null }],
+    ['key', { ...body, parentInvestigationId: second.id }],
+    ['plain', body],
+  ] as const) {
+    const refused = await start(http, engineer, incident.id, key, other).expect(409)
+    expect(refused.body).toEqual(errorBody('idempotency_key_reused'))
+    expect(refused.text).not.toContain('planted')
+  }
+  expect(await stored(incident)).toEqual(before)
+})
+
+test('refuses a parent that has no result, and a wrong note', async () => {
+  const [workspace, elsewhere] = [await addWorkspace(http), await addWorkspace(http)]
+  const { engineer } = workspace
+  const [incident, other] = [await create(http, workspace), await create(http, workspace)]
+  const foreign = await create(http, elsewhere)
+  const parent = await addResult(workspace.id, incident.id)
+  const unfinished = []
+  for (const status of ['queued', 'running', 'failed', 'cancelled']) {
+    unfinished.push((await addResult(workspace.id, incident.id, { status })).id)
+  }
+  const before = await stored(incident)
+  const refuse = async (body: object, status: number, code: string) => {
+    const response = await start(http, engineer, incident.id, randomUUID(), body).expect(status)
+    expect(response.body).toMatchObject(errorBody(code))
+    expect(response.text).not.toContain('planted')
+  }
+  for (const parentInvestigationId of unfinished) await refuse({ parentInvestigationId }, 409, 'parent_not_finished')
+  for (const parentInvestigationId of [
+    (await addResult(workspace.id, other.id)).id,
+    (await addResult(elsewhere.id, foreign.id)).id,
+    randomUUID(),
+    'planted',
+  ]) {
+    await refuse({ parentInvestigationId, note: 'planted' }, 404, 'not_found')
+  }
+  await refuse({ note: 'planted' }, 400, 'invalid_request')
+  for (const note of ['', '  ', 'x'.repeat(501), 'planted\u0000', 1, {}]) {
+    await refuse({ parentInvestigationId: parent.id, note }, 400, 'invalid_request')
+  }
+  await refuse({ parentInvestigationId: 1 }, 400, 'invalid_request')
+  expect(await stored(incident)).toEqual(before)
+
+  await setStatus(incident, 'closed')
+  await refuse({ parentInvestigationId: parent.id }, 409, 'incident_closed')
+  await setStatus(incident, 'open')
+  await start(http, engineer, incident.id, 'long', { parentInvestigationId: parent.id, note: 'é'.repeat(500) }).expect(201)
+})
+
 const cancel = (id: string, { cookie }: Member, body: object = {}) =>
   send(http, 'post', `investigations/${id}/cancel`, cookie, body)
 
@@ -373,6 +464,8 @@ test('shows each status', async () => {
     expect((await get(`investigations/${result.id}`, viewer).expect(200)).body).toEqual({
       id: result.id,
       incidentId: incident.id,
+      parentInvestigationId: null,
+      note: null,
       status,
       errorCode: null,
       createdAt: TIME,

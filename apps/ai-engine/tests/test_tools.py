@@ -54,8 +54,8 @@ async def test_reaches_the_services_on_both_sides_and_no_further(worker, telemet
     toolbox = await open_for(worker, telemetry)
     assert toolbox.services == [own, names[called], names[caller]]
     assert toolbox.neighbours == [
-        Neighbour(names[called], f"{own} calls it"),
-        Neighbour(names[caller], f"it calls {own}"),
+        Neighbour(names[called], is_called=True, is_caller=False),
+        Neighbour(names[caller], is_called=False, is_caller=True),
     ]
     assert toolbox.gaps == []
     for place in (called, caller):
@@ -76,11 +76,9 @@ async def test_two_services_that_call_each_other_are_one_neighbour(worker, telem
     connect(telemetry, telemetry.place, other)
     connect(telemetry, other, telemetry.place)
     connect(telemetry, telemetry.place, telemetry.place)
-    own = telemetry.scope.service
     toolbox = await open_for(worker, telemetry)
-    assert toolbox.neighbours == [
-        Neighbour(telemetry.service_name(other), f"{own} calls it and it calls {own}")
-    ]
+    name = telemetry.service_name(other)
+    assert toolbox.neighbours == [Neighbour(name, is_called=True, is_caller=True)]
 
 
 async def test_a_neighbour_without_that_environment_is_a_gap(worker, telemetry):

@@ -4,13 +4,16 @@ import { recordAudit } from '../audit/audit.js'
 import type { Database } from '../database/schema.js'
 import { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
-import { insertInvestigation } from './incidents.js'
+import { type FollowUp, insertInvestigation } from './incidents.js'
 import { readContent, readInvestigation, type TimelineEntry } from './report.js'
 import { addReview, type Decision, type Review, readReviews } from './reviews.js'
 
 export interface Investigation {
   id: string
   incidentId: string
+  /** The one that this follows up on, and what a person asked it to look at. */
+  parentInvestigationId: string | null
+  note: string | null
   status: string
   errorCode: string | null
   createdAt: Date
@@ -68,10 +71,17 @@ export class InvestigationsService {
     callerId: string,
     incidentId: string,
     idempotencyKey: string,
+    followUp: FollowUp | null,
   ): Promise<{ investigation: Investigation; isNew: boolean }> {
     return this.tenants.run(organizationId, async (trx) => {
       const actor = { type: 'user', id: callerId } as const
-      const { id, isNew } = await insertInvestigation(trx, { organizationId, actor, incidentId, idempotencyKey })
+      const { id, isNew } = await insertInvestigation(trx, {
+        organizationId,
+        actor,
+        incidentId,
+        idempotencyKey,
+        followUp,
+      })
       return { investigation: await findInvestigation(trx, id), isNew }
     })
   }
@@ -203,6 +213,8 @@ function selectInvestigations(trx: Transaction<Database>) {
     .select([
       'id',
       'incident_id as incidentId',
+      'parent_investigation_id as parentInvestigationId',
+      'note',
       'status',
       'error_code as errorCode',
       'created_at as createdAt',

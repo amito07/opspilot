@@ -131,7 +131,18 @@ export interface NewInvestigation {
   incidentId: string
   /** Null for the operator command, where each start is a new one. */
   idempotencyKey: string | null
+  followUp?: FollowUp | null
 }
+
+/** Looks at an incident again after an earlier investigation of it. */
+export interface FollowUp {
+  parentId: string
+  /** What a person wants it to look at. */
+  note: string | null
+}
+
+// The same limit as in 0021_investigation_agent.sql.
+export const MAX_FOLLOW_UP_NOTE = 500
 
 /** Queues an investigation for the worker. `isNew` is false if the key has started this one before. */
 export async function startInvestigation(
@@ -147,6 +158,9 @@ export async function insertInvestigation(
   input: NewInvestigation,
 ): Promise<{ id: string; isNew: boolean }> {
   const { organizationId, actor, idempotencyKey } = input
+  // As the database writes it, because the given one can have capitals.
+  const parentId = input.followUp?.parentId.toLowerCase() ?? null
+  const note = cleanFollowUpNote(input.followUp?.note ?? null)
   // Locked, so that nobody closes the incident in the meantime, and equal requests come one after the other.
   const incident = await lockIncident(trx, input.incidentId)
   // The operator command prints these messages. The API answers a missing incident with its own.
@@ -157,17 +171,28 @@ export async function insertInvestigation(
   if (idempotencyKey !== null) {
     const earlier = await trx
       .selectFrom('investigations')
-      .select(['id', 'incident_id'])
+      .select(['id', 'incident_id', 'parent_investigation_id', 'note'])
       .where('idempotency_key', '=', idempotencyKey)
       .executeTakeFirst()
-    if (earlier && earlier.incident_id !== incidentId) throw keyReused()
-    if (earlier) return { id: earlier.id, isNew: false }
+    if (earlier) {
+      const isSame =
+        earlier.incident_id === incidentId && earlier.parent_investigation_id === parentId && earlier.note === note
+      if (!isSame) throw keyReused()
+      return { id: earlier.id, isNew: false }
+    }
   }
   if (incident.status === 'closed') throw new ApiError(409, 'incident_closed', 'The incident is closed')
+  if (parentId !== null) await checkParent(trx, incidentId, parentId)
 
   const created = await trx
     .insertInto('investigations')
-    .values({ organization_id: organizationId, incident_id: incidentId, idempotency_key: idempotencyKey })
+    .values({
+      organization_id: organizationId,
+      incident_id: incidentId,
+      idempotency_key: idempotencyKey,
+      parent_investigation_id: parentId,
+      note,
+    })
     .onConflict((conflict) => conflict.columns(['organization_id', 'idempotency_key']).doNothing())
     .returning('id')
     .executeTakeFirst()
@@ -191,7 +216,28 @@ export async function insertInvestigation(
 }
 
 function keyReused(): ApiError {
-  return new ApiError(409, 'idempotency_key_reused', 'The Idempotency-Key was used for another incident. Send a new one')
+  return new ApiError(409, 'idempotency_key_reused', 'The Idempotency-Key was used for another request. Send a new one')
+}
+
+function cleanFollowUpNote(text: string | null): string | null {
+  if (text === null) return null
+  const note = scrubVisible(text, MAX_FOLLOW_UP_NOTE)
+  if (note !== null) return note
+  throw invalid('note', `note must have 1 to ${MAX_FOLLOW_UP_NOTE} characters once secrets are removed`)
+}
+
+/** Only one with a result can be followed up. */
+async function checkParent(trx: Transaction<Database>, incidentId: string, parentId: string): Promise<void> {
+  const parent = await trx
+    .selectFrom('investigations')
+    .select('status')
+    .where('id', '=', parentId)
+    .where('incident_id', '=', incidentId)
+    .executeTakeFirst()
+  if (!parent) throw new NotFoundException()
+  if (parent.status !== 'completed' && parent.status !== 'inconclusive') {
+    throw new ApiError(409, 'parent_not_finished', 'The earlier investigation has no result to follow up on')
+  }
 }
 
 /** The title as it is stored: scrubbed, and still of an allowed length. */

@@ -79,8 +79,8 @@ export async function create(http: Http, { engineer, service }: Workspace, chang
 }
 
 /** Starts an investigation. */
-export function start(http: Http, { cookie }: Member, incidentId: string, key: string) {
-  return send(http, 'post', `incidents/${incidentId}/investigations`, cookie, {}).set('Idempotency-Key', key)
+export function start(http: Http, { cookie }: Member, incidentId: string, key: string, body: object = {}) {
+  return send(http, 'post', `incidents/${incidentId}/investigations`, cookie, body).set('Idempotency-Key', key)
 }
 
 /** What the worker stores with a report. */
