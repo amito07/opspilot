@@ -92,6 +92,7 @@ export const CONTENT = {
   observations: [{ evidence: 'E1', text: '412 x "unable to acquire connection"' }],
   nextSteps: ['Check the pool size'],
   dataGaps: ['Traces are not collected'],
+  timeline: [{ at: '2026-12-28T10:04:00Z', evidence: 'E1', text: '412 x "unable to acquire connection"' }],
 }
 
 export interface Result {
@@ -108,7 +109,7 @@ const SOURCE_ID = '01900000-0000-7000-8000-00000000000a'
 export async function addResult(
   organizationId: string,
   incidentId: string,
-  { status = 'completed', content = CONTENT, schemaVersion = 1 }: { status?: string; content?: object; schemaVersion?: number } = {},
+  { status = 'completed', content = CONTENT, schemaVersion = 2 }: { status?: string; content?: object; schemaVersion?: number } = {},
 ): Promise<Result> {
   const insert = async (table: string, row: Record<string, unknown>) => {
     const columns = ['organization_id', ...Object.keys(row)]

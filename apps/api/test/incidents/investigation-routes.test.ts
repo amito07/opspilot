@@ -389,13 +389,22 @@ test('returns the report with its evidence and reviews', async () => {
   const viewer = await join(http, id, 'viewer')
   const incident = await create(http, workspace)
   const { model, ...withoutModel } = CONTENT
-  for (const { content, expected } of [
-    { content: CONTENT, expected: { testOutput: false, model } },
-    { content: { ...CONTENT, testOutput: true, model: null }, expected: { testOutput: true, model: null } },
+  const { timeline, ...withoutTimeline } = withoutModel
+  for (const { schemaVersion, content, expected } of [
+    { schemaVersion: 2, content: CONTENT, expected: { testOutput: false, model, timeline } },
+    {
+      schemaVersion: 2,
+      content: { ...CONTENT, testOutput: true, model: null, timeline: [{ ...timeline[0]!, planted: 1 }] },
+      expected: { testOutput: true, model: null, timeline },
+    },
     // From before Phase 11. Whatever else is stored stays inside.
-    { content: { ...withoutModel, planted: 1 }, expected: { testOutput: false, model: null } },
+    {
+      schemaVersion: 1,
+      content: { ...withoutTimeline, planted: 1 },
+      expected: { testOutput: false, model: null, timeline: [] },
+    },
   ]) {
-    const result = await addResult(id, incident.id, { content })
+    const result = await addResult(id, incident.id, { content, schemaVersion })
     const [first, second] = result.hypotheses
     const review = async ({ cookie }: Member, body: object) =>
       (await send(http, 'post', `hypotheses/${first}/reviews`, cookie, body).expect(201)).body as object
@@ -433,6 +442,39 @@ test('returns the report with its evidence and reviews', async () => {
   }
 })
 
+test('returns the steps of the newest run, also while it works', async () => {
+  const workspace = await addWorkspace(http)
+  const viewer = await join(http, workspace.id, 'viewer')
+  const incident = await create(http, workspace)
+  const { id } = (await start(http, workspace.engineer, incident.id, 'key').expect(201)).body as Investigation
+  const steps = async () => (await get(`investigations/${id}/steps`, viewer).expect(200)).body as object
+  expect(await steps()).toEqual({ attempt: null, steps: [] })
+
+  const addStep = (run: string, attempt: number, position: number, tool: string | null) =>
+    queryAsAdmin(
+      `insert into investigation_steps
+         (organization_id, investigation_id, run_id, attempt, position, kind, tool, service, status, evidence_count, started_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, 'succeeded', $9, now())`,
+      [workspace.id, id, run, attempt, position, ...(tool ? ['tool', tool, 'payment-service', 3] : ['plan', null, null, null])],
+    )
+  const [first, second] = [randomUUID(), randomUUID()]
+  const plan = { kind: 'plan', tool: null, service: null, status: 'succeeded', evidenceCount: null }
+  const tool = { ...plan, kind: 'tool', tool: 'search_logs', service: 'payment-service', evidenceCount: 3 }
+  const times = { startedAt: TIME, finishedAt: TIME }
+  await addStep(first, 1, 1, null)
+  await addStep(first, 1, 2, 'search_logs')
+  const both = [
+    { position: 1, ...plan, ...times },
+    { position: 2, ...tool, ...times },
+  ]
+  expect(await steps()).toEqual({ attempt: 1, steps: both })
+  // The job was given back, so the number of the attempt is the same.
+  await addStep(second, 1, 1, null)
+  expect(await steps()).toEqual({ attempt: 1, steps: both.slice(0, 1) })
+  await addStep(randomUUID(), 2, 1, 'search_logs')
+  expect(await steps()).toEqual({ attempt: 2, steps: [{ position: 1, ...tool, ...times }] })
+})
+
 test('returns one piece of evidence', async () => {
   const workspace = await addWorkspace(http)
   const viewer = await join(http, workspace.id, 'viewer')
@@ -461,7 +503,7 @@ test('a report with unexpected content is an internal error', async () => {
   const broken = [
     missing,
     await addResult(workspace.id, incident.id, { content: { ...CONTENT, summary: 'planted', testOutput: 'planted' } }),
-    await addResult(workspace.id, incident.id, { content: { ...CONTENT, summary: 'planted' }, schemaVersion: 2 }),
+    await addResult(workspace.id, incident.id, { content: { ...CONTENT, summary: 'planted' }, schemaVersion: 3 }),
   ]
   const output = captureOutput()
   const answers = []
@@ -489,6 +531,7 @@ test('another organization’s investigation, evidence and hypothesis do not exi
     responses.push(
       await get(`investigations/${id}`, engineer),
       await get(`investigations/${id}/report`, engineer),
+      await get(`investigations/${id}/steps`, engineer),
       await get(`investigations/${id}/evidence/${foreign.evidence[0]}`, engineer),
       await get(`investigations/${id}/evidence/${own.evidence[0]}`, engineer),
     )

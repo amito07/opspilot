@@ -56,6 +56,12 @@ export class InvestigationsController {
     return this.investigations.report(session.organizationId!, readId(id, 'id'))
   }
 
+  @Get('investigations/:id/steps')
+  @Access('viewer')
+  steps(@Req() { session }: SessionRequest, @Param('id') id: string) {
+    return this.investigations.steps(session.organizationId!, readId(id, 'id'))
+  }
+
   @Get('investigations/:id/evidence/:evidenceId')
   @Access('viewer')
   evidence(@Req() { session }: SessionRequest, @Param('id') id: string, @Param('evidenceId') evidenceId: string) {

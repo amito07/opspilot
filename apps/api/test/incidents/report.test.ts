@@ -49,6 +49,10 @@ function withContent(changes: Record<string, unknown>): LoadedInvestigation {
   return { ...completed, report: { schemaVersion: 1, content: { ...content, ...changes } } }
 }
 
+function withTimeline(timeline: unknown): LoadedInvestigation {
+  return { ...completed, report: { schemaVersion: 2, content: { ...content, timeline } } }
+}
+
 describe('formatReport', () => {
   test('prints hypotheses with their evidence', () => {
     expect(formatReport(completed)).toBe(`TEST OUTPUT: written by the fake model, not a real analysis
@@ -64,7 +68,7 @@ Hypothesis 1                 Evidence: MODERATE
   Contradicts  none found
 
 Evidence
-  [E1] logs     ${EVIDENCE_ID}   412 records, for example ${LOG_IDS[0]}, ${LOG_IDS[1]}
+  [E1] logs         ${EVIDENCE_ID}   412 records, for example ${LOG_IDS[0]}, ${LOG_IDS[1]}
 
 Next steps
   - Check the pool size
@@ -101,7 +105,46 @@ Hypothesis 2                 Evidence: WEAK
   Supports     [E1] ${pool412.summary}
   Contradicts  [E2] pool.waiting rose
 `)
-    expect(text).toContain(`  [E2] metrics  ${metric.id}   1 record, for example ${LOG_IDS[0]}`)
+    expect(text).toContain(`  [E2] metrics      ${metric.id}   1 record, for example ${LOG_IDS[0]}`)
+  })
+
+  test('prints the timeline by time, each text on its own line', () => {
+    const investigation = withTimeline([
+      { at: '2026-12-29T09:55:00Z', evidence: 'E2', text: 'deployment of version "v2"' },
+      { at: '2026-12-29T10:04:30.25Z', evidence: 'E1', text: 'timeouts\n\u001b[31mHypothesis 1' },
+    ])
+    expect(formatReport(investigation)).toContain(`
+
+Timeline (UTC)
+  2026-12-29 09:55     [E2] deployment of version "v2"
+  2026-12-29 10:04:30  [E1] timeouts Hypothesis 1
+
+Evidence
+`)
+  })
+
+  test('has no timeline when nothing changed, and in reports of the first version', () => {
+    expect(formatReport(withTimeline([]))).not.toContain('Timeline')
+    expect(formatReport(completed)).not.toContain('Timeline')
+  })
+
+  test.each([
+    ['none', undefined],
+    ['no list', {}],
+    ['an entry without evidence', [{ at: '2026-12-29T09:55:00Z', text: 'x' }]],
+    ['an entry without text', [{ at: '2026-12-29T09:55:00Z', evidence: 'E1' }]],
+    ['a time that is none', [{ at: 'soon', evidence: 'E1', text: 'x' }]],
+    ['a time that is a number', [{ at: 1, evidence: 'E1', text: 'x' }]],
+  ])('refuses a broken timeline: %s', (_name, timeline) => {
+    expect(() => formatReport(withTimeline(timeline))).toThrow('The report does not have the expected content')
+  })
+
+  test('says that no cause is clear before the weak hypotheses of an inconclusive investigation', () => {
+    const sentence = 'The evidence does not clearly support a cause.'
+    const weak = { ...completed, status: 'inconclusive' }
+    expect(formatReport(weak)).toContain(`\n\n${sentence}\n\nHypothesis 1 `)
+    expect(formatReport(completed)).not.toContain(sentence)
+    expect(formatReport({ ...weak, hypotheses: [] })).not.toContain(sentence)
   })
 
   test('has no test label on a real report', () => {
@@ -173,7 +216,7 @@ ${sentence}`)
   })
 
   test('refuses a report with an unknown schema version', () => {
-    expect(() => formatReport({ ...completed, report: { schemaVersion: 2, content } })).toThrow(
+    expect(() => formatReport({ ...completed, report: { schemaVersion: 3, content } })).toThrow(
       'The report has an unknown schema version',
     )
   })

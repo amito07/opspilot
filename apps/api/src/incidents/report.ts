@@ -48,9 +48,17 @@ interface Content {
   observations: { evidence: string; text: string }[]
   nextSteps: string[]
   dataGaps: string[]
+  /** What changed, by time. Empty in reports from before Phase 10, which have version 1. */
+  timeline: TimelineEntry[]
 }
 
-const SCHEMA_VERSION = 1
+export interface TimelineEntry {
+  /** When the change started, or when the deployment was. */
+  at: string
+  /** The label of the evidence. */
+  evidence: string
+  text: string
+}
 
 const UNFINISHED = new Map([
   ['queued', 'The investigation is waiting to start.'],
@@ -182,6 +190,7 @@ export function formatReport(investigation: LoadedInvestigation): string {
     heading,
     `  ${clean(content.summary)}`,
     ...formatHypotheses(investigation),
+    ...(content.timeline.length > 0 ? [section('Timeline (UTC)', content.timeline.map(formatEntry))] : []),
     section('Evidence', investigation.evidence.map(formatEvidence)),
     `${section('Next steps', content.nextSteps.map(bullet))}\n${section('Data gaps', content.dataGaps.map(bullet))}`,
   ]
@@ -209,14 +218,14 @@ function dayAndTime(date: Date): [day: string, time: string] {
   return [text.slice(0, 10), text.slice(11, 19).replace(/:00$/, '')]
 }
 
-function formatHypotheses({ hypotheses, evidence }: LoadedInvestigation): string[] {
+function formatHypotheses({ status, hypotheses, evidence }: LoadedInvestigation): string[] {
   if (hypotheses.length === 0) return ['The evidence supports no hypothesis.']
   const cited = (labels: string[]) =>
     evidence
       .filter(({ label }) => labels.includes(label))
       .map(({ label, summary }) => `[${clean(label)}] ${clean(summary)}`)
       .join(`\n${' '.repeat(15)}`) || 'none found'
-  return hypotheses.map(({ statement, strength, supports, contradicts }, index) =>
+  const list = hypotheses.map(({ statement, strength, supports, contradicts }, index) =>
     [
       `${column(`Hypothesis ${index + 1}`)}Evidence: ${clean(strength).toUpperCase()}`,
       `  ${clean(statement)}`,
@@ -224,12 +233,17 @@ function formatHypotheses({ hypotheses, evidence }: LoadedInvestigation): string
       `  Contradicts  ${cited(contradicts)}`,
     ].join('\n'),
   )
+  return status === 'inconclusive' ? ['The evidence does not clearly support a cause.', ...list] : list
+}
+
+function formatEntry({ at, evidence, text }: TimelineEntry): string {
+  return `${dayAndTime(new Date(at)).join(' ').padEnd(19)}  [${clean(evidence)}] ${clean(text)}`
 }
 
 function formatEvidence({ label, id, source, recordCount, sourceIds }: Evidence): string {
   const count = `${recordCount} ${recordCount === 1 ? 'record' : 'records'}`
   const examples = sourceIds.length > 0 ? `, for example ${sourceIds.slice(0, 2).map(clean).join(', ')}` : ''
-  return `[${clean(label)}] ${clean(source).padEnd(7)}  ${clean(id)}   ${count}${examples}`
+  return `[${clean(label)}] ${clean(source).padEnd(11)}  ${clean(id)}   ${count}${examples}`
 }
 
 function section(name: string, lines: string[]): string {
@@ -255,9 +269,10 @@ function clean(text: string): string {
 
 /** Refuses anything unexpected, so that a report can never lose its test label unnoticed. */
 export function readContent({ schemaVersion, content }: { schemaVersion: number; content: unknown }): Content {
-  if (schemaVersion !== SCHEMA_VERSION) throw new Error('The report has an unknown schema version')
-  if (!isContent(content)) throw new Error('The report does not have the expected content')
-  return content
+  if (schemaVersion !== 1 && schemaVersion !== 2) throw new Error('The report has an unknown schema version')
+  const complete: unknown = schemaVersion === 1 && isObject(content) ? { ...content, timeline: [] } : content
+  if (!isContent(complete)) throw new Error('The report does not have the expected content')
+  return complete
 }
 
 function isContent(value: unknown): value is Content {
@@ -274,7 +289,19 @@ function isContent(value: unknown): value is Content {
       (item: unknown) => isObject(item) && typeof item.evidence === 'string' && typeof item.text === 'string',
     ) &&
     isTextList(value.nextSteps) &&
-    isTextList(value.dataGaps)
+    isTextList(value.dataGaps) &&
+    Array.isArray(value.timeline) &&
+    value.timeline.every(isTimelineEntry)
+  )
+}
+
+function isTimelineEntry(value: unknown): value is TimelineEntry {
+  return (
+    isObject(value) &&
+    typeof value.at === 'string' &&
+    !Number.isNaN(Date.parse(value.at)) &&
+    typeof value.evidence === 'string' &&
+    typeof value.text === 'string'
   )
 }
 

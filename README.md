@@ -300,7 +300,7 @@ Show the report:
 pnpm operator show-report --organization <organization ID> --investigation <investigation ID> --wait
 ```
 
-`--wait` waits up to a minute for the investigation to finish. Without it, the command shows the current state.
+`--wait` waits up to three minutes for the investigation to finish. Without it, the command shows the current state.
 
 If the AI engine is stopped during an investigation, it gives the investigation back, and goes on with it after the next start. If it is killed or loses its connection, the investigation stays `running` for up to a minute, and is then started again. Each time it begins from the start. If its third attempt ends this way, it is `failed`.
 

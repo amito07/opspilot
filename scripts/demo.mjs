@@ -50,7 +50,8 @@ async function readResult(organizationId, investigationId) {
           'label', label,
           'sourceIds', source_ids,
           'storedSources', case source when 'logs' then ${storedRecords('application_logs')}
-            else ${storedRecords('metric_samples')} end,
+            when 'metrics' then ${storedRecords('metric_samples')}
+            else ${storedRecords('deployments')} end,
           'poolErrors', ${storedRecords('application_logs', `message like '%${POOL_ERROR}%'`)}
         )), '[]') from investigation_evidence e where ${ofInvestigation})
     )`),
@@ -129,5 +130,5 @@ To remove it with everything in it, and the accounts of people who are only in t
 // Set once there is something to keep.
 let kept
 // Longer than show-report waits, so that its own sentence is shown.
-await run(main, { limitMs: 120_000 })
+await run(main, { limitMs: 240_000 })
 if (kept) printHowToContinue(kept)

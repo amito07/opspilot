@@ -46,7 +46,7 @@ interface Waiting {
 export async function main(
   args: string[],
   env: NodeJS.ProcessEnv,
-  waiting: Waiting = { intervalMs: 1000, limitMs: 60_000 },
+  waiting: Waiting = { intervalMs: 1000, limitMs: 180_000 },
 ): Promise<string> {
   const run = readCommand(args, waiting)
   const connectionString = env.MIGRATOR_DATABASE_URL?.trim()

@@ -1,9 +1,10 @@
 from dataclasses import replace
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 import psycopg
 import pytest
-from conftest import BEFORE, WORKER_URL, ScriptedProvider, answer_with, hypothesis
+from conftest import BEFORE, START, WORKER_URL, ScriptedProvider, answer_with, hypothesis
 from psycopg.pq import TransactionStatus
 
 from app.investigation import InvestigationFailed, fail_investigation, investigate
@@ -49,7 +50,7 @@ def report_of(telemetry, investigation_id: UUID) -> dict[str, object]:
     [(version, content)] = telemetry.saved(
         "investigation_reports", "schema_version, content", investigation_id
     )
-    assert version == 1
+    assert version == 2
     return content
 
 
@@ -120,6 +121,7 @@ async def test_saves_evidence_hypotheses_links_and_report(worker, telemetry):
         ],
         "nextSteps": ["Check the pool size"],
         "dataGaps": NOT_COLLECTED,
+        "timeline": [{"at": "2026-12-29T10:05:00Z", "evidence": "E2", "text": metric_summary}],
     }
     [(times_are_set,)] = telemetry.admin.execute(
         "select v.started_at <= v.finished_at and j.started_at <= j.finished_at "
@@ -152,6 +154,7 @@ async def test_is_inconclusive_without_telemetry(worker, telemetry):
             "Check that the service sends telemetry",
         ],
         "dataGaps": [*NOT_COLLECTED, NOTHING_BEFORE],
+        "timeline": [],
     }
 
 
@@ -185,6 +188,30 @@ async def test_names_a_baseline_without_telemetry_as_a_gap(worker, telemetry, be
     await investigate(worker, job, FakeProvider())
     expected = [*NOT_COLLECTED, NOTHING_BEFORE] if is_gap else NOT_COLLECTED
     assert report_of(telemetry, investigation_id)["dataGaps"] == expected
+
+
+async def test_the_timeline_has_what_changed_in_the_order_of_time(worker, telemetry):
+    def at(minute: int) -> datetime:
+        return START + timedelta(minutes=minute)
+
+    telemetry.log("fine", BEFORE, severity="INFO")
+    for minute in (20, 12):
+        telemetry.log("pool empty", at(minute))
+    telemetry.log("seldom", at(3), severity="WARN")  # no change
+    telemetry.metric("latency", 10, BEFORE)
+    telemetry.metric("latency", 90, at(8))
+    telemetry.deployment("v2", at(-5))
+    investigation_id = telemetry.start_investigation()
+    await investigate(worker, await claim(worker), FakeProvider())
+    report = report_of(telemetry, investigation_id)
+    entries = [(entry["at"], entry["text"].split()[0]) for entry in report["timeline"]]
+    assert entries == [
+        ("2026-12-29T09:55:00Z", "deployment"),
+        ("2026-12-29T10:08:00Z", "latency"),
+        ("2026-12-29T10:12:00Z", "ERROR"),
+    ]
+    texts = {item["evidence"]: item["text"] for item in report["observations"]}
+    assert all(texts[entry["evidence"]] == entry["text"] for entry in report["timeline"])
 
 
 async def test_names_evidence_that_was_cut_as_a_gap(worker, telemetry):

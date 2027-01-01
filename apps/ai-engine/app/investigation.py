@@ -5,13 +5,14 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app.agent import Budgets, Case, Outcome, run_agent
-from app.evidence import Evidence, Scope, describe_period
+from app.evidence import Evidence, Scope, describe_period, utc_text
 from app.job import Job, lock_job, lock_unfinished
 from app.llm import LlmFailed, LlmProvider, ModelAnswer, ModelHypothesis
 from app.rules import is_conclusive
 from app.tenant import tenant_transaction
 
-REPORT_SCHEMA_VERSION = 1
+REPORT_SCHEMA_VERSION = 2
+_MAX_TIMELINE = 20
 
 _NOT_COLLECTED = ["Traces are not collected", "SQL is not collected"]
 
@@ -88,6 +89,8 @@ def _build_report(
     case: Case, outcome: Outcome, summaries: dict[str, str], is_test: bool
 ) -> dict[str, object]:
     """Return what apps/api/src/incidents/report.ts reads."""
+    changes = [(label, item) for label, item in outcome.evidence.items() if item.changed]
+    changes.sort(key=lambda change: change[1].first_at)
     return {
         "testOutput": is_test,
         "model": outcome.model,
@@ -98,6 +101,10 @@ def _build_report(
         ],
         "nextSteps": outcome.answer.next_steps,
         "dataGaps": [*_NOT_COLLECTED, *outcome.data_gaps],
+        "timeline": [
+            {"at": utc_text(item.first_at), "evidence": label, "text": summaries[label]}
+            for label, item in changes[:_MAX_TIMELINE]
+        ],
     }
 
 
