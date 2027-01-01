@@ -1,7 +1,7 @@
 # OpsPilot MVP Tracker
 
-**Now:** The Phase 7 plan is written and waits for approval.
-**Progress:** 7 of 15 phases done
+**Now:** Phase 7 is done. Next is the plan for Phase 8 (simulator).
+**Progress:** 8 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
 
@@ -15,7 +15,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 4 | First investigation | Prove the full path with a fake AI model | One command sends telemetry, creates an incident, runs an investigation and prints a report with evidence links | 🟢 |
 | 5 | Login and roles | People sign in with the right permissions | Admin, engineer and viewer tests pass, including invites and safe password resets | 🟢 |
 | 6 | Services and incidents | Manage services, credentials and incidents by API | Full create-to-close incident flow passes, with an audit entry for each change | 🟢 |
-| 7 | Full ingestion | Handle deployments, limits, duplicates and old data | Tests pass for bad records, repeats, quotas and 14-day cleanup | ⬜ |
+| 7 | Full ingestion | Handle deployments, limits, duplicates and old data | Tests pass for bad records, repeats, quotas and 14-day cleanup | 🟢 |
 | 8 | Simulator | Realistic incidents on demand | All 7 scenarios load through the public API, and no answers leak into the telemetry | ⬜ |
 | 9 | Reliable jobs | Investigations survive failures | Tests pass for a killed worker, retries, cancellation and duplicate starts | ⬜ |
 | 10 | Investigation agent | A LangGraph agent with controlled tools, evidence rules and budgets | With the fake model, invented evidence is rejected, and scope and budget limits hold | ⬜ |
@@ -44,6 +44,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 2026-12-29 | 5 | 🟢 `pnpm smoke:login` on the running stack invites and signs in people with all three roles in two organizations, checks what each may do, resets a password and refuses the reset of a person who is in both (35 of 35 checks, about 25 seconds, nothing left behind). 1,420 tests, lint and types pass, and the older smoke tests and the demo still do. Each task and the whole branch were reviewed independently; the final review's two important findings, a demotion that could be undone and logins that could slow ingestion, are fixed. |
 | 2026-12-30 | 11 | 🟢 `pnpm demo` on the running stack prints a report written by `qwen3.5:4b` (5 of 5 runs pass, 6 to 14 seconds per model call), and all 5 name the exhausted connection pool as the first cause. A wrong Ollama address and a missing model each fail at once with their own sentence, and the fake model still passes. Tests with tracing and a proxy switched on show that telemetry goes only to Ollama, and they fail without the protection. The AI engine's log held none of the demo's messages. 1,461 tests, lint and types pass, and so do the older smoke tests. The whole branch was reviewed independently, with no critical or important finding. |
 | 2026-12-31 | 6 | 🟢 `pnpm smoke:incidents` on the running stack goes from a new service to a closed incident with an admin, an engineer and a viewer, and finds exactly one audit entry for each change (37 of 37 checks with the real model and with the fake one, nothing left behind). It fails when an audit entry, the double-click protection or the check for a closed incident is taken out. 1,969 tests, lint and types pass, and so do the older smoke tests and the demo. Each task and the whole branch were reviewed independently. The final review's important finding, that scrubbing cut comments off after an SQL statement, led to a gentler filter for text by people. |
+| 2027-01-01 | 7 | 🟢 Tests pass for bad records, repeats, quotas and the 14-day cleanup, and they fail when any of these is taken out on purpose. `pnpm smoke:ingest` on the running stack sends logs, metrics and a deployment, repeats a batch without storing it twice, uses up a credential's limit, and finds none of 22 planted secrets (22 of 22 checks, nothing left behind). 2,301 tests, lint and types pass, and so do the other smoke tests and the demo. The whole branch was reviewed independently. Its three important findings are fixed: cleanup could end an investigation, it could make batches fail while it waited, and the list of forbidden attribute names had gaps. |
 
 ## Phase 1 leftovers (minor)
 
@@ -65,8 +66,6 @@ None of these exposes another organization's data today.
 
 - Redaction cannot catch everything. The known gaps are listed in `docs/sending-telemetry.md`, and senders must filter at the source.
 - Redaction sometimes removes harmless text, for example "delete from cart failed" or "select plan.pdf from the list".
-- Phase 7: the partitioned tables need a new primary key that includes the timestamp, so both telemetry tables must be rebuilt.
-- Phase 7: large batches still use a lot of processor time, so quotas matter.
 - Before outside customers: the API reads up to 1 MB before it checks the credential, so requests without one need their own limit.
 - A slow or unreachable database answers 500. A 503 would tell senders more clearly to try again.
 - Add the newest token prefixes to the generated slow-input test. That test measures time and has not run on a CI machine yet.
@@ -120,6 +119,15 @@ The plan's own list of later work is in its last section. These came up while bu
 - A report returns every review of its hypotheses, without a limit.
 - Two races around password resets, in which a member is removed at the same moment, have no test. The code handles both.
 - Several test folders repeat the same helpers.
+
+## Phase 7 leftovers
+
+The plan's own list of later work is in its last section. These came up while building.
+
+- Removing a test organization with the scripts can collide with the cleanup of old days, because `scripts/stack.mjs` locks the tables in the reverse order. The script then fails and leaves the organization behind.
+- `pnpm smoke:ingest` fails at its check of the limit when `INGESTION_RECORDS_PER_MINUTE` is above about 13,000.
+- After a computer slept for over a week with the stack running, batches can be refused for up to an hour, until the next hourly update creates the missing days.
+- Two tests of the password hashing limit timed out once while the computer was busy.
 
 ## Phase 11 leftovers
 
