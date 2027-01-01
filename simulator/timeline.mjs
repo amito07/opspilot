@@ -11,7 +11,7 @@ export function tellByMinute(start, write) {
   for (let minute = -PERIOD_MINUTES; minute < PERIOD_MINUTES; minute++) {
     const at = (second) => new Date(start + minute * MINUTE_MS + second * 1000).toISOString()
     const measure = (type) => (name, unit, value, attributes) =>
-      told.metrics.push({ timestamp: at(0), name, type, unit, value, ...(attributes && { attributes }) })
+      told.metrics.push({ timestamp: at(0), name, type, unit, value: Number(value.toFixed(3)), ...(attributes && { attributes }) })
     write(minute, {
       log: (second, severity, message, attributes) =>
         told.logs.push({ timestamp: at(second), severity, message, ...(attributes && { attributes }) }),

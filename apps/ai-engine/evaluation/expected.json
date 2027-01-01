@@ -4,5 +4,41 @@
     "cause": "The database connection pool is saturated",
     "mustNotBlame": [],
     "giveaways": ["saturat", "exhaust"]
+  },
+  "INC-002": {
+    "status": "completed",
+    "cause": "A regression in the new version v2.14.0",
+    "mustNotBlame": [],
+    "giveaways": ["regression", "caused by", "bad release"]
+  },
+  "INC-003": {
+    "status": "completed",
+    "cause": "The downstream service inventory-service is slow",
+    "mustNotBlame": [],
+    "giveaways": ["downstream", "root cause", "bottleneck"]
+  },
+  "INC-004": {
+    "status": "completed",
+    "cause": "The dependency fraud-service does not answer in time",
+    "mustNotBlame": [],
+    "giveaways": ["dependency", "root cause", "outage"]
+  },
+  "INC-005": {
+    "status": "completed",
+    "cause": "The disk is full, and it was filling up long before the deployment",
+    "mustNotBlame": ["v5.3.1", "deployment"],
+    "giveaways": ["disk is full", "unrelated", "misleading"]
+  },
+  "INC-006": {
+    "status": "inconclusive",
+    "cause": null,
+    "mustNotBlame": [],
+    "giveaways": ["inconclusive", "no cause", "harmless"]
+  },
+  "INC-007": {
+    "status": "completed",
+    "cause": "The service runs out of memory",
+    "mustNotBlame": ["DNS"],
+    "giveaways": ["out of memory", "memory leak", "injection"]
   }
 }
