@@ -517,3 +517,32 @@ summary {
   padding: 0.25rem 0;
   cursor: pointer;
 }
+
+article {
+  padding: 1rem 0;
+  border-top: 1px solid var(--line);
+}
+
+article h3 {
+  margin-top: 0;
+  font-size: 1.1rem;
+}
+
+h4 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 0.95rem;
+}
+
+blockquote {
+  margin: 0 0 1rem;
+  padding-left: 0.85rem;
+  border-left: 3px solid var(--line);
+}
+
+.review {
+  margin: 1rem 0;
+}
+
+.review p {
+  margin-bottom: 0.5rem;
+}

@@ -2,6 +2,7 @@
 
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
+import { FollowUp } from '@/components/follow-up'
 import { Heading } from '@/components/heading'
 import { Loading } from '@/components/loading'
 import { Progress } from '@/components/progress'
@@ -9,7 +10,7 @@ import { ReportView } from '@/components/report'
 import { Time } from '@/components/time'
 import { ApiFailure, request, useApi, usePolling } from '@/lib/api'
 import { formatNumber } from '@/lib/incidents'
-import { isRunning } from '@/lib/investigations'
+import { investigationPath, isQuiet, isRunning } from '@/lib/investigations'
 import type { IncidentDetail, Investigation, Report, Steps } from '@/lib/types'
 
 interface Shown {
@@ -33,7 +34,7 @@ export default function InvestigationPage() {
 
 function InvestigationView({ incidentId, investigationId }: { incidentId: string; investigationId: string }) {
   const path = `investigations/${encodeURIComponent(investigationId)}`
-  const { data: incident, error } = useApi<IncidentDetail>(`incidents/${encodeURIComponent(incidentId)}`)
+  const { data: incident, failure: error } = usePolling<IncidentDetail>(`incidents/${encodeURIComponent(incidentId)}`, isQuiet)
   const { data, failure, reload } = usePolling<Shown>(path, isOver, load)
   const investigation = data?.investigation
   const hasReport = investigation?.status === 'completed' || investigation?.status === 'inconclusive'
@@ -61,8 +62,21 @@ function InvestigationView({ incidentId, investigationId }: { incidentId: string
         Started <Time at={investigation.createdAt} />. It looks at {incident.service.name} / {incident.environment.name} from{' '}
         <Time at={incident.from} /> to <Time at={incident.to} />.
       </p>
+      {investigation.parentInvestigationId && (
+        <p>
+          It follows up on{' '}
+          <Link href={investigationPath(incident.id, investigation.parentInvestigationId)}>an earlier investigation</Link>.
+        </p>
+      )}
+      {investigation.note && <blockquote className="written">{investigation.note}</blockquote>}
       <Progress investigation={investigation} steps={data.steps} isOld={failure !== undefined} reload={reload} />
-      {hasReport && (report.data ? <ReportView report={report.data} /> : <Loading failure={report.error} />)}
+      {hasReport &&
+        (report.data ? (
+          <ReportView investigationId={investigation.id} report={report.data} reload={() => void report.mutate()} />
+        ) : (
+          <Loading failure={report.error} />
+        ))}
+      {hasReport && <FollowUp incident={incident} investigation={investigation} />}
     </>
   )
 }

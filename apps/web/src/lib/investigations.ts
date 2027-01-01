@@ -1,4 +1,4 @@
-import type { Steps } from './types'
+import type { IncidentDetail, Steps } from './types'
 
 const STATUSES: Record<string, string> = {
   queued: 'Waiting',
@@ -15,6 +15,11 @@ export function investigationStatus(status: string): string {
 
 export function isRunning(status: string): boolean {
   return status === 'queued' || status === 'running'
+}
+
+/** Whether no investigation of the incident is waiting or running. */
+export function isQuiet({ investigations }: IncidentDetail): boolean {
+  return !investigations.some(({ status }) => isRunning(status))
 }
 
 export function investigationPath(incidentId: string, investigationId: string): string {

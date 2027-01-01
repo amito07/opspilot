@@ -23,7 +23,7 @@ import {
   STATUSES,
   wasScrubbed,
 } from '@/lib/incidents'
-import { investigationPath, investigationStatus, isRunning } from '@/lib/investigations'
+import { investigationPath, investigationStatus, isQuiet } from '@/lib/investigations'
 import { useSession } from '@/lib/session'
 import type { Comment, Incident, IncidentDetail, Severity, Status, Timeline } from '@/lib/types'
 import { useSubmit } from '@/lib/use-submit'
@@ -185,11 +185,6 @@ export default function IncidentPage() {
       )}
     </>
   )
-}
-
-/** Whether no investigation is waiting or running. */
-function isQuiet({ investigations }: IncidentDetail): boolean {
-  return !investigations.some(({ status }) => isRunning(status))
 }
 
 type Change = (body: object) => Promise<Incident | null>

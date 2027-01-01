@@ -6,24 +6,13 @@ import IncidentPage from '@/app/(signed-in)/incidents/[id]/page'
 import { describeFailure } from '@/lib/investigations'
 import type { IncidentDetail, Investigation, Role, Steps } from '@/lib/types'
 import { broken, fakeApi, type Handler, json, me, refuse } from './fake-api'
-import { detail, INCIDENT_ID, investigation, INVESTIGATION_ID, step } from './incident-data'
+import { detail, INCIDENT_ID, investigation, INVESTIGATION_ID, report, step } from './incident-data'
 import { renderPage } from './page'
 import { router } from './router'
 
 const INCIDENT = `/v1/incidents/${INCIDENT_ID}`
 const PATH = `/v1/investigations/${INVESTIGATION_ID}`
-const REPORT = {
-  testOutput: false,
-  model: 'qwen3.5:4b',
-  summary: 'The pool was empty',
-  window: { from: '2027-01-01T10:00:00Z', to: '2027-01-01T10:30:00Z' },
-  observations: [],
-  hypotheses: [],
-  evidence: [],
-  nextSteps: [],
-  dataGaps: [],
-  timeline: [],
-}
+const REPORT = report({ summary: 'The pool was empty' })
 
 /** The investigation's page. What it shows can be changed through the returned object. */
 function open(changes: Partial<Investigation> = {}, steps: Steps['steps'] = [], role: Role = 'engineer', routes: Record<string, Handler> = {}) {

@@ -1,3 +1,4 @@
+import { useCallback } from 'react'
 import useSWR from 'swr'
 import useSWRInfinite from 'swr/infinite'
 
@@ -105,14 +106,18 @@ export function useApi<T>(path: string | null) {
 
 const POLL_MS = 2000
 
-/** Loads something again every two seconds until it is over, but not in a hidden tab. */
+/**
+ * Loads something again every two seconds until it is over, but not in a hidden tab. `isOver` must stay the same
+ * function, because each new one starts the two seconds again.
+ */
 export function usePolling<T>(
   path: string | null,
   isOver: (data: T) => boolean,
   load: (path: string) => Promise<T> = (key) => request<T>('GET', key),
 ) {
+  const pause = useCallback((latest?: T) => (latest !== undefined && isOver(latest) ? 0 : POLL_MS), [isOver])
   const { data, error, mutate } = useSWR<T, ApiFailure>(path, load, {
-    refreshInterval: (latest) => (latest !== undefined && isOver(latest) ? 0 : POLL_MS),
+    refreshInterval: pause,
     dedupingInterval: POLL_MS / 2,
     focusThrottleInterval: POLL_MS / 2,
     // After a failure, SWR rests until a retry succeeds.

@@ -1,4 +1,5 @@
 import { act, render, screen } from '@testing-library/react'
+import { useEffect, useState } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { SessionProvider } from '@/lib/session'
 import { usePolling } from '@/lib/api'
@@ -90,4 +91,26 @@ test('ends with the session', async () => {
   const before = api.asked()
   await pass(10_000)
   expect(api.asked()).toBe(before)
+})
+
+test('another part of the page that changes does not delay it', async () => {
+  const api = fakeApi({ 'GET /v1/auth/me': () => json(me()), 'GET /v1/thing': () => json({ n: 1 }) })
+  const isOver = () => false
+  function Busy() {
+    const [ticks, setTicks] = useState(0)
+    useEffect(() => {
+      const timer = setInterval(() => setTicks((earlier) => earlier + 1), 1500)
+      return () => clearInterval(timer)
+    }, [])
+    usePolling('thing', isOver)
+    return <p>{ticks}</p>
+  }
+  render(
+    <SessionProvider>
+      <Busy />
+    </SessionProvider>,
+  )
+  // In small steps, because the page is drawn again only after each.
+  for (let ms = 0; ms < 10_100; ms += 100) await pass(100)
+  expect(api.sent('GET', '/v1/thing').length).toBeGreaterThanOrEqual(5)
 })
