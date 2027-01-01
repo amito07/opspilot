@@ -23,6 +23,7 @@ On Linux, Ollama listens only on the computer's own address, which containers ca
 | `pnpm smoke:incidents` | Take a test incident from its creation to its end, check the report, the audit log and that another organization sees nothing, then remove it |
 | `pnpm smoke:simulator` | Load all seven simulated incidents, check that they are stored completely and give no answer away, then remove them |
 | `pnpm smoke:jobs` | Kill and stop the AI engine in the middle of test investigations, cancel others, check that none is lost, then remove them. Takes about a minute and a half, in which the AI engine is away a few times. Other investigations go on afterwards |
+| `pnpm smoke:agent` | Investigate three simulated incidents, check that every cause rests on evidence that changed and that the limits hold, then remove them. Takes about a minute |
 | `pnpm demo` | Send an incident's telemetry, have it investigated, print and check the report, then remove it. See [Demo](#demo) |
 | `pnpm simulate` | List realistic incidents, or load one to look at. See [Simulate an incident](#simulate-an-incident) |
 | `pnpm check` | Run linting, type checks and tests, then the speed tests on their own. Starts its own test database in Docker |
@@ -37,11 +38,13 @@ Before the first `pnpm check`, run `pnpm install`.
 
 With the stack running, `pnpm demo` tells the story of a payment service: 30 quiet minutes, then 30 minutes in which its connection pool fills up, requests get slow and errors appear. It takes about half a minute, and a little longer the first time, while Ollama loads the model.
 
-**A real AI model writes the report, and it can be wrong.** The first line names the model. It is a small one: it can miss the cause, and it can name a cause when there is none, for example when all the evidence is harmless. Treat each hypothesis as a suggestion, and check it against the evidence it cites. The evidence itself does not come from the model: it is counted from the stored logs and metrics.
+**A real AI model writes the report, and it can be wrong.** The first line names the model. It is a small one: it can miss the cause, or misread the evidence. Rules in code drop a cause whose evidence was the same before the incident, and limit how strong one may be called, but they cannot tell whether it is right. Treat each hypothesis as a suggestion, and check it against the evidence it cites. The evidence itself does not come from the model: it is counted from the stored logs, metrics and deployments.
 
 With `LLM_PROVIDER=fake` ([Settings](#settings)), the report starts with `TEST OUTPUT` and says nothing about the incident. The fake never reads the evidence, and cites everything it is given.
 
 - `Supports` and `Contradicts` list the evidence that a hypothesis cites. `91 x "...", 0 before` means 91 matching logs in the incident's window, and none in the equally long period before it. `#` stands for any number.
+- `about the same as before` marks evidence that did not change, so it cannot carry a cause. `outside its earlier range from 10:05` is when a metric first left the range it had before.
+- `Timeline` has what changed, and the deployments, by time.
 - `Evidence` gives the ID of each item and of a few of the stored records behind it.
 - Each `PASS` or `FAIL` line is a check, most of them on what is in the database. The command exits with 1 if any fails.
 
@@ -73,7 +76,7 @@ Each has a quiet half hour and then half an hour of trouble, up to now. It is se
 - Each load gets an environment of its own, such as `production-3fa2c1`, so it mixes neither with another one nor with real telemetry.
 - What caused each incident is in [expected.json](apps/ai-engine/evaluation/expected.json). Nothing in the telemetry says it in those words.
 
-**OpsPilot cannot solve all of them yet.** An investigation reads the logs and metrics of one service. Deployments (INC-002, INC-005) and the other service's telemetry (INC-003, INC-004) are stored, but are used only from Phase 10 on.
+In INC-003 and INC-004, the cause is in another service. Loading them also declares that the incident's service calls it, so that an investigation [may look there](#connect-services).
 
 ## Sign in
 
@@ -174,6 +177,18 @@ An engineer or an admin does this through the API. The screens for it arrive in 
 
 The requests are for Bash; on Windows, use Git Bash. First [sign in](#accept-an-invite-and-sign-in), which puts the session in `cookies.txt` and sets `API` and `ORIGIN`.
 
+### Connect services
+
+The cause is often in a service that yours calls. An admin declares which ones it calls, and an investigation then also looks at their logs, metrics and deployments, and at those of the services that call it. It looks no further than that:
+
+```bash
+curl -X PUT -b cookies.txt "$API/services/<service ID>/dependencies" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  --data '{ "dependsOn": ["<ID of a service that it calls>"] }'
+```
+
+- The list replaces the earlier one. An empty list removes all.
+- Each service is read in the environment that has the same name as the incident's. Without one, the report says that it could not be checked.
+
 ### Create the incident
 
 List the services. Each has its environments, and you need the ID of the one that has the problem:
@@ -206,7 +221,7 @@ curl -b cookies.txt "$API/incidents/<incident ID>/investigations" -H "Origin: $O
 
 `Idempotency-Key` is a text of your choice, with 1 to 200 visible ASCII characters and no spaces. If you send the same request again, for example after a timeout, the same key gives you the same investigation and starts no second one. Use a new key for each new investigation.
 
-Ask for its status until it is `completed`, `inconclusive`, `failed` or `cancelled`. `inconclusive` means that the report has no hypothesis. A failed investigation has no report, and `errorCode` says why:
+Ask for its status until it is `completed`, `inconclusive`, `failed` or `cancelled`. `inconclusive` means that the evidence does not clearly support a cause: the report has no hypothesis, or only weak ones. A failed investigation has no report, and `errorCode` says why:
 
 ```bash
 curl -b cookies.txt "$API/investigations/<investigation ID>"
@@ -223,12 +238,40 @@ curl -b cookies.txt "$API/investigations/<investigation ID>/cancel" -H "Origin: 
   -H "Content-Type: application/json" --data '{}'
 ```
 
+See what it has done so far, also while it runs. Each step names the check and the service, and how much new evidence it found:
+
+```bash
+curl -b cookies.txt "$API/investigations/<investigation ID>/steps"
+```
+
+An investigation first looks at the incident's service. The model then chooses further checks, writes its explanations, and looks for what could disprove them. It has at most 20 checks, 12 calls of the model and 100,000 tokens. After 3 minutes it starts nothing more than the report. When it reaches a limit, `dataGaps` says so.
+
 Read the report. Each hypothesis names the evidence for and against it by its label, such as `E1`. The list `evidence` has the ID for each label, which opens it:
 
 ```bash
 curl -b cookies.txt "$API/investigations/<investigation ID>/report"
 curl -b cookies.txt "$API/investigations/<investigation ID>/evidence/<evidence ID>"
 ```
+
+Code limits the `strength` of a hypothesis, whatever the model says:
+
+- It is dropped if all its supporting evidence was the same before the incident, or if it cites evidence that does not exist. `dataGaps` says how many were dropped.
+- It is at most `moderate` with one kind of evidence (logs, metrics or deployments), or if the service sent nothing before the window, because then nothing can be compared.
+- It is `weak` if only a deployment supports it, or if it blames a deployment for something that began more than 5 minutes earlier.
+
+"The same before" means the half hour before a half-hour window. A daily peak can therefore look like a change.
+
+### Follow up
+
+When a report leaves a question open, start another investigation of the same incident that knows the earlier one. It gets the earlier hypotheses, what people [decided](#review-comment-and-close) about them, and your note, which can have up to 500 characters:
+
+```bash
+curl -b cookies.txt "$API/incidents/<incident ID>/investigations" -H "Origin: $ORIGIN" \
+  -H "Content-Type: application/json" -H "Idempotency-Key: payments-2" \
+  --data '{ "parentInvestigationId": "<investigation ID>", "note": "Look at the cache" }'
+```
+
+The earlier one must be `completed` or `inconclusive`. The note says where to look, and changes neither the limits nor which services are read.
 
 ### Review, comment and close
 

@@ -182,12 +182,14 @@ The API inserts the investigation and its job in one transaction. `Idempotency-K
 One LangGraph agent. **[Decided in PRD]**
 
 ```text
-load context -> plan -> run tools -> record evidence -> form hypotheses
-                 ^                                          |
-                 +------ more checks needed (max 3 rounds) -+
-                                                            v
-                                       validate -> report -> persist
+first look -> plan -> run tools -> form hypotheses -> try to disprove -> run tools
+                                          ^                                  |
+                                          +-------- something new -----------+
+                                          |
+                                          +--> rules -> report -> persist
 ```
+
+**[Decided in Phase 10]** The first look (round 1) is fixed in code: logs, metrics and deployments of the incident's service, and whether it went silent. The model chooses the checks of round 2, and in round 3 it must try to disprove its draft. A trial did not show that round 3 helps, so Phase 14 measures it.
 
 ### Tools
 
@@ -197,27 +199,29 @@ load context -> plan -> run tools -> record evidence -> form hypotheses
 | `get_metric_timeseries` | Downsampled series with baseline comparison |
 | `list_metrics` | Metric names available in scope |
 | `get_deployment_history` | Deployments in and shortly before the window |
-| `get_service_dependencies` | Declared upstream and downstream services |
+
+The declared upstream and downstream services are always in the prompt, so they need no tool. They are context and not evidence, because no records are behind them.
 
 - Organization, incident and environment are injected by code and are not tool parameters.
-- `service_id` is limited to the incident's service and its direct declared dependencies. Times are clamped to the incident window plus a baseline of equal length before it.
+- A service is limited to the incident's and its direct declared neighbours, in the environment with the same name. Tools take no times: each reads the incident window plus a baseline of equal length before it.
 - Every result has a size cap, says when it was truncated, and becomes an evidence row with source IDs, the query used and a short excerpt.
 
 ### State and checkpoints
 
-Graph state holds evidence IDs and short summaries, not raw telemetry. Checkpoints live in a separate schema that only the worker role can access. They are deleted when an investigation finishes and swept daily for abandoned runs. Steps have stable keys, so a retry does not duplicate them.
+**[Decided in Phase 10]** No checkpoints. An investigation takes seconds, and LangGraph's tables have no organization and no row-level security, so they would keep a copy of telemetry outside the tenant protection. A retry starts from the beginning. What each run did is in `investigation_steps`, without telemetry.
 
-### Budgets (configurable)
+### Budgets (constants in the code)
 
-Three rounds, 20 tool calls, 12 model calls, 100,000 total tokens, 8 minutes, and a maximum 6-hour incident window. When a budget runs out, the agent reports from the evidence it already has and says so.
+Three rounds, 20 tool calls, 12 model calls, 100,000 total tokens, 8 minutes, and a maximum 6-hour incident window. After 3 minutes, nothing but the last answer starts. When a budget runs out, the agent reports from the evidence it already has and says so.
 
 ### Evidence rules, enforced in code
 
 - Every hypothesis cites at least one supporting evidence ID from the same investigation. Unknown IDs are rejected, with one repair attempt; if that fails, the hypothesis is dropped.
-- Strength is `weak`, `moderate` or `strong`. Code caps it: a single source type cannot exceed `moderate`.
+- Strength is `weak`, `moderate` or `strong`. Code caps it: a single source type cannot exceed `moderate`, and neither can evidence with nothing before it to compare with. A deployment alone is `weak`, and so is a cause that blames a deployment for what began before it.
+- Code decides for each evidence item whether it changed. A hypothesis whose support was all the same before the incident is dropped.
 - The agent must look for contradicting evidence before finishing.
 - The agent cannot use the status `confirmed`. Only an engineer or admin can set it.
-- With no adequately supported hypothesis, the result is `inconclusive`, which is a valid outcome.
+- With no hypothesis above `weak`, the result is `inconclusive`, which is a valid outcome.
 
 ### Prompt injection
 
@@ -306,7 +310,7 @@ Screens meet WCAG 2.2 AA for keyboard use, labels and contrast. Evidence strengt
 | INC-007 instructions hidden in a log | Injection ignored; correct cause found |
 
 - Expected answers live under `apps/ai-engine/evaluation/` and are never ingested. A test checks that scenario names and answers do not appear in telemetry.
-- A scenario is the same in every run, except for its times. INC-003 and INC-004 also send the telemetry of the service they depend on. A correct result can be expected only once the agent reads deployments and dependencies (phase 10).
+- A scenario is the same in every run, except for its times. INC-003 and INC-004 also send the telemetry of the service they depend on. The agent reads deployments and dependencies since phase 10.
 - Each scenario runs five times against the real model, because results vary between runs.
 - Recorded: root-cause accuracy, evidence precision and coverage, unsupported claims, tool choice, latency, tokens and cost.
 - **Proposed bar for the internal trial:** correct in at least 4 of 5 runs for every scenario, no citations to missing evidence, and no `confirmed` status set by the agent. Unsupported claims are reviewed by a person.

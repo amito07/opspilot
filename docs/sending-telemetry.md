@@ -178,7 +178,7 @@ JSON
 | `description` | No | Up to 1,000 characters. Scrubbed like a log message |
 | `eventId` | No | As for logs |
 
-Deployments have no attributes. They are only stored for now: reports will use them from Phase 10 on.
+Deployments have no attributes. An investigation reads those in the incident's window and up to an hour before it.
 
 ## The answer
 
