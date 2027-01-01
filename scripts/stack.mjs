@@ -276,6 +276,7 @@ let webOrigin
 /** Asks the running API which website it accepts changes from. Run this before the first `call`. */
 export async function readWebOrigin() {
   webOrigin = (await compose(['exec', '-T', 'api', 'printenv', 'WEB_ORIGIN'])).stdout.trim()
+  return webOrigin
 }
 
 /** Sends a request as this person, and keeps the session cookie that comes back, as a browser would. */

@@ -85,7 +85,7 @@ function Members() {
                 <span className="tag plain">{ROLES[member.role].text}</span>
                 <button
                   type="button"
-                  aria-label={`Change the role of ${member.name}`}
+                  aria-label={`Change role of ${member.name}`}
                   onClick={() => setOpen({ kind: 'role', member })}
                 >
                   Change role

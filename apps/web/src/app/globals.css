@@ -304,6 +304,19 @@ legend {
   gap: 0.5rem;
 }
 
+.control button {
+  flex: none;
+  white-space: nowrap;
+}
+
+form + .list {
+  margin-top: 1.5rem;
+}
+
+.list > li > p {
+  margin-bottom: 0.25rem;
+}
+
 fieldset {
   margin: 0 0 1rem;
   padding: 0;

@@ -100,7 +100,7 @@ test('cancels an invite after asking', async () => {
 
 test('keeps the last admin, and shows the role that stayed', async () => {
   open({ 'PATCH /v1/members/m1': () => refuse(409, 'last_admin', 'An organization needs at least one admin') })
-  await press('Change the role of Ada')
+  await press('Change role of Ada')
   await userEvent.selectOptions(dialog().getByLabelText('Role'), 'viewer')
   await pressIn('Change role')
   await dialog().findByText('An organization needs at least one admin')
@@ -116,7 +116,7 @@ test('whoever gives up their own role no longer sees the page', async () => {
       return json({ ...ADA, role: 'viewer' })
     },
   })
-  await press('Change the role of Ada')
+  await press('Change role of Ada')
   await userEvent.selectOptions(dialog().getByLabelText('Role'), 'viewer')
   await pressIn('Change role')
   await screen.findByText('Only admins can see this.')
