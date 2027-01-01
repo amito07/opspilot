@@ -64,7 +64,7 @@ def _has_late_deployment(supports: list[Evidence]) -> bool:
         for item in supports
         if item.source != "deployments" and item.changed and item.is_start
     ]
-    return bool(deployments and began) and min(began) < max(deployments) - _DEPLOYMENT_TAKES
+    return bool(deployments and began) and min(began) < min(deployments) - _DEPLOYMENT_TAKES
 
 
 def _strength_limit(supports: Iterable[Evidence]) -> Strength | None:

@@ -93,6 +93,7 @@ with records as (
       else avg(value) filter (where not in_window) end as amount_before,
     max(value) filter (where in_window) as maximum,
     max(value) filter (where not in_window) as maximum_before,
+    min(value) filter (where in_window) as minimum,
     min(value) filter (where not in_window) as minimum_before,
     min(timestamp) filter (where in_window) as window_first_at,
     (array_agg(id order by timestamp, id) filter (where in_window))[1:5] as source_ids
@@ -112,7 +113,10 @@ with records as (
       when amount = amount_before then 0
       when amount_before is null or amount_before = 0 then 'Infinity'
       else abs(amount - amount_before) / abs(amount_before)
-    end as size
+    end as size,
+    -- Only the maximum can have changed if the average did not.
+    case when amount > amount_before
+      or abs(amount - amount_before) < 0.2 * abs(amount_before) then 1 else -1 end as direction
   from metrics
 ), chosen as (
   select *, count(*) over () as group_count
@@ -121,10 +125,25 @@ with records as (
   limit %(limit)s
 )
 select *, (
-  select min(r.timestamp) from records r
-  where r.in_window and r.name = j.name and r.type = j.type
-    and r.unit is not distinct from j.unit and r.server is not distinct from j.server
-    and (r.value > j.maximum_before or r.value < j.minimum_before)
+  -- When it left its earlier range for good: two values in a row, in the direction of the change,
+  -- and by a tenth of the way to the most extreme one. A single value can be noise, so it counts
+  -- only if it is that extreme one.
+  select coalesce(
+    min(timestamp) filter (where distance > 0.1 * farthest and next_distance > 0.1 * farthest),
+    min(timestamp) filter (where distance = farthest)
+  )
+  from (
+    select timestamp, distance, max(distance) over () as farthest,
+      lead(distance) over (order by timestamp, id) as next_distance
+    from (
+      select r.timestamp, r.id, case j.direction when 1 then r.value - j.maximum_before
+        else j.minimum_before - r.value end as distance
+      from records r
+      where r.in_window and r.name = j.name and r.type = j.type
+        and r.unit is not distinct from j.unit and r.server is not distinct from j.server
+    ) distances
+  ) steps
+  where farthest > 0
 ) as outside_from
 from chosen j
 order by coalesce(changed, true) desc, size desc, name, type, unit, server
@@ -312,6 +331,7 @@ async def get_metric_timeseries(
         values = ", ".join(amounts.get(number, "-") for number in range(_SERIES_STEPS))
         evidence = _metric_evidence(row, scope)
         unit = f" in {row['unit']}" if row["unit"] else ""
+        same = ", about the same as before" if row["changed"] is False else ""
         measure = "totals" if row["type"] == "delta" else "averages"
         items.append(
             Evidence(
@@ -319,7 +339,7 @@ async def get_metric_timeseries(
                 service=scope.service,
                 summary=f"{_metric_name(row)} ({row['type']}): {measure}{unit} every "
                 f"{_duration(step)} from {_clock(baseline_start)}: {values}. "
-                f"The window starts at {_clock(start)}",
+                f"The window starts at {_clock(start)}{same}",
                 excerpt=None,
                 query={**evidence.query, "stepSeconds": step.total_seconds()},
                 record_count=evidence.record_count,

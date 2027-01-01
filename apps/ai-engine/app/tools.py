@@ -228,7 +228,10 @@ async def open_toolbox(connection: AsyncConnection[Any], scope: Scope) -> Toolbo
 
 
 def _is_search_text(value: object) -> TypeIs[str]:
-    if not isinstance(value, str) or not value.strip() or "\0" in value:
+    if not isinstance(value, str) or "\0" in value:
+        return False
+    # A number stands for any number, so alone it would find everything.
+    if not value[:MAX_SEARCH_TEXT].strip(" \t\r\n0123456789"):
         return False
     try:
         value[:MAX_SEARCH_TEXT].encode()

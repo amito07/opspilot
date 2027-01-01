@@ -77,6 +77,7 @@ def at(source: str, minute: float, *, is_start: bool = True, changed: bool = Tru
         ([at("logs", 0, is_start=False), at("metrics", 12)], False),  # it was there before too
         ([at("logs", 0, changed=False), at("metrics", 12)], False),
         ([at("deployments", 0), at("metrics", 12)], False),
+        ([at("deployments", 0), at("metrics", 2)], False),  # started at 0, ended at 12
     ],
 )
 def test_a_deployment_cannot_cause_what_began_before_it(others, is_too_late):

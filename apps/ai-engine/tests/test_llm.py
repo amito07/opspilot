@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -137,6 +138,18 @@ def test_the_data_never_gets_too_long(text):
     assert [number for number in kept if number % 3] == changed[: len([n for n in kept if n % 3])]
     if any(number % 3 == 0 for number in kept):
         assert [number for number in kept if number % 3] == changed
+
+
+def test_what_was_found_last_is_not_the_first_to_go():
+    def found(service: str) -> Evidence:
+        return replace(evidence(summary="ক" * 200), service=service)
+
+    items = {f"E{number}": found("shop") for number in range(1, 21)}
+    items |= {f"E{number}": found("stock") for number in range(21, 25)}
+    _, labels = build_data(ABOUT, items)
+    assert len(labels) < 24
+    assert labels[-4:] == ["E21", "E22", "E23", "E24"]
+    assert labels[0] == "E1"
 
 
 def test_one_item_stays_even_if_the_rest_is_too_long():

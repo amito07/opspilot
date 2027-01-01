@@ -47,6 +47,8 @@ _NO_EVIDENCE = ModelAnswer(
         "Check that the service sends telemetry",
     ],
 )
+_NOT_READ = "Not everything could be read in time, and the rest is empty."
+_NONE_KEPT = "No explanation could be kept. The data gaps say why."
 _NOTHING_CHANGED = "Nothing that changed during the incident explains it."
 _NO_BASELINE = "The service sent no logs or metrics in the period before the window"
 
@@ -134,6 +136,9 @@ class _Agent:
     model_calls: int = 0
     tokens: int = 0
     left_out: int = 0
+    findings: int = 0
+    labels: int = 0
+    was_too_slow: bool = False
     steps: int = 0
     run_id: str = field(default_factory=lambda: str(uuid4()))
     unsaved: list[_ModelCall] = field(default_factory=list)
@@ -160,7 +165,7 @@ class _Agent:
         return {"round": state["round"] + 1, "checks": checks, "found_new": False}
 
     async def run_checks(self, state: _State) -> _State:
-        before = len(self.evidence)
+        before = self.findings
         for check in state["checks"][:_MAX_CALLS_AT_ONCE]:
             if _key(check) in self.done:
                 continue
@@ -171,7 +176,7 @@ class _Agent:
                 self._note_time()
                 break
             await self._run_tool(check, "tool")
-        return {**state, "checks": [], "found_new": len(self.evidence) > before}
+        return {**state, "checks": [], "found_new": self.findings > before}
 
     async def form_hypotheses(self, state: _State) -> _State:
         is_optional = self.draft is not None
@@ -318,15 +323,13 @@ class _Agent:
         self.tool_calls += 1
         known = {item.key for item in self.evidence.values()}
         new = [item for item in result.found.items if item.key not in known]
-        room = MAX_EVIDENCE - len(self.evidence)
-        if len(new) > room:
-            self._note(f"Only the first {MAX_EVIDENCE} findings are included")
-        for item in new[:room]:
-            self.evidence[f"E{len(self.evidence) + 1}"] = item
+        added = sum(self._take(item) for item in new)
+        self.findings += added
         # Only names that this investigation may read, and never what the model wrote instead.
         is_known = result.problem in (None, "too_slow")
         service = str(call.arguments["service"]) if is_known else None
         if result.problem == "too_slow":
+            self.was_too_slow = True
             self._note(f"{_TOOL_SUBJECTS[call.name]} of {service} took too long to read")
         elif is_known and "contains" not in call.arguments:
             self._note_cut(call.name, str(service), result.found)
@@ -335,9 +338,32 @@ class _Agent:
             "failed" if result.problem else "succeeded",
             tool=None if result.problem == "unknown_tool" else call.name,
             service=service,
-            evidence_count=min(len(new), room),
+            evidence_count=added,
             started=started,
         )
+
+    def _take(self, item: Evidence) -> bool:
+        """Add a finding. Without room, one that changed replaces one that did not."""
+        if len(self.evidence) >= MAX_EVIDENCE:
+            self._note(
+                f"Only {MAX_EVIDENCE} findings are included, those that changed before the others"
+            )
+            cited = {
+                label
+                for hypothesis in (self.draft[0].hypotheses if self.draft else [])
+                for label in hypothesis.supports + hypothesis.contradicts
+            }
+            replaceable = [
+                label
+                for label, known in self.evidence.items()
+                if known.changed is False and label not in cited
+            ]
+            if item.changed is False or not replaceable:
+                return False
+            del self.evidence[replaceable[-1]]
+        self.labels += 1  # never used twice, because the draft may cite the earlier one
+        self.evidence[f"E{self.labels}"] = item
+        return True
 
     def _about(self) -> dict[str, object]:
         scope = self.case.scope
@@ -450,7 +476,10 @@ class _Agent:
         gaps = [*self.toolbox.gaps, *self.gaps]
         if self.draft is None:
             await self._save("report", "succeeded")
-            return Outcome(_NO_EVIDENCE, {}, gaps, None)
+            nothing = _NO_EVIDENCE
+            if self.was_too_slow:
+                nothing = nothing.model_copy(update={"summary": _NOT_READ})
+            return Outcome(nothing, {}, gaps, None)
         answer, judged = self.draft
         if self.left_out:
             gaps.append(f"{self.left_out} findings did not fit into what the model reads")
@@ -461,8 +490,7 @@ class _Agent:
             )
         if judged.with_wrong_citations:
             gaps.append(
-                f"{_count(judged.with_wrong_citations)} left out, because the evidence it cited "
-                "does not exist"
+                f"{_count(judged.with_wrong_citations)} left out, because it cited evidence wrongly"
             )
         if judged.with_late_deployment:
             gaps.append(
@@ -472,7 +500,7 @@ class _Agent:
         changes: dict[str, object] = {"hypotheses": judged.hypotheses}
         if answer.hypotheses and not judged.hypotheses:
             # The summary would still tell what was just left out.
-            changes["summary"] = _NOTHING_CHANGED
+            changes["summary"] = _NONE_KEPT if judged.with_wrong_citations else _NOTHING_CHANGED
         await self._save("report", "succeeded")
         return Outcome(answer.model_copy(update=changes), self.evidence, gaps, self.provider.model)
 

@@ -179,7 +179,8 @@ def answer_schema(labels: list[str]) -> dict[str, object]:
 def build_data(about: dict[str, object], evidence: Mapping[str, Evidence]) -> tuple[str, list[str]]:
     """Return the data for the model, and the labels of the evidence that fits into it.
 
-    It leaves out every ID. If it gets too long, the examples go first, then what did not change.
+    It leaves out every ID. If it gets too long, the examples go first, then what did not
+    change, then something of the service and source with the most.
     """
     items = [(label, item, _example(item)) for label, item in evidence.items()]
     while True:
@@ -207,7 +208,13 @@ def build_data(about: dict[str, object], evidence: Mapping[str, Evidence]) -> tu
             items = [(label, item, None) for label, item, _ in items]
             continue
         unchanged = [index for index, (_, item, _) in enumerate(items) if item.changed is False]
-        del items[unchanged[-1] if unchanged else -1]
+        if unchanged:
+            del items[unchanged[-1]]
+            continue
+        # Not simply the last, because that is what the model has just asked for.
+        groups = [(item.service, item.source) for _, item, _ in items]
+        largest = max(groups, key=groups.count)
+        del items[len(groups) - 1 - groups[::-1].index(largest)]
 
 
 def _example(item: Evidence) -> str | None:

@@ -35,6 +35,7 @@ SECRET = "secret-telemetry"
 TITLE = "Checkout is slow"
 OUT_OF_TIME = "The investigation ran out of time for further checks"
 ALL_CHECKS_USED = "The investigation used all its checks before it was finished"
+THIRTY = "Only 30 findings are included, those that changed before the others"
 ALL_ASKED = "The investigation used up what it may ask the model"
 FIRST_LOOK = [
     ("first_look", "search_logs", "succeeded"),
@@ -214,8 +215,13 @@ async def test_repairs_invented_evidence_once_and_then_leaves_it_out(worker, tel
     assert "refused" in provider.calls[2][1]
     assert SECRET not in provider.calls[2][1]
     assert [item.statement for item in outcome.answer.hypotheses] == ["The pool is too small"]
-    gap = "1 explanation was left out, because the evidence it cited does not exist"
+    gap = "1 explanation was left out, because it cited evidence wrongly"
     assert gap in outcome.data_gaps
+
+    twice = answer_with(hypothesis(contradicts=["E1"]))
+    _, outcome = await run(worker, telemetry, ScriptedProvider(twice))
+    assert outcome.answer.hypotheses == []
+    assert outcome.answer.summary == "No explanation could be kept. The data gaps say why."
     purposes = telemetry.saved("llm_calls", "purpose", job.investigation_id)
     assert purposes == [("plan",), ("hypotheses",), ("repair",), ("challenge",)]
 
@@ -366,7 +372,39 @@ async def test_includes_at_most_thirty_findings(worker, telemetry):
     provider = ScriptedProvider(answer_with(hypothesis()), checks=checks)
     _, outcome = await run(worker, telemetry, provider)
     assert list(outcome.evidence) == [f"E{number}" for number in range(1, 31)]
-    assert "Only the first 30 findings are included" in outcome.data_gaps
+    assert THIRTY in outcome.data_gaps
+
+
+async def test_a_change_found_late_replaces_what_did_not_change(worker, telemetry):
+    telemetry.log("fine", BEFORE, severity="INFO")
+    service = telemetry.scope.service
+    for first in "abcd":
+        for second in "abcdefgh":
+            telemetry.log(f"{first * 4} {second}", severity="INFO")
+    telemetry.log("pool empty")
+    for _ in range(3):
+        telemetry.log("cache is cold", severity="INFO")
+    checks = [[search(service, letter * 4) for letter in "abcd"], [search(service, "cache")]]
+    # E30 is the last one without a change, but the draft cites it.
+    draft = answer_with(hypothesis(supports=["E1"], contradicts=["E30"]))
+    provider = ScriptedProvider(draft, answer_with(hypothesis(supports=["E31"])), checks=checks)
+    _, outcome = await run(worker, telemetry, provider)
+    assert provider.kinds == ["checks", "answer", "checks", "answer"]
+    assert len(outcome.evidence) == 30
+    assert (outcome.evidence["E31"].excerpt, "E29" in outcome.evidence) == ("cache is cold", False)
+    assert "E30" in outcome.evidence
+    assert [item.supports for item in outcome.answer.hypotheses] == [["E31"]]
+    assert THIRTY in outcome.data_gaps
+
+
+async def test_does_not_say_that_nothing_was_found_when_nothing_could_be_read(
+    worker, telemetry, monkeypatch
+):
+    telemetry.log("pool empty")
+    monkeypatch.setattr("app.evidence._LOGS", "select pg_sleep(5), %(severities)s::text[]")
+    await worker.execute("set statement_timeout = 200")
+    _, outcome = await run(worker, telemetry, FakeProvider())
+    assert outcome.answer.summary == "Not everything could be read in time, and the rest is empty."
 
 
 @pytest.mark.parametrize("hangs_in", ["checks", "second answer"])

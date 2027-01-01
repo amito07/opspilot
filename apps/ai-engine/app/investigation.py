@@ -12,7 +12,6 @@ from app.rules import is_conclusive
 from app.tenant import tenant_transaction
 
 REPORT_SCHEMA_VERSION = 2
-_MAX_TIMELINE = 20
 
 _NOT_COLLECTED = ["Traces are not collected", "SQL is not collected"]
 
@@ -116,7 +115,7 @@ def _build_report(
         "dataGaps": [*_NOT_COLLECTED, *outcome.data_gaps],
         "timeline": [
             {"at": utc_text(item.first_at), "evidence": label, "text": summaries[label]}
-            for label, item in changes[:_MAX_TIMELINE]
+            for label, item in changes
         ],
     }
 

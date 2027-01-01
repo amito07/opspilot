@@ -113,6 +113,7 @@ async def test_checks_at_most_twenty_neighbours(worker, telemetry):
         ("search_logs", {"contains": "a\0b"}, "invalid_arguments"),
         ("search_logs", {"contains": "\ud800"}, "invalid_arguments"),
         ("search_logs", {"contains": "  "}, "invalid_arguments"),
+        ("search_logs", {"contains": "503 12"}, "invalid_arguments"),  # any number, so anything
         ("list_metrics", {"name": "x"}, "invalid_arguments"),
         ("get_metric_timeseries", {}, "invalid_arguments"),
         ("get_metric_timeseries", {"name": "x' or 1=1"}, "invalid_arguments"),

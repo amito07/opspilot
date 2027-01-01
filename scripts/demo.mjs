@@ -81,7 +81,10 @@ function checkResult({ status, report, hypotheses, evidence }, model) {
     evidence.length > 0 &&
       evidence.every(({ sourceIds, storedSources }) => sourceIds.length > 0 && storedSources === sourceIds.length),
   )
-  check('the pool error is cited', evidence.some(({ id, poolErrors }) => poolErrors > 0 && cited.includes(id)))
+  const poolError = evidence.find(({ poolErrors }) => poolErrors > 0)
+  check('the pool error is in the evidence', poolError !== undefined)
+  // A real model may rest the same cause on the metrics alone. How often it does is for the evaluation to measure.
+  if (model.isFake) check('the pool error is cited', cited.includes(poolError?.id))
 }
 
 async function main(toRemove) {

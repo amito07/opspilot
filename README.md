@@ -43,7 +43,7 @@ With the stack running, `pnpm demo` tells the story of a payment service: 30 qui
 With `LLM_PROVIDER=fake` ([Settings](#settings)), the report starts with `TEST OUTPUT` and says nothing about the incident. The fake never reads the evidence, and cites everything it is given.
 
 - `Supports` and `Contradicts` list the evidence that a hypothesis cites. `91 x "...", 0 before` means 91 matching logs in the incident's window, and none in the equally long period before it. `#` stands for any number.
-- `about the same as before` marks evidence that did not change, so it cannot carry a cause. `outside its earlier range from 10:05` is when a metric first left the range it had before.
+- `about the same as before` marks evidence that did not change, so it cannot carry a cause. `outside its earlier range from 10:05` is when a metric left the range it had before. A single value outside does not count, unless it is the most extreme one.
 - `Timeline` has what changed, and the deployments, by time.
 - `Evidence` gives the ID of each item and of a few of the stored records behind it.
 - Each `PASS` or `FAIL` line is a check, most of them on what is in the database. The command exits with 1 if any fails.
@@ -255,7 +255,7 @@ curl -b cookies.txt "$API/investigations/<investigation ID>/evidence/<evidence I
 
 Code limits the `strength` of a hypothesis, whatever the model says:
 
-- It is dropped if all its supporting evidence was the same before the incident, or if it cites evidence that does not exist. `dataGaps` says how many were dropped.
+- It is dropped if all its supporting evidence was the same before the incident, or if it cites evidence wrongly: something that does not exist, or one item twice. `dataGaps` says how many were dropped.
 - It is at most `moderate` with one kind of evidence (logs, metrics or deployments), or if the service sent nothing before the window, because then nothing can be compared.
 - It is `weak` if only a deployment supports it, or if it blames a deployment for something that began more than 5 minutes earlier.
 

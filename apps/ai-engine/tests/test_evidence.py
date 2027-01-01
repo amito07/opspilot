@@ -438,7 +438,7 @@ async def test_says_when_something_started(worker, telemetry):
     telemetry.log("fine", BEFORE)
     for minute in (20, 12, 25):
         telemetry.log("x", START + timedelta(minutes=minute))
-    for minute, value in [(-5, 10), (-4, 12), (1, 11), (8, 30), (9, 11), (10, 40)]:
+    for minute, value in [(-5, 10), (-4, 12), (1, 11), (8, 30), (9, 35), (10, 40)]:
         telemetry.metric("latency", value, START + timedelta(minutes=minute))
     log, metric = await collect(worker, telemetry.scope)
     assert log.first_at == START + timedelta(minutes=12)
@@ -453,6 +453,33 @@ async def test_knows_whether_something_began_or_was_there_before(worker, telemet
     telemetry.log("new")
     items = await logs(worker, telemetry.scope)
     assert {item.excerpt: item.is_start for item in items} == {"old": False, "new": True}
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+@pytest.mark.parametrize("stray", [7, 9, 13, 25])
+async def test_a_stray_value_is_not_the_start_of_a_change(worker, telemetry, sign, stray):
+    for minute in range(-10, 30):
+        value = (8 if minute % 2 else 12) if minute < 15 else 50
+        if minute == 3:
+            value = stray
+        telemetry.metric("latency", sign * value, START + timedelta(minutes=minute))
+    [item] = await metrics(worker, telemetry.scope)
+    assert (item.changed, item.is_start) == (True, True)
+    assert item.first_at == START + timedelta(minutes=15)
+
+
+async def test_a_slow_rise_starts_when_it_leaves_the_earlier_range(worker, telemetry):
+    for minute in range(-10, 30):
+        telemetry.metric("disk", 50 + max(minute, 0), START + timedelta(minutes=minute))
+    [item] = await metrics(worker, telemetry.scope)
+    assert START < item.first_at <= START + timedelta(minutes=4)
+
+
+async def test_an_unchanged_metric_over_time_says_so(worker, telemetry):
+    telemetry.metric("latency", 10, BEFORE)
+    telemetry.metric("latency", 10)
+    [item] = (await read(worker, telemetry.scope, get_metric_timeseries, "latency")).items
+    assert item.summary.endswith("The window starts at 10:00, about the same as before")
 
 
 async def test_keeps_severities_apart(worker, telemetry):
