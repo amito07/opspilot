@@ -546,3 +546,7 @@ blockquote {
 .review p {
   margin-bottom: 0.5rem;
 }
+
+.list details blockquote {
+  margin-bottom: 1rem;
+}
