@@ -24,7 +24,7 @@ On Linux, Ollama listens only on the computer's own address, which containers ca
 | `pnpm smoke:simulator` | Load all seven simulated incidents, check that they are stored completely and give no answer away, then remove them |
 | `pnpm smoke:jobs` | Kill and stop the AI engine in the middle of test investigations, cancel others, check that none is lost, then remove them. Takes about a minute and a half, in which the AI engine is away a few times. Other investigations go on afterwards |
 | `pnpm smoke:agent` | Investigate three simulated incidents, check that every cause rests on evidence that changed and that the limits hold, then remove them. Takes about a minute |
-| `pnpm smoke:ui` | Use the web app in Chromium and Firefox as an admin and a viewer, investigate a simulated incident, review the report, check every page for accessibility and on a phone's width, then remove what it created. Takes about a minute. Download the browsers once with `pnpm exec playwright install chromium firefox` |
+| `pnpm smoke:ui` | Use the web app in Chromium and Firefox as an admin and a viewer, investigate a simulated incident, review the report, check every page for accessibility and on a phone's width, then remove what it created. Takes about a minute and a half. Download the browsers once with `pnpm exec playwright install chromium firefox` |
 | `pnpm demo` | Send an incident's telemetry, have it investigated, print and check the report, then remove it. See [Demo](#demo) |
 | `pnpm simulate` | List realistic incidents, or load one to look at. See [Simulate an incident](#simulate-an-incident) |
 | `pnpm check` | Run linting, type checks and tests, then the speed tests on their own. Starts its own test database in Docker |
