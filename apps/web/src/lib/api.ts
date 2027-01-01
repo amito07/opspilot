@@ -56,7 +56,8 @@ export async function request<T = void>(method: Method, path: string, body?: unk
   if (SESSION_CODES.includes(code)) sessionRefusals.dispatchEvent(new Event(code))
   throw new ApiFailure(method, response.status, code, {
     message: error?.message,
-    field: error?.details?.field ?? null,
+    // The database finds a taken name, so the API does not say which field that is.
+    field: error?.details?.field ?? (code === 'name_taken' ? 'name' : null),
     retryAfter: Number(response.headers.get('Retry-After')) || null,
   })
 }
