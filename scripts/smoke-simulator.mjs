@@ -47,7 +47,8 @@ async function main(toRemove) {
 
   const stored = await readStored(organizationId)
   // Without this, a search that finds nothing could mean that nothing was read.
-  check('the search finds every title', SCENARIOS.every(({ title }) => stored.includes(title.toLowerCase())))
+  const samples = SCENARIOS.flatMap(({ title, service, tell }) => [title, tell(0)[service].logs[0].message])
+  check('the search finds the title and a log message of every scenario', samples.every((text) => stored.includes(text.toLowerCase())))
   const hidden = Object.entries(answers).flatMap(([id, { cause, giveaways }]) => [id, ...(cause ? [cause] : []), ...giveaways])
   const found = [...hidden, 'simulat', 'scenario', 'evaluation'].filter((text) => stored.includes(text.toLowerCase()))
   check(`no answer is in what is stored${found.length ? `, but found: ${found.join(', ')}` : ''}`, found.length === 0)

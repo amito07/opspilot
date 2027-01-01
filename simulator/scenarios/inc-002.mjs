@@ -1,6 +1,7 @@
 import { tellByMinute, wave } from '../timeline.mjs'
 
 const SERVICE = 'checkout-service'
+const OLDEST = 'v2.13.1'
 const OLD = 'v2.13.2'
 const NEW = 'v2.14.0'
 const INSTANCES = ['checkout-1', 'checkout-2', 'checkout-3']
@@ -16,6 +17,7 @@ export default {
       if (minute === -25) deployment(10, OLD, 'Faster address search')
       if (minute === 8) deployment(20, NEW, 'Show prices in the currency of the customer, first on one of three instances')
       const failing = minute >= 9
+      const usual = minute > -25 ? OLD : OLDEST
       const requests = 60 + wave(minute, 6)
       const errors = failing ? Math.round(requests / 3) : 0
       delta('http.server.requests', '{request}', requests)
@@ -25,7 +27,7 @@ export default {
 
       INSTANCES.forEach((instance, index) => {
         const isNew = index === 2 && failing
-        const where = { 'http.route': '/checkout', 'service.instance.id': instance, 'service.version': isNew ? NEW : OLD }
+        const where = { 'http.route': '/checkout', 'service.instance.id': instance, 'service.version': isNew ? NEW : usual }
         if (!isNew) log(3 + index, 'info', 'Order placed', { ...where, 'http.response.status_code': 200 })
         for (let error = 0; isNew && error < errors; error++) {
           log(10 + 2 * error, 'error', "Cannot read properties of undefined (reading 'currency')", {

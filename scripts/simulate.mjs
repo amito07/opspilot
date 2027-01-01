@@ -28,7 +28,14 @@ function readInput() {
 async function load(chosen, organization, toRemove) {
   const organizationId = organization ?? (await createOrganization('Simulated incidents', toRemove))
   for (const scenario of chosen) {
-    const { incidentId, environment } = await loadScenario(scenario, organizationId)
+    let environment
+    const { incidentId } = await loadScenario(scenario, organizationId, (name) => (environment = name)).catch((error) => {
+      // A new organization is removed as a whole. Nothing is taken out of one that was given.
+      if (organization && environment) {
+        console.log(`NOTE ${scenario.id} is loaded only in part, and stays in the environment ${environment}`)
+      }
+      throw error
+    })
     console.log(`
 ${scenario.id}  ${scenario.title}
   ${scenario.service} / ${environment}

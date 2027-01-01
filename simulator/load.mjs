@@ -36,8 +36,11 @@ export async function sendTelemetry(key, telemetry) {
   return counts
 }
 
-/** Sends everything of a scenario to this organization and creates its incident. */
-export async function loadScenario(scenario, organizationId) {
+/**
+ * Sends everything of a scenario to this organization and creates its incident. Calls `onPlace` with the name of the new
+ * environment once it exists, because it stays if something fails after that.
+ */
+export async function loadScenario(scenario, organizationId, onPlace = () => {}) {
   const organization = ['--organization', organizationId]
   // One of its own, so that it mixes neither with another scenario nor with a real service's records.
   const environment = `production-${randomBytes(3).toString('hex')}`
@@ -45,6 +48,7 @@ export async function loadScenario(scenario, organizationId) {
   const createKey = (service) => operator(['create-credential', ...placeOf(service), ...CAPABILITIES], KEY)
 
   const key = await createKey(scenario.service)
+  onPlace(environment)
   const { start, end } = await findWindow(key)
   const sent = {}
   for (const [service, telemetry] of Object.entries(scenario.tell(start))) {
