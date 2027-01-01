@@ -86,12 +86,12 @@ limit 5
 _HAS_TELEMETRY = """
 select
   exists (
-    select from application_logs
+    select from metric_samples
     where organization_id = %(organization_id)s and service_id = %(service_id)s
       and environment_id = %(environment_id)s
       and timestamp >= %(start)s and timestamp < %(end)s
   ) or exists (
-    select from metric_samples
+    select from application_logs
     where organization_id = %(organization_id)s and service_id = %(service_id)s
       and environment_id = %(environment_id)s
       and timestamp >= %(start)s and timestamp < %(end)s
@@ -147,8 +147,10 @@ async def collect_evidence(connection: AsyncConnection[Any], scope: Scope) -> Co
         "baseline": describe_period(baseline_start, start),
     }
     async with connection.cursor(row_factory=dict_row) as cursor:
-        logs = await (await cursor.execute(_LOGS, parameters)).fetchall()
+        # Metrics first, here and in _HAS_TELEMETRY: the removal of old days locks the tables
+        # in this order, and with another one the two could deadlock.
         metrics = await (await cursor.execute(_METRICS, parameters)).fetchall()
+        logs = await (await cursor.execute(_LOGS, parameters)).fetchall()
 
     items = [_log_evidence(f"E{number}", row, periods) for number, row in enumerate(logs, 1)] + [
         _metric_evidence(f"E{number}", row, periods)

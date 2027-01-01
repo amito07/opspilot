@@ -1,3 +1,4 @@
+import asyncio
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -5,9 +6,9 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
-from conftest import BEFORE, DURING, END, LENGTH, START
+from conftest import ADMIN_URL, BEFORE, DURING, END, LENGTH, START
 
-from app.evidence import Evidence, Scope, collect_evidence
+from app.evidence import Evidence, Scope, collect_evidence, has_baseline
 from app.tenant import tenant_transaction
 
 pytestmark = pytest.mark.anyio
@@ -274,3 +275,26 @@ async def test_treats_quotes_and_placeholders_in_messages_as_text(worker, teleme
     telemetry.log(message)
     [item] = await collect(worker, telemetry.scope)
     assert item.excerpt == message
+
+
+@pytest.mark.parametrize("read", [collect_evidence, has_baseline])
+async def test_waits_for_the_removal_of_old_days_without_blocking_it(worker, telemetry, read):
+    """The removal locks metrics before logs. A reader that holds the logs by then deadlocks."""
+    pid = worker.info.backend_pid
+
+    async def read_telemetry() -> None:
+        async with tenant_transaction(worker, telemetry.scope.organization_id):
+            await read(worker, telemetry.scope)
+
+    with psycopg.connect(ADMIN_URL) as removal:
+        removal.execute("lock table metric_samples in access exclusive mode")
+        reading = asyncio.create_task(read_telemetry())
+        waiting = "select exists (select from pg_locks where pid = %s and not granted)"
+        async with asyncio.timeout(5):
+            while not removal.execute(waiting, [pid]).fetchone()[0]:
+                await asyncio.sleep(0.02)
+        try:
+            removal.execute("lock table application_logs in access exclusive mode nowait")
+        finally:
+            removal.rollback()
+            await reading

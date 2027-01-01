@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { Role } from '../../src/auth/session.js'
 import { configureApp } from '../../src/http/configure-app.js'
 import { log, metric, newSender, type Sender, send } from '../ingestion/sender.js'
+import { PLANTED } from '../redaction/planted-secrets.js'
 import { addMember, type Http, queryAsAdmin, signIn, startApp, WEB_ORIGIN } from '../test-app.js'
 
 let app: NestExpressApplication
@@ -118,6 +119,21 @@ test.each([
   expect(response.body).toMatchObject({ error: { code: 'invalid_request', details: { field: 'attributes' } } })
   expect(response.text).not.toContain('planted')
   expect(await entries(sender.organizationId)).toEqual([])
+})
+
+test('a secret in an added attribute is scrubbed like any other', async () => {
+  const { sender, admin } = await addWorkspace()
+  await setAttributes(admin, sender.serviceId, { attributes: ['tenant.plan'] }).expect(200)
+  const records = PLANTED.map(({ text }) => log({ attributes: { 'tenant.plan': text } }))
+  await send(http, sender.key, 'logs', records).expect(202, { accepted: PLANTED.length, duplicates: 0, rejected: [] })
+  const rows = await queryAsAdmin<{ value: string }>(
+    `select attributes ->> 'tenant.plan' as value from application_logs where environment_id = $1`,
+    [sender.environmentId],
+  )
+  const text = rows.map(({ value }) => value).join('\n')
+  expect(text).toContain('[redacted:')
+  // Names only, so that a failure does not print the secrets.
+  expect(PLANTED.filter(({ secret }) => text.includes(secret)).map(({ name }) => name)).toEqual([])
 })
 
 test('accepts 20 names', async () => {

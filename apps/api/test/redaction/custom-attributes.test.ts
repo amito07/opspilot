@@ -3,7 +3,7 @@ import { filterAttributes } from '../../src/redaction/attributes.js'
 import { isAllowedName } from '../../src/redaction/custom-attributes.js'
 import { PLANTED } from './planted-secrets.js'
 
-test.each(['tenant.plan', 'cart.size', 'feature_flag', 'build-id', 'A', 'x'.repeat(64), 'exception.stacktrace'])(
+test.each(['tenant.plan', 'cart.size', 'feature_flag', 'build-id', 'shipping.zone', 'passenger.count', 'author', 'cache.key', 'A', 'x'.repeat(64), 'exception.stacktrace'])(
   'allows %s',
   (name) => expect(isAllowedName(name)).toBe(true),
 )
@@ -13,7 +13,9 @@ test.each([
   'passphrase', 'pass.code', 'client_secret', 'access-token', 'token.count', 'credentials', 'x-api-key', 'apiKey',
   'private.key', 'session.id', 'jwt', 'bearer', 'x-signature', 'DB.Statement', 'sql', 'db.query.text',
   'db.query.parameter.0', 'db.operation.parameter.id', 'http.request.body.text', 'responseBody', 'http.response.header.x',
-  'url.full', 'url.query', 's.e.c.r.e.t',
+  'url.full', 'url.query', 's.e.c.r.e.t', 'db.pass', 'user.pass', 'smtpPass', 'pw', 'access_key', 'access.key',
+  'signing_key', 'encryption.key', 'passkey', 'otp', 'user.pin', 'userPin', 'card.cvv', 'user.ssn', 'proxy.auth',
+  'http.request.payload', 'http.request.content', 'db.params',
 ])('never allows %s', (name) => expect(isAllowedName(name)).toBe(false))
 
 test.each(['', ' ', '__proto__', '1st', '.a', 'a b', 'a/b', 'é', 'a\n', 'x'.repeat(65), 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'])(

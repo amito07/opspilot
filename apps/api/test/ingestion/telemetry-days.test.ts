@@ -244,6 +244,24 @@ describe('the running API', () => {
     expect(await keptLogs()).toEqual([])
   })
 
+  test('many batches at once survive a removal that has to wait', async () => {
+    const key = await newKey()
+    const { app, http } = await start()
+    await addOldLog(20)
+    await admin.query('begin')
+    await admin.query('select count(*) from application_logs')
+    const updating = app.get(TelemetryDays).update()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const answers = await Promise.all(
+      Array.from({ length: 30 }, () =>
+        http.post('/v1/ingestion/logs').set('Authorization', `Bearer ${key}`).send(batch()),
+      ),
+    )
+    await updating
+    await admin.query('commit')
+    expect(answers.map(({ status }) => status)).toEqual(Array.from({ length: 30 }, () => 202))
+  })
+
   test('two updates at once do not fail', async () => {
     const { app } = await start()
     const other = await start()
