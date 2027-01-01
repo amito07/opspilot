@@ -4,6 +4,8 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import { chromium, firefox } from '@playwright/test'
 import { join } from 'node:path'
+import { SCENARIOS } from '../simulator/index.mjs'
+import { loadScenario } from '../simulator/load.mjs'
 import {
   check,
   checkForLeaks,
@@ -25,6 +27,8 @@ import {
 
 const BROWSERS = { Chromium: chromium, Firefox: firefox }
 const STEP_MS = 10_000
+// Both browsers share one AI engine, which works on one investigation at a time.
+const INVESTIGATION_MS = 150_000
 const WIDE = { width: 1200, height: 900 }
 const NARROW = { width: 360, height: 740 }
 const WCAG = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
@@ -195,6 +199,57 @@ async function useBrowser(name, type, origin, toRemove) {
       await inspect(page, 'incidents')
     })
 
+    const { incidentId } = await loadScenario(SCENARIOS.find(({ id }) => id === 'INC-001'), organizationId)
+    let investigation
+    let isTest
+    await does('with the keyboard alone, starts an investigation, follows it and accepts an explanation', async () => {
+      await page.goto(`/incidents/${incidentId}`)
+      await tabTo(page, button('Investigate'))
+      await page.keyboard.press('Enter')
+      await heading(/Investigation of INC-/).waitFor()
+      investigation = page.url()
+      await page.locator('.steps li').first().waitFor({ state: 'attached', timeout: INVESTIGATION_MS })
+      // The fake model is done before anybody can look.
+      const isWorking = (await button('Cancel the investigation').count()) > 0
+      if (isWorking) await inspect(page, 'investigation')
+      await page.getByRole('heading', { name: 'Summary' }).waitFor({ timeout: INVESTIGATION_MS })
+      isTest = (await page.getByText('Test output.').count()) > 0
+      if (!isWorking && !isTest) throw new SafeError('no step was shown before the end')
+
+      const explanation = page.getByRole('article').first()
+      if ((await explanation.count()) === 0) throw new SafeError('the model found no explanation, so try again')
+      await tabTo(page, explanation.getByRole('link').first())
+      await page.keyboard.press('Enter')
+      await page.getByText('What was searched:').waitFor()
+      await explanation.getByRole('button', { name: 'Accept' }).focus()
+      await page.keyboard.press('Enter')
+      await tabTo(page, dialog.getByLabel('Note (optional)'))
+      await page.keyboard.type('We will make it larger')
+      await inspect(page, 'review')
+      await tabTo(page, dialog.getByRole('button', { name: 'Accept' }))
+      await page.keyboard.press('Enter')
+      await dialog.waitFor({ state: 'detached' })
+      await explanation.getByText('Accepted', { exact: true }).waitFor()
+      await inspect(page, 'report')
+      await page.reload()
+      await explanation.getByText('We will make it larger').waitFor()
+    })
+
+    await does('follows up with a hint, and cancels it', async () => {
+      await button('Follow up').click()
+      await dialog.getByLabel('What should it look at? (optional)').fill('Look at the pool')
+      await dialog.getByRole('button', { name: 'Start' }).click()
+      await page.getByRole('link', { name: 'an earlier investigation' }).waitFor()
+      await page.getByText('Look at the pool').waitFor()
+      if (isTest) return page.getByRole('heading', { name: 'Summary' }).waitFor({ timeout: INVESTIGATION_MS })
+      await button('Cancel the investigation').click()
+      await dialog.getByRole('button', { name: 'Stop it' }).click()
+      await page.getByText('Nothing of it was saved.').waitFor()
+      await page.goto(`/incidents/${incidentId}`)
+      await page.getByText('cancelled an investigation').waitFor()
+      await inspect(page, 'investigated incident')
+    })
+
     const other = await open()
     await does('a viewer joins with a link from the page, and can only read', async () => {
       await page.getByRole('link', { name: 'Members' }).click()
@@ -215,6 +270,11 @@ async function useBrowser(name, type, origin, toRemove) {
       await other.getByRole('link', { name: HTML }).click()
       await other.getByText('created the incident').waitFor()
       for (const text of ['Edit', 'Resolve', 'Add comment']) {
+        if ((await button(text, other).count()) > 0) throw new SafeError(`the viewer sees ${text}`)
+      }
+      await other.goto(investigation)
+      await other.getByText('We will make it larger').waitFor()
+      for (const text of ['Accept', 'Reject', 'Mark as confirmed cause', 'Follow up']) {
         if ((await button(text, other).count()) > 0) throw new SafeError(`the viewer sees ${text}`)
       }
       await other.goto('/members')
@@ -271,7 +331,7 @@ async function useBrowser(name, type, origin, toRemove) {
 /** Moves the focus forward with the keyboard, as somebody without a mouse does. */
 async function tabTo(page, target) {
   await target.waitFor()
-  for (let presses = 0; presses < 40; presses++) {
+  for (let presses = 0; presses < 80; presses++) {
     if (await target.evaluate((element) => element === document.activeElement)) return
     await page.keyboard.press('Tab')
   }
@@ -286,4 +346,4 @@ async function lastChecks() {
   if (started) checkForLeaks(secrets, await readLogs(started))
 }
 
-await run(main, { limitMs: 180_000, lastChecks })
+await run(main, { limitMs: 240_000, lastChecks })
