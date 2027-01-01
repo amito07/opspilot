@@ -20,9 +20,9 @@ export interface Sender {
 
 const ALL: Capability[] = ['logs', 'metrics', 'deployments']
 
-/** A credential for `payment-service`, in a new organization unless one is given. */
+/** A credential for `payment-service` unless another is given, in a new organization unless one is given. */
 export async function newSender(
-  options: { organizationId?: string; environment?: string; capabilities?: Capability[]; expiresAt?: Date } = {},
+  options: { organizationId?: string; service?: string; environment?: string; capabilities?: Capability[]; expiresAt?: Date } = {},
 ): Promise<Sender> {
   const pool = new Pool({ connectionString: testUrls.migrator })
   onTestFinished(() => pool.end())

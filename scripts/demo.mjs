@@ -2,6 +2,8 @@
 // has it investigated and prints the report. Then checks what was stored, and removes it.
 // Start the stack first with `pnpm stack:up`. With `--keep`, what was stored stays.
 import { isDeepStrictEqual, parseArgs } from 'node:util'
+import { findWindow, sendTelemetry } from '../simulator/load.mjs'
+import story, { POOL_ERROR } from '../simulator/scenarios/inc-001.mjs'
 import {
   check,
   compose,
@@ -15,11 +17,10 @@ import {
   sql,
   UUID,
 } from './stack.mjs'
-import { findWindow, POOL_ERROR, sendStory, tellStory } from './story.mjs'
 
 const { keep } = parseArgs({ options: { keep: { type: 'boolean' } } }).values
 
-const PLACE = ['--service', 'payment-service', '--environment', 'production']
+const PLACE = ['--service', story.service, '--environment', 'production']
 // The sentences that show-report ends a failed or unfinished investigation with. They hold no data.
 const REPORT_FAILURE =
   /^The investigation (failed (because|for) [a-z ]+\.( Is Ollama running\?)?|is still (queued|running))$/i
@@ -91,11 +92,12 @@ async function main(toRemove) {
   const organization = ['--organization', organizationId]
   const key = await operator(['create-credential', ...organization, ...PLACE, '--capabilities', 'logs,metrics'], KEY)
 
-  const { start, end } = await findWindow()
-  await sendStory(key, tellStory(start))
+  const { start, end } = await findWindow(key)
+  const { logs, metrics } = await sendTelemetry(key, story.tell(start)[story.service])
+  check(`all ${logs} logs and ${metrics} metrics are accepted`, true)
 
   const window = ['--from', new Date(start).toISOString(), '--to', new Date(end).toISOString()]
-  const about = ['--title', 'Payments are slow and failing', '--severity', 'sev2']
+  const about = ['--title', story.title, '--severity', story.severity]
   const incidentId = await operator(['create-incident', ...organization, ...PLACE, ...about, ...window], UUID)
   const investigationId = await operator(['start-investigation', ...organization, '--incident', incidentId], UUID)
 

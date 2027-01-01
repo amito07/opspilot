@@ -1,0 +1,8 @@
+{
+  "INC-001": {
+    "status": "completed",
+    "cause": "The database connection pool is saturated",
+    "mustNotBlame": [],
+    "giveaways": ["saturat", "exhaust"]
+  }
+}

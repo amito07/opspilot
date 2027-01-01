@@ -5,6 +5,8 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { isDeepStrictEqual } from 'node:util'
+import { findWindow, sendTelemetry } from '../simulator/load.mjs'
+import story from '../simulator/scenarios/inc-001.mjs'
 import {
   call,
   check,
@@ -28,7 +30,6 @@ import {
   send,
   TOKEN,
 } from './stack.mjs'
-import { findWindow, sendStory, tellStory } from './story.mjs'
 
 const POLL_MS = 2000
 const POLL_LIMIT_MS = 90_000
@@ -297,14 +298,16 @@ async function main(toRemove) {
   const second = await setUpOrganization('Incident smoke test, second', outsider, toRemove)
   check('an admin joins the second organization', second.joined)
 
-  const place = { name: 'payment-service', environments: ['production'] }
+  const place = { name: story.service, environments: ['production'] }
   const { status: serviceStatus, json: service } = await call(admin, 'POST', 'services', place)
   const environment = service?.environments?.[0]
   check('the admin creates a service with an environment', serviceStatus === 201 && environment?.name === 'production')
   expectChange('service.created', user(admin), service?.id, place)
   const credential = await createCredential(admin, service)
-  const { start, end } = await findWindow()
-  await sendStory(credential?.key, tellStory(start))
+  const { start, end } = await findWindow(credential?.key)
+  const telemetry = story.tell(start)[story.service]
+  const { logs, metrics } = await sendTelemetry(credential?.key, telemetry)
+  check(`all ${logs} logs and ${metrics} metrics are accepted`, true)
 
   const title = plant('an incident title')
   const window = { from: new Date(start).toISOString(), to: new Date(end).toISOString() }
@@ -362,7 +365,7 @@ async function main(toRemove) {
   await checkOwnAccess(admin, own)
   await checkShutOut(outsider, own)
 
-  const [record] = tellStory(start).logs
+  const [record] = telemetry.logs
   const sendOne = () => send('logs', credential.key, JSON.stringify({ records: [record] }))
   check('the credential works until it is revoked', (await sendOne()).status === 202)
   const revoked = await call(admin, 'POST', `credentials/${credential.id}/revoke`)
