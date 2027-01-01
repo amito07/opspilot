@@ -1,5 +1,5 @@
 import type { ServerResponse } from 'node:http'
-import { Body, Controller, Get, Headers, Param, Post, Req, Res } from '@nestjs/common'
+import { Body, Controller, Get, Headers, HttpCode, Param, Post, Req, Res } from '@nestjs/common'
 import { Access, type SessionRequest } from '../auth/access.guard.js'
 import { ApiError } from '../http/api-error.js'
 import { readBody, readChoice, readId, readText } from '../http/input.js'
@@ -39,6 +39,15 @@ export class InvestigationsController {
   @Access('viewer')
   find(@Req() { session }: SessionRequest, @Param('id') id: string) {
     return this.investigations.find(session.organizationId!, readId(id, 'id'))
+  }
+
+  @Post('investigations/:id/cancel')
+  @Access('engineer')
+  @HttpCode(200)
+  cancel(@Req() { session }: SessionRequest, @Param('id') id: string, @Body() body: unknown) {
+    const investigationId = readId(id, 'id')
+    readBody(body, [])
+    return this.investigations.cancel(session.organizationId!, session.userId, investigationId)
   }
 
   @Get('investigations/:id/report')

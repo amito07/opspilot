@@ -14,6 +14,7 @@ from app.evidence import (
     describe_period,
     has_baseline,
 )
+from app.job import Job, lock_job, lock_unfinished
 from app.llm import LlmFailed, LlmProvider, ModelAnswer, ModelHypothesis, build_prompt
 from app.tenant import tenant_transaction
 
@@ -48,18 +49,14 @@ class _Findings:
     data_gaps: list[str]
 
 
-async def investigate(
-    connection: AsyncConnection[Any],
-    organization_id: UUID,
-    investigation_id: UUID,
-    provider: LlmProvider,
-) -> str:
-    """Run a queued investigation whose job is claimed, save the result and return its status.
+async def investigate(connection: AsyncConnection[Any], job: Job, provider: LlmProvider) -> str:
+    """Run an investigation, save the result and return its status.
 
-    After an error nothing of the result is saved, and `fail_investigation` should follow.
+    After an error nothing of the result is saved, and `fail_investigation` or `retry_later` should
+    follow.
     """
-    async with tenant_transaction(connection, organization_id):
-        findings = await _start(connection, organization_id, investigation_id)
+    async with tenant_transaction(connection, job.organization_id):
+        findings = await _start(connection, job)
 
     # No transaction is open here, because a model can take minutes.
     answer = _WITHOUT_EVIDENCE
@@ -75,59 +72,42 @@ async def investigate(
 
     status = "completed" if answer.hypotheses else "inconclusive"
     report = _build_report(findings, answer, provider.is_test, model)
-    async with tenant_transaction(connection, organization_id):
-        # First, so that nothing is saved for an investigation that has ended in the meantime.
-        await _finish(connection, organization_id, investigation_id, status)
-        await _save_result(
-            connection, organization_id, investigation_id, findings.evidence, answer, report
-        )
+    async with tenant_transaction(connection, job.organization_id):
+        # First, so that nothing is saved by a worker that has lost the job in the meantime.
+        await lock_job(connection, job)
+        await _save_result(connection, job, findings.evidence, answer, report)
+        await _finish(connection, job, status, None)
     return status
 
 
 async def fail_investigation(
-    connection: AsyncConnection[Any], organization_id: UUID, investigation_id: UUID, error_code: str
+    connection: AsyncConnection[Any], job: Job, error_code: str
 ) -> tuple[str, str | None]:
-    """End an unfinished investigation as failed. Return the status and error code it has now.
-
-    A result can be saved although its COMMIT seemed to fail. Such an investigation stays as it is.
-    """
-    async with tenant_transaction(connection, organization_id):
-        cursor = await connection.execute(
-            "update investigations set status = 'failed', error_code = %s, finished_at = now() "
-            "where organization_id = %s and id = %s and status in ('queued', 'running') "
-            "returning incident_id",
-            [error_code, organization_id, investigation_id],
-        )
-        changed = await cursor.fetchone()
-        if changed:
-            details = {"status": "failed", "errorCode": error_code}
-            await _record_end(connection, organization_id, investigation_id, changed[0], details)
-        cursor = await connection.execute(
-            "select status, error_code from investigations where organization_id = %s and id = %s",
-            [organization_id, investigation_id],
-        )
-        row = await cursor.fetchone()
-        if row is None:
-            raise RuntimeError("No such investigation")
-        await _finish_job(connection, organization_id, investigation_id, row[0])
-    return row[0], row[1]
+    """End an unfinished investigation as failed. Return the status and error code it has now."""
+    async with tenant_transaction(connection, job.organization_id):
+        if end := await lock_unfinished(connection, job):
+            return end
+        await _finish(connection, job, "failed", error_code)
+    return "failed", error_code
 
 
-async def _start(
-    connection: AsyncConnection[Any], organization_id: UUID, investigation_id: UUID
-) -> _Findings:
+async def _start(connection: AsyncConnection[Any], job: Job) -> _Findings:
+    await lock_job(connection, job)
+    # It runs already if the worker that had it was lost.
     cursor = await connection.execute(
-        "update investigations v set status = 'running', started_at = now() from incidents i "
-        "where v.organization_id = %s and v.id = %s and v.status = 'queued' "
+        "update investigations v "
+        "set status = 'running', error_code = null, started_at = coalesce(v.started_at, now()) "
+        "from incidents i where v.organization_id = %s and v.id = %s "
+        "and v.status in ('queued', 'running') "
         "and i.organization_id = v.organization_id and i.id = v.incident_id "
         "returning i.title, i.service_id, i.environment_id, i.window_start, i.window_end",
-        [organization_id, investigation_id],
+        [job.organization_id, job.investigation_id],
     )
     row = await cursor.fetchone()
     if row is None:
-        raise RuntimeError("The investigation is not queued")
+        raise RuntimeError("The investigation has ended, but its job has not")
     title, service_id, environment_id, start, end = row
-    scope = Scope(organization_id, service_id, environment_id, start, end)
+    scope = Scope(job.organization_id, service_id, environment_id, start, end)
     collected = await collect_evidence(connection, scope)
     data_gaps = [*_NOT_COLLECTED, *_describe_cuts(collected)]
     if not await has_baseline(connection, scope):
@@ -183,61 +163,43 @@ def _build_report(
 
 
 async def _finish(
-    connection: AsyncConnection[Any], organization_id: UUID, investigation_id: UUID, status: str
+    connection: AsyncConnection[Any], job: Job, status: str, error_code: str | None
 ) -> None:
+    """End the investigation and its job, and record it. The job must be locked."""
     cursor = await connection.execute(
-        "update investigations set status = %s, finished_at = now() "
-        "where organization_id = %s and id = %s and status = 'running' returning incident_id",
-        [status, organization_id, investigation_id],
+        "update investigations set status = %s, error_code = %s, finished_at = now() "
+        "where organization_id = %s and id = %s returning incident_id",
+        [status, error_code, job.organization_id, job.investigation_id],
     )
-    changed = await cursor.fetchone()
-    if changed is None:
-        raise RuntimeError("The investigation is no longer running")
-    if not await _finish_job(connection, organization_id, investigation_id, status):
-        raise RuntimeError("The job is not running")
-    await _record_end(connection, organization_id, investigation_id, changed[0], {"status": status})
-
-
-async def _record_end(
-    connection: AsyncConnection[Any],
-    organization_id: UUID,
-    investigation_id: UUID,
-    incident_id: UUID,
-    details: dict[str, str],
-) -> None:
-    """Add an entry to the audit log, in the transaction that ends the investigation."""
+    row = await cursor.fetchone()
+    if row is None:
+        raise RuntimeError("No such investigation")
+    await connection.execute(
+        "update jobs set status = %s, finished_at = now(), lease_token = null, "
+        "lease_expires_at = null where organization_id = %s and investigation_id = %s",
+        [
+            "failed" if status == "failed" else "succeeded",
+            job.organization_id,
+            job.investigation_id,
+        ],
+    )
+    details = {"status": status, **({"errorCode": error_code} if error_code else {})}
     await connection.execute(
         "insert into audit_events "
         "(organization_id, actor_type, action, target_id, incident_id, details) "
         "values (%s, 'system', 'investigation.finished', %s, %s, %s)",
-        [organization_id, investigation_id, incident_id, Jsonb(details)],
+        [job.organization_id, job.investigation_id, row[0], Jsonb(details)],
     )
-
-
-async def _finish_job(
-    connection: AsyncConnection[Any],
-    organization_id: UUID,
-    investigation_id: UUID,
-    investigation_status: str,
-) -> bool:
-    """End the job to match its investigation. Return whether it was running."""
-    succeeded = investigation_status in ("completed", "inconclusive")
-    cursor = await connection.execute(
-        "update jobs set status = %s, finished_at = now() "
-        "where organization_id = %s and investigation_id = %s and status = 'running'",
-        ["succeeded" if succeeded else "failed", organization_id, investigation_id],
-    )
-    return cursor.rowcount == 1
 
 
 async def _save_result(
     connection: AsyncConnection[Any],
-    organization_id: UUID,
-    investigation_id: UUID,
+    job: Job,
     evidence: list[Evidence],
     answer: ModelAnswer,
     report: dict[str, object],
 ) -> None:
+    organization_id, investigation_id = job.organization_id, job.investigation_id
     evidence_ids: dict[str, UUID] = {}
     for item in evidence:
         evidence_ids[item.label] = await _insert(

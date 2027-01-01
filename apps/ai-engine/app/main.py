@@ -15,8 +15,10 @@ from app.worker import Worker, log_error
 
 PORT = 8000
 
-# Docker kills the container 10 seconds after asking it to stop.
-SHUTDOWN_SECONDS = 8.0
+# For the current investigation to finish, and then for giving it back. Docker kills the container
+# 10 seconds after asking it to stop.
+SHUTDOWN_SECONDS = 6.0
+GIVE_BACK_SECONDS = 2.0
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -29,6 +31,9 @@ def create_app(settings: Settings) -> FastAPI:
         worker.stop()
         _, unfinished = await asyncio.wait({task}, timeout=SHUTDOWN_SECONDS)
         if unfinished:
+            worker.abandon()
+            _, unfinished = await asyncio.wait({task}, timeout=GIVE_BACK_SECONDS)
+        if unfinished:  # its lease runs out
             task.cancel()
             await asyncio.wait({task}, timeout=1)
 

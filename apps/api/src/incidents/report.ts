@@ -69,8 +69,13 @@ const FAILURES = new Map([
   ['llm_error', 'The investigation failed because the AI model reported an error.'],
   ['invalid_model_output', 'The investigation failed because the AI model gave an invalid answer.'],
   ['timeout', 'The investigation failed because it took too long.'],
+  ['worker_lost', 'The investigation failed because the AI engine stopped during its last attempt.'],
   ['internal_error', 'The investigation failed because of an internal error.'],
 ])
+
+function describeFailure(errorCode: string | null): string {
+  return FAILURES.get(errorCode ?? '') ?? 'The investigation failed for an unknown reason.'
+}
 
 export async function loadInvestigation(
   tenants: TenantDatabase,
@@ -162,7 +167,11 @@ export function formatReport(investigation: LoadedInvestigation): string {
   const { status, errorCode, report } = investigation
   const heading = formatHeading(investigation)
   if (status === 'failed') {
-    return `${heading}\n\n${FAILURES.get(errorCode ?? '') ?? 'The investigation failed for an unknown reason.'}`
+    return `${heading}\n\n${describeFailure(errorCode)}`
+  }
+  if (status === 'queued' && errorCode) {
+    const failure = describeFailure(errorCode).replace('The investigation failed', 'The last attempt failed')
+    return `${heading}\n\nThe investigation is waiting to start again. ${failure}`
   }
   const unfinished = UNFINISHED.get(status)
   if (unfinished) return `${heading}\n\n${unfinished}`

@@ -391,7 +391,7 @@ export const fixtures: Record<string, Fixture> = {
     appRow: (organizationId, ids) => ({ organization_id: organizationId, investigation_id: ids.investigations }),
     grants: { opspilot_api: ['insert'], opspilot_worker: ['select', 'update'] },
     insertable: { opspilot_api: ['organization_id', 'investigation_id'], opspilot_worker: [] },
-    updatable: { opspilot_api: [], opspilot_worker: ['status', 'finished_at'] },
+    updatable: { opspilot_api: [], opspilot_worker: ['status', 'finished_at', 'attempts', 'run_after', 'lease_token', 'lease_expires_at'] },
   },
   audit_events: {
     tenantColumn: 'organization_id',

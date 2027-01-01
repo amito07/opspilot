@@ -68,3 +68,34 @@ test('moves every row of an existing database into its day', async () => {
   )
   expect(rows[0]!.tables).toEqual(['telemetry.application_logs_20261201', 'telemetry.application_logs_20261202'])
 })
+
+// Goes on with the database of the test before.
+test('makes a job whose worker was lost claimable again, and leaves the others as they are', async () => {
+  await migrate((file) => file >= '0015' && file < '0020')
+  const statuses = ['queued', 'running', 'succeeded', 'failed']
+  await admin.query(
+    `with env as (select * from service_environments limit 1),
+      incident as (insert into incidents (organization_id, number, service_id, environment_id, title, severity, window_start, window_end)
+        select organization_id, 1, service_id, id, 'Slow', 'sev2', now() - interval '1 hour', now() from env returning *),
+      investigation as (insert into investigations (organization_id, incident_id)
+        select organization_id, id from incident, generate_series(1, 4) returning *),
+      numbered as (select *, row_number() over (order by id) as position from investigation)
+    insert into jobs (organization_id, investigation_id, status, created_at)
+      select organization_id, id, ($1::text[])[position], now() - position * interval '1 minute' from numbered`,
+    [statuses],
+  )
+  await migrate((file) => file.startsWith('0020'))
+
+  const jobs = () => admin.query('select status, attempts, lease_token is not null as held from jobs order by created_at desc')
+  expect((await jobs()).rows).toEqual([
+    { status: 'queued', attempts: 0, held: false },
+    { status: 'running', attempts: 1, held: true },
+    { status: 'succeeded', attempts: 0, held: false },
+    { status: 'failed', attempts: 0, held: false },
+  ])
+  const claims: { attempt: number }[] = []
+  for (let turn = 0; turn < 3; turn++) {
+    claims.push(...(await admin.query<{ attempt: number }>('select attempt from app.claim_job()')).rows)
+  }
+  expect(claims).toEqual([{ attempt: 2 }, { attempt: 1 }])
+})

@@ -269,6 +269,89 @@ test.each([
   ])
 })
 
+const cancel = (id: string, { cookie }: Member, body: object = {}) =>
+  send(http, 'post', `investigations/${id}/cancel`, cookie, body)
+
+/** As a worker that has claimed it. */
+async function setRunning(id: string) {
+  await queryAsAdmin(`update investigations set status = 'running', started_at = now() where id = $1`, [id])
+  await queryAsAdmin(
+    `update jobs set status = 'running', attempts = 1, lease_token = gen_random_uuid(),
+       lease_expires_at = now() + interval '1 minute' where investigation_id = $1`,
+    [id],
+  )
+}
+
+test.each(['queued', 'running', 'waiting to start again'])('cancels an investigation that is %s', async (state) => {
+  const workspace = await addWorkspace(http)
+  const { engineer } = workspace
+  const viewer = await join(http, workspace.id, 'viewer')
+  const incident = await create(http, workspace)
+  const { id } = (await start(http, engineer, incident.id, 'first').expect(201)).body as Investigation
+  if (state === 'running') await setRunning(id)
+  if (state === 'waiting to start again') {
+    await queryAsAdmin(`update investigations set error_code = 'llm_error' where id = $1`, [id])
+  }
+  const before = await stored(incident)
+  await cancel(id, viewer).expect(403)
+  const refused = await cancel(id, engineer, { planted: 1 }).expect(400)
+  expect(refused.body).toEqual(errorBody('invalid_request'))
+  expect(await stored(incident)).toEqual(before)
+
+  const body = (await cancel(id, engineer).expect(200)).body as Investigation
+  expect(body).toMatchObject({ id, incidentId: incident.id, status: 'cancelled', errorCode: null, finishedAt: TIME })
+  const after = await stored(incident)
+  expect(after).toEqual({
+    // The incident goes on.
+    status: 'investigating',
+    investigations: [{ id, status: 'cancelled', key: 'first', job: 'cancelled' }],
+    entries: [...before.entries, { action: 'investigation.cancelled', target: id, details: {} }],
+  })
+  const jobs = await queryAsAdmin(
+    'select lease_token, lease_expires_at, finished_at is not null as finished from jobs where investigation_id = $1',
+    [id],
+  )
+  expect(jobs).toEqual([{ lease_token: null, lease_expires_at: null, finished: true }])
+
+  // Again changes nothing.
+  expect((await cancel(id, engineer).expect(200)).body).toEqual(body)
+  expect(await stored(incident)).toEqual(after)
+  await start(http, engineer, incident.id, 'second').expect(201)
+})
+
+test('cancels only what has not ended, in its own organization', async () => {
+  const [workspace, elsewhere] = [await addWorkspace(http), await addWorkspace(http)]
+  const { engineer } = workspace
+  const incident = await create(http, workspace)
+  const { id } = (await start(http, engineer, incident.id, 'key').expect(201)).body as Investigation
+  const before = await stored(incident)
+  await cancel(id, elsewhere.engineer).expect(404)
+  await cancel(randomUUID(), engineer).expect(404)
+  expect((await cancel('planted', engineer).expect(404)).text).not.toContain('planted')
+  expect(await stored(incident)).toEqual(before)
+
+  for (const status of ['completed', 'inconclusive', 'failed']) {
+    await queryAsAdmin('update investigations set status = $1 where id = $2', [status, id])
+    expect((await cancel(id, engineer).expect(409)).body).toEqual(errorBody('investigation_finished'))
+    expect((await stored(incident)).entries).toEqual(before.entries)
+  }
+})
+
+test('a result that is being saved wins over cancelling', async () => {
+  const workspace = await addWorkspace(http)
+  const incident = await create(http, workspace)
+  const { id } = (await start(http, workspace.engineer, incident.id, 'key').expect(201)).body as Investigation
+  await setRunning(id)
+  const save = `update investigations set status = 'completed', finished_at = now() where id = $1`
+  const { answer } = await holding(save, id, async () => {
+    const waiting = cancel(id, workspace.engineer).then((response) => response)
+    await waitUntilBlocked('')
+    return { answer: waiting }
+  })
+  expect((await answer).status).toBe(409)
+  expect((await stored(incident)).investigations).toMatchObject([{ status: 'completed', job: 'running' }])
+})
+
 test('shows each status', async () => {
   const workspace = await addWorkspace(http)
   const viewer = await join(http, workspace.id, 'viewer')
