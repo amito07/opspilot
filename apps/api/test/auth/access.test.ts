@@ -207,8 +207,8 @@ test('refuses a page that shows another organization than the active one, before
     http.get(path).set('Cookie', cookies[role]!).set('X-Organization-Id', organization)
   await from('viewer', '/access/viewer', organizationId).expect(200)
   for (const path of ['/access/viewer', '/access/admin']) {
-    const { body } = await from('viewer', path, '01900000-0000-7000-8000-00000000000b').expect(409)
-    expect(body).toMatchObject({ error: { code: 'organization_changed' } })
+    const response = await from('viewer', path, '01900000-0000-7000-8000-00000000000b').expect(409)
+    expect(response.body).toMatchObject({ error: { code: 'organization_changed' } })
   }
   // Needed to find out what changed, and to switch.
   await from('viewer', '/access/signed-in', 'planted').expect(200)

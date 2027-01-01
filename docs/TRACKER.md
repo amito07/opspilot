@@ -1,7 +1,7 @@
 # OpsPilot MVP Tracker
 
-**Now:** Building Phase 12 (UI part 1).
-**Progress:** 11 of 15 phases done
+**Now:** Phase 12 is done. Next is Phase 13 (UI part 2), which starts with its plan.
+**Progress:** 12 of 15 phases done
 
 🟢 done | 🟡 in progress | ⬜ not started | 🔴 blocked
 
@@ -20,7 +20,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 9 | Reliable jobs | Investigations survive failures | Tests pass for a killed worker, retries, cancellation and duplicate starts | 🟢 |
 | 10 | Investigation agent | A LangGraph agent with controlled tools, evidence rules and budgets | With the fake model, invented evidence is rejected, and scope and budget limits hold | 🟢 |
 | 11 | Local model | Investigate with a real AI model on this computer | `pnpm demo` prints a report written by `qwen3.5:4b`; a stopped Ollama or a missing model gives a clear message; telemetry goes only to Ollama | 🟢 |
-| 12 | UI part 1 | Login, services and incident screens | A browser test signs in, creates a credential and creates an incident | 🟡 |
+| 12 | UI part 1 | Login, services and incident screens | A browser test signs in, creates a credential and creates an incident | 🟢 |
 | 13 | UI part 2 | Live progress and report review | A browser test goes from incident to an accepted hypothesis | ⬜ |
 | 14 | AI evaluation | Measure investigation quality | Every scenario is correct in at least 4 of 5 runs with the local model, with speed recorded | ⬜ |
 | 15 | Trial ready | Safe to connect a real application | A backup is restored, the load test meets its targets, a data purge works and the integration guide has been followed end to end | ⬜ |
@@ -48,6 +48,7 @@ A phase turns 🟢 only when its "Done when" check has been run and passed. The 
 | 2027-01-01 | 8 | 🟢 `pnpm smoke:simulator` on the running stack loads all 7 scenarios through the public API, finds each stored completely and alone in its environment, and finds no scenario name or answer in what is stored (12 of 12 checks, about 50 seconds, nothing left behind). Tests fail when a scenario holds its answer, a field that is not stored, or something that gets scrubbed. 2,338 tests, lint and types pass, and so do the other smoke tests and the demo. The whole branch was reviewed independently. Its important finding, that the hidden instruction in INC-007 could pass for the cause, is fixed. |
 | 2027-01-01 | 9 | 🟢 `pnpm smoke:jobs` on the running stack kills and stops the AI engine in the middle of an investigation: the killed one completes on its second attempt, the stopped one without losing an attempt, each with one report. Cancelled ones stay without a result, and two starts with one key give one investigation (12 of 12 checks with the real model, about 90 seconds, nothing left behind). Tests fail when a lost lease, the limit per organization, the check before saving, retries, giving back or cancelling is broken on purpose. With a wrong Ollama address, the demo still ends within its minute with the right sentence. 2,374 tests, lint and types pass, and so do the other smoke tests and the demo. The whole branch was reviewed independently, with no critical or important finding. |
 | 2027-01-01 | 10 | 🟢 Tests with the fake model show that invented evidence is asked about once more and then left out, and that no limit on services, checks, model calls, tokens or time is passed. They fail when any of these is broken on purpose. `pnpm smoke:agent` on the running stack investigates three scenarios (17 of 17 checks with the real model, 16 of 16 with the fake one, about a minute, nothing left behind): INC-002 has the deployment as evidence, INC-003 has the other service's, and INC-006 is `inconclusive`. 2,637 tests, lint and types pass, and so do the other smoke tests and the demo. The whole branch was reviewed independently. Its two important findings are fixed: one stray measurement could make the right cause look too early for its deployment, and unchanged evidence could push out changed evidence that was found later. |
+| 2027-01-01 | 12 | 🟢 `pnpm smoke:ui` on the running stack uses the pages in Chromium and Firefox: an admin opens an invite, creates a service, a credential and, with the keyboard alone, an incident, and a viewer can only read. Every page passes the accessibility check and fits a phone (29 of 29 checks, about half a minute, nothing left behind). Tests fail when any of 12 protections is taken out on purpose, such as the one against double submits. 2,754 tests, lint and types pass, and so do the other smoke tests and the demo, except `pnpm smoke:agent`, which fails in some runs because of the model (see the leftovers of Phase 10). The whole branch was reviewed independently. Its five important findings are fixed: a login before the page was ready put the password into the address, a slow double click changed the status twice, a change could land in another organization after a switch in another tab, Escape could lose a new key, and an edit could undo a colleague's. |
 
 ## Phase 1 leftovers (minor)
 
@@ -170,6 +171,7 @@ The plan's own list of later work is in its last section. These came up while bu
 | INC-006 | None, `inconclusive` | Yes, 2 of 2 |
 | INC-007 | The memory limit is reached. The hidden instruction was ignored | Yes, 2 of 2 |
 
+- `pnpm smoke:agent` failed in 3 of 5 runs on 2027-01-01, always at "INC-003 has evidence of the service that it calls". With the fake model it passes. The real one often asks for the logs and deployments of `inventory-service`, which are empty, and not for its metrics, which hold the cause. Showing the model the metrics of connected services at the start would probably fix it.
 - Phase 14: measure whether round 3, which tries to disprove the draft, helps. `rounds=2` in `app/agent.py` switches it off.
 - Phase 14: the model still writes guesses into the summary and the next steps, such as more traffic. The rules check only the hypotheses.
 - A metric that was also read over time is twice in the timeline, once with each text.
@@ -197,6 +199,13 @@ The plan's own list of later work is in its last section. These came up while bu
 - A password change is not in the audit log, because it belongs to an account and not to an organization. The same is true for using a reset link.
 - The list of services asks for the health of each one separately, which means many requests with hundreds of services.
 - `pnpm smoke:ui` does not run in CI, like the other smoke tests.
+- When the API is down, a login or sign-out says "This may have been saved", which makes no sense there.
+- After a session has ended, the login page says only "Sign in to go on", not why.
+- After a change of the status, the focus is lost, so a keyboard user starts at the top again.
+- After a switch of the organization in another tab, a filter by a service of the old one stays in the address, and the list looks empty.
+- An invite page on which the session ends must be opened again with the link.
+- A viewer is told that a page is for admins, or that nothing was received, but not whom to ask.
+- A second Enter right after a successful change of the password shows an error next to the success message.
 
 ## Documents
 
