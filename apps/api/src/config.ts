@@ -3,9 +3,12 @@ export interface AppConfig {
   databaseUrl: string
   /** Where the web app runs, exactly as browsers send it in `Origin`. */
   webOrigin: string
+  /** How many telemetry records one credential may send in a minute. */
+  recordsPerMinute: number
 }
 
 const DEFAULT_PORT = '3001'
+const DEFAULT_RECORDS_PER_MINUTE = '6000'
 const DEFAULT_WEB_ORIGIN = 'http://localhost:3000'
 
 export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
@@ -21,5 +24,11 @@ export function loadConfig(env: NodeJS.ProcessEnv): AppConfig {
     throw new Error('WEB_ORIGIN must be an origin, such as https://app.example.com')
   }
 
-  return { port, databaseUrl, webOrigin }
+  const recordsPerMinute = Number(env.INGESTION_RECORDS_PER_MINUTE?.trim() || DEFAULT_RECORDS_PER_MINUTE)
+  // One request can hold 500 records. A lower limit would refuse it forever.
+  if (!Number.isInteger(recordsPerMinute) || recordsPerMinute < 500 || recordsPerMinute > 1_000_000) {
+    throw new Error('INGESTION_RECORDS_PER_MINUTE must be 500-1000000')
+  }
+
+  return { port, databaseUrl, webOrigin, recordsPerMinute }
 }

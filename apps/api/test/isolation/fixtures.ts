@@ -123,6 +123,25 @@ export const fixtures: Record<string, Fixture> = {
     updatable: { opspilot_api: ['revoked_at'], opspilot_worker: [] },
     hidden: { opspilot_api: ['secret_hash'] },
   },
+  ingestion_usage: {
+    tenantColumn: 'organization_id',
+    parents: ['integration_credentials'],
+    row: (organizationId, ids) => ({
+      organization_id: organizationId,
+      credential_id: ids.integration_credentials,
+      window_start: new Date(),
+      records: 1,
+      last_used_at: new Date(),
+    }),
+    change: () => ({ records: 2 }),
+    bulkChange: () => ({ records: 2 }),
+    grants: { opspilot_api: ['select', 'insert', 'update'], opspilot_worker: [] },
+    insertable: {
+      opspilot_api: ['organization_id', 'credential_id', 'window_start', 'records', 'last_used_at'],
+      opspilot_worker: [],
+    },
+    updatable: { opspilot_api: ['window_start', 'records', 'last_used_at'], opspilot_worker: [] },
+  },
   application_logs: {
     tenantColumn: 'organization_id',
     parents: ['service_environments'],

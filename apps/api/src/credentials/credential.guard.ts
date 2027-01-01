@@ -9,6 +9,7 @@ import { parseKey } from './credential-key.js'
 
 /** What a verified credential gives access to. */
 export interface CredentialScope {
+  credentialId: string
   organizationId: string
   serviceId: string
   environmentId: string
@@ -17,8 +18,8 @@ export interface CredentialScope {
 
 export type CredentialRequest = IncomingMessage & { credential: CredentialScope }
 
-/** The capability a route needs. Without one, the guard refuses every request. */
-export const RequiresCapability = Reflector.createDecorator<Capability>()
+/** The capability a route needs, or `any`. Without a declaration, the guard refuses every request. */
+export const RequiresCapability = Reflector.createDecorator<Capability | 'any'>()
 
 @Injectable()
 export class CredentialGuard implements CanActivate {
@@ -32,7 +33,8 @@ export class CredentialGuard implements CanActivate {
     const scope = await this.findScope(takeKey(request))
     // The same answer for every cause, so that it reveals nothing about the key.
     if (!scope) throw new ApiError(401, 'invalid_credential', 'A valid ingestion credential is required')
-    if (!scope.capabilities.includes(this.reflector.get(RequiresCapability, context.getHandler()))) {
+    const needed = this.reflector.get(RequiresCapability, context.getHandler())
+    if (needed !== 'any' && !scope.capabilities.includes(needed)) {
       throw new ApiError(403, 'missing_capability', 'The credential does not allow this kind of data')
     }
     request.credential = scope
@@ -43,7 +45,7 @@ export class CredentialGuard implements CanActivate {
     const parsed = parseKey(key)
     if (!parsed) return undefined
     const { rows } = await this.pool.query<CredentialScope>(
-      `select organization_id as "organizationId", service_id as "serviceId",
+      `select credential_id as "credentialId", organization_id as "organizationId", service_id as "serviceId",
          environment_id as "environmentId", capabilities
        from app.find_credential($1, $2)`,
       [parsed.keyId, parsed.secretHash],

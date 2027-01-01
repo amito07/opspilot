@@ -25,7 +25,7 @@ export class AppModule {
         ServicesModule,
         CredentialsModule,
         IncidentsModule,
-        IngestionModule,
+        IngestionModule.register(config.recordsPerMinute),
       ],
       controllers: [HealthController],
       providers: [{ provide: APP_FILTER, useClass: ErrorFilter }],

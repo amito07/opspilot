@@ -9,7 +9,7 @@ let app: NestExpressApplication
 let http: Http
 
 beforeAll(async () => {
-  ;({ app, http } = await startApp(configureApp))
+  ;({ app, http } = await startApp(configureApp, [], { recordsPerMinute: 1_000_000 }))
 })
 
 afterEach(() => {

@@ -60,8 +60,10 @@ test('creates an organization, service, environment and credential', async () =>
 
   expect(service).toMatchObject({ name: 'payment-service' })
   expect(environment).toMatchObject({ name: 'production', service_id: service!.id })
+  const [credential] = await rowsOf('integration_credentials', organizationId)
   expect(await find(keyId, secretHash)).toEqual([
     {
+      credential_id: credential!.id,
       organization_id: organizationId,
       service_id: service!.id,
       environment_id: environment!.id,

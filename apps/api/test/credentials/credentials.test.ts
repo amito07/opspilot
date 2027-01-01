@@ -69,6 +69,7 @@ interface Credential {
   createdAt: string
   expiresAt: string | null
   revokedAt: string | null
+  lastUsedAt: string | null
 }
 
 async function create({ admin, service, environment }: Workspace, changes: object = {}) {
@@ -116,9 +117,35 @@ test('a new key sends telemetry', async () => {
     createdAt: expect.stringMatching(/^\d{4}-.*Z$/) as string,
     expiresAt: null,
     revokedAt: null,
+    lastUsedAt: null,
   })
   expect((await ingest(key).expect(202)).body).toEqual({ accepted: 1, duplicates: 0, rejected: [] })
-  expect(await list(workspace)).toEqual([credential])
+  expect(await list(workspace)).toEqual([{ ...credential, lastUsedAt: expect.any(String) as string }])
+})
+
+test('shows when a key was last used', async () => {
+  const workspace = await addWorkspace()
+  const { id, key } = await create(workspace)
+  const lastUsed = async () => (await list(workspace))[0]!.lastUsedAt
+  const connect = () => http.post('/v1/integrations/test').set('Authorization', `Bearer ${key}`)
+
+  await http.post('/v1/ingestion/metrics').set('Authorization', `Bearer ${key}`).send({ records: [{}] }).expect(403)
+  await http.post('/v1/ingestion/logs').set('Authorization', `Bearer ${key}`).send({ records: [] }).expect(400)
+  expect(await lastUsed()).toBeNull()
+
+  const startedAt = Date.now()
+  await connect().expect(200)
+  const first = Date.parse((await lastUsed())!)
+  expect(Math.abs(first - startedAt)).toBeLessThan(60_000) // two clocks
+  await ingest(key).expect(202)
+  const second = Date.parse((await lastUsed())!)
+  expect(second).toBeGreaterThan(first)
+
+  // It still shows after the key was revoked.
+  const revoked = (await revoke(workspace, id).expect(200)).body as Credential
+  expect(Date.parse(revoked.lastUsedAt!)).toBe(second)
+  await connect().expect(401)
+  expect(Date.parse((await lastUsed())!)).toBe(second)
 })
 
 test('a key expires after the given number of days', async () => {
@@ -161,7 +188,8 @@ test('a revoked key stops working at once', async () => {
   await ingest(key).expect(202)
 
   const first = (await revoke(workspace, created.id).expect(200)).body as Credential
-  expect(first).toEqual({ ...created, status: 'revoked', revokedAt: expect.stringMatching(/^\d{4}-.*Z$/) as string })
+  const time = expect.stringMatching(/^\d{4}-.*Z$/) as string
+  expect(first).toEqual({ ...created, status: 'revoked', revokedAt: time, lastUsedAt: time })
   expect((await ingest(key).expect(401)).body).toMatchObject({ error: { code: 'invalid_credential' } })
   const after = await stateOf(workspace.id)
 

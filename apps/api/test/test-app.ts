@@ -28,7 +28,7 @@ export async function startApp(
   config: Partial<AppConfig> = {},
 ): Promise<{ app: NestExpressApplication; http: Http }> {
   const module = await Test.createTestingModule({
-    imports: [AppModule.register({ port: 0, databaseUrl: APP_DATABASE_URL, webOrigin: WEB_ORIGIN, ...config })],
+    imports: [AppModule.register({ port: 0, databaseUrl: APP_DATABASE_URL, webOrigin: WEB_ORIGIN, recordsPerMinute: 6000, ...config })],
     controllers,
   }).compile()
   const app = module.createNestApplication<NestExpressApplication>({

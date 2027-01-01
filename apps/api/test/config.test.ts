@@ -4,7 +4,7 @@ import { loadConfig } from '../src/config.js'
 const url = 'postgresql://u:p@127.0.0.1:5434/db'
 
 test('has defaults for everything but the database', () => {
-  expect(loadConfig({ DATABASE_URL: url })).toEqual({ port: 3001, databaseUrl: url, webOrigin: 'http://localhost:3000' })
+  expect(loadConfig({ DATABASE_URL: url })).toEqual({ port: 3001, databaseUrl: url, webOrigin: 'http://localhost:3000', recordsPerMinute: 6000 })
 })
 
 test('reads API_PORT', () => {

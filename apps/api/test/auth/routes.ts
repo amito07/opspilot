@@ -40,4 +40,5 @@ export const ROUTES = {
   'POST v1/hypotheses/:id/reviews': 'engineer',
   'POST v1/ingestion/logs': 'credential',
   'POST v1/ingestion/metrics': 'credential',
+  'POST v1/integrations/test': 'credential',
 }

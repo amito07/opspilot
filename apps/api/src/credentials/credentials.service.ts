@@ -29,6 +29,7 @@ export interface Credential {
   createdAt: Date
   expiresAt: Date | null
   revokedAt: Date | null
+  lastUsedAt: Date | null
 }
 
 @Injectable()
@@ -148,6 +149,7 @@ async function readCredentials(
   const rows = await trx
     .selectFrom('integration_credentials as c')
     .innerJoin('service_environments as e', 'e.id', 'c.environment_id')
+    .leftJoin('ingestion_usage as u', 'u.credential_id', 'c.id')
     .select([
       'c.id',
       'c.key_id as keyId',
@@ -160,6 +162,7 @@ async function readCredentials(
       'c.created_at as createdAt',
       'c.expires_at as expiresAt',
       'c.revoked_at as revokedAt',
+      'u.last_used_at as lastUsedAt',
     ])
     .where(column, '=', value)
     .orderBy('c.created_at', 'desc')

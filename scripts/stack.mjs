@@ -24,6 +24,7 @@ const TABLES = [
   'incidents',
   'metric_samples',
   'application_logs',
+  'ingestion_usage',
   'integration_credentials',
   'service_environments',
   'services',
@@ -148,7 +149,7 @@ export function removalSql(organizationId) {
   // The locks wait for a batch, a result, a joining member or a reset that is being saved right now, and refuse any
   // later one. Otherwise its rows could appear after their table was emptied, and the removal would fail.
   const locks = [
-    ...['service_environments', 'investigations'].map((table) => `select from ${table} where ${owned(table)} for update;`),
+    ...['integration_credentials', 'service_environments', 'investigations'].map((table) => `select from ${table} where ${owned(table)} for update;`),
     // The same order as in the API: a new invite locks the organization, and an acceptance the invite.
     `select from organizations where ${owned('organizations')} for no key update;`,
     ...['invites', 'organization_members'].map((table) => `select from ${table} where ${owned(table)} for update;`),

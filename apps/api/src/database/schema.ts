@@ -62,6 +62,16 @@ export interface IntegrationCredentialsTable {
   revoked_at: OptionalDate
 }
 
+export interface IngestionUsageTable {
+  id: Generated<string>
+  organization_id: string
+  credential_id: string
+  /** The start of the minute in which `records` were counted. */
+  window_start: Date
+  records: number
+  last_used_at: Date
+}
+
 interface TelemetryTable {
   id: Generated<string>
   organization_id: string
@@ -219,6 +229,7 @@ export interface Database {
   services: ServicesTable
   service_environments: ServiceEnvironmentsTable
   integration_credentials: IntegrationCredentialsTable
+  ingestion_usage: IngestionUsageTable
   application_logs: ApplicationLogsTable
   metric_samples: MetricSamplesTable
   incidents: IncidentsTable

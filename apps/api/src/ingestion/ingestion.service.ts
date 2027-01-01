@@ -1,11 +1,12 @@
 import { randomUUIDv7 } from 'node:crypto'
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { Injectable } from '@nestjs/common'
+import { Inject, Injectable } from '@nestjs/common'
 import type { InsertResult, Transaction } from 'kysely'
 import type { CredentialScope } from '../credentials/credential.guard.js'
 import type { Database } from '../database/schema.js'
 import { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
+import { useQuota } from './quota.js'
 import { type Keyed, type Parsed, parseLog, parseMetric, type Reason } from './records.js'
 
 export interface IngestionResult {
@@ -16,6 +17,15 @@ export interface IngestionResult {
   rejected: { index: number; reason: Reason }[]
 }
 
+/** What a credential is for. */
+export interface Connection {
+  service: { id: string; name: string }
+  environment: { id: string; name: string }
+  capabilities: string[]
+}
+
+export const RECORDS_PER_MINUTE = Symbol('RECORDS_PER_MINUTE')
+
 type Stored<T> = Keyed<T> & { id: string }
 
 const MAX_RECORDS = 500
@@ -24,7 +34,28 @@ const ENVELOPE_FIELDS = new Set(['records', 'serviceId', 'environment', 'organiz
 
 @Injectable()
 export class IngestionService {
-  constructor(private readonly tenants: TenantDatabase) {}
+  constructor(
+    private readonly tenants: TenantDatabase,
+    @Inject(RECORDS_PER_MINUTE) private readonly recordsPerMinute: number,
+  ) {}
+
+  /** Counts as a use of the credential, but takes nothing of its limit. */
+  testConnection(scope: CredentialScope): Promise<Connection> {
+    return this.tenants.run(scope.organizationId, async (trx) => {
+      await useQuota(trx, scope, 0, this.recordsPerMinute)
+      const { service, environment } = await trx
+        .selectFrom('service_environments as e')
+        .innerJoin('services as s', 's.id', 'e.service_id')
+        .select(['s.name as service', 'e.name as environment'])
+        .where('e.id', '=', scope.environmentId)
+        .executeTakeFirstOrThrow()
+      return {
+        service: { id: scope.serviceId, name: service },
+        environment: { id: scope.environmentId, name: environment },
+        capabilities: scope.capabilities,
+      }
+    })
+  }
 
   storeLogs(scope: CredentialScope, body: unknown): Promise<IngestionResult> {
     return this.store(scope, body, parseLog, (trx, records) => {
@@ -60,6 +91,9 @@ export class IngestionService {
     insert: (trx: Transaction<Database>, records: Stored<T>[]) => Promise<InsertResult>,
   ): Promise<IngestionResult> {
     const { records, environments } = readEnvelope(body, scope)
+    // Before the records are read, because that takes the most work. And in a transaction of its own, so that the
+    // other batches of the credential need not wait until this one is stored.
+    await this.tenants.run(scope.organizationId, (trx) => useQuota(trx, scope, records.length, this.recordsPerMinute))
 
     const now = new Date()
     const good: Keyed<T>[] = []
