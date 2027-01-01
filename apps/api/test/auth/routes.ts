@@ -23,6 +23,7 @@ export const ROUTES = {
   'POST v1/services': 'admin',
   'GET v1/services/:id': 'viewer',
   'PATCH v1/services/:id': 'admin',
+  'PUT v1/services/:id/attributes': 'admin',
   'POST v1/services/:id/environments': 'admin',
   'POST v1/services/:id/credentials': 'admin',
   'GET v1/services/:id/credentials': 'admin',

@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Param, Patch, Post, Req } from '@nestjs/common'
+import { Body, Controller, Get, Param, Patch, Post, Put, Req } from '@nestjs/common'
 import { Access, type SessionRequest } from '../auth/access.guard.js'
 import { invalidField, readBody, readId, readSlug } from '../http/input.js'
+import { isAllowedName, MAX_CUSTOM_ATTRIBUTES } from '../redaction/custom-attributes.js'
 import { ServicesService } from './services.service.js'
 
 const MAX_ENVIRONMENTS = 20
@@ -38,6 +39,14 @@ export class ServicesController {
     return this.services.rename(session.organizationId!, session.userId, serviceId, name)
   }
 
+  @Put(':id/attributes')
+  @Access('admin')
+  setAttributes(@Req() { session }: SessionRequest, @Param('id') id: string, @Body() body: unknown) {
+    const serviceId = readId(id, 'id')
+    const names = readAttributeNames(readBody(body, ['attributes']).attributes)
+    return this.services.setAttributes(session.organizationId!, session.userId, serviceId, names)
+  }
+
   @Post(':id/environments')
   @Access('admin')
   addEnvironment(@Req() { session }: SessionRequest, @Param('id') id: string, @Body() body: unknown) {
@@ -45,6 +54,16 @@ export class ServicesController {
     const name = readSlug(readBody(body, ['name']).name, 'name')
     return this.services.addEnvironment(session.organizationId!, session.userId, serviceId, name)
   }
+}
+
+function readAttributeNames(value: unknown): string[] {
+  // The length comes first, so that the other steps only handle small input.
+  if (Array.isArray(value) && value.length <= MAX_CUSTOM_ATTRIBUTES) {
+    const names = value.filter((name): name is string => typeof name === 'string' && isAllowedName(name))
+    if (new Set(names).size === value.length) return names
+  }
+  const rule = `must be a list of up to ${MAX_CUSTOM_ATTRIBUTES} different names of attributes`
+  throw invalidField('attributes', `${rule}. Names for credentials, SQL, headers and bodies are not allowed`)
 }
 
 function readEnvironments(value: unknown): string[] {

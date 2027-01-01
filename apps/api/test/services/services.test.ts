@@ -85,6 +85,7 @@ test('an admin creates a service with its environments', async () => {
     id: anyId,
     name: 'payment-service',
     createdAt: expect.stringMatching(/^\d{4}-.*Z$/) as string,
+    attributes: [],
     environments: ['dev', 'production', 'staging'].map((name) => ({ id: anyId, name })),
   })
   expect((await send('get', `services/${first.id}`, viewer).expect(200)).body).toEqual(first)

@@ -18,6 +18,7 @@ export type AuditAction =
   | 'password_reset.used'
   | 'service.created'
   | 'service.renamed'
+  | 'service.attributes_changed'
   | 'environment.created'
   | 'credential.created'
   | 'credential.revoked'

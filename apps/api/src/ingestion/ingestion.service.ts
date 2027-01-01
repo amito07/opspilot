@@ -101,14 +101,18 @@ export class IngestionService {
     source: Capability,
     scope: CredentialScope,
     body: unknown,
-    parse: (input: unknown, now: Date) => Parsed<T>,
+    parse: (input: unknown, now: Date, extraNames: readonly string[]) => Parsed<T>,
     insert: (trx: Transaction<Database>, records: Stored<T>[]) => Promise<InsertResult>,
     seriesOf?: (record: T) => Buffer,
   ): Promise<IngestionResult> {
     const { records, environments } = readEnvelope(body, scope)
     // Before the records are read, because that takes the most work. And in a transaction of its own, so that the
     // other batches of the credential need not wait until this one is stored.
-    await this.tenants.run(scope.organizationId, (trx) => useQuota(trx, scope, records.length, this.recordsPerMinute))
+    const extraNames = await this.tenants.run(scope.organizationId, async (trx) => {
+      await useQuota(trx, scope, records.length, this.recordsPerMinute)
+      const service = trx.selectFrom('services').select('attributes').where('id', '=', scope.serviceId)
+      return (await service.executeTakeFirstOrThrow()).attributes
+    })
 
     const now = new Date()
     let good: { index: number; record: Keyed<T> }[] = []
@@ -116,7 +120,7 @@ export class IngestionService {
     for (const [index, input] of records.entries()) {
       // Reading a large batch takes long, so other requests get a turn between two records.
       if (index > 0) await nextTurn()
-      const parsed = parse(input, now)
+      const parsed = parse(input, now, extraNames)
       if ('record' in parsed) good.push({ index, record: parsed.record })
       else rejected.push({ index, reason: parsed.reason })
     }

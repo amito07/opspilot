@@ -16,6 +16,8 @@ export interface Service {
   id: string
   name: string
   createdAt: Date
+  /** What it may send in addition to the fixed list of attributes. */
+  attributes: string[]
   environments: Environment[]
 }
 
@@ -69,6 +71,30 @@ export class ServicesService {
     })
   }
 
+  /** Replaces the whole list. The next batch of the service uses it. */
+  setAttributes(organizationId: string, callerId: string, serviceId: string, names: string[]): Promise<Service> {
+    return this.change(organizationId, callerId, async (trx) => {
+      const service = await readService(trx, serviceId)
+      const attributes = names.toSorted()
+      const added = attributes.filter((name) => !service.attributes.includes(name))
+      const removed = service.attributes.filter((name) => !attributes.includes(name))
+      if (added.length === 0 && removed.length === 0) return service
+      await trx
+        .updateTable('services')
+        .set({ attributes, updated_at: sql<Date>`now()` })
+        .where('id', '=', service.id)
+        .execute()
+      await recordAudit(trx, {
+        organizationId,
+        actor: { type: 'user', id: callerId },
+        action: 'service.attributes_changed',
+        targetId: service.id,
+        details: { added, removed },
+      })
+      return { ...service, attributes }
+    })
+  }
+
   addEnvironment(organizationId: string, callerId: string, serviceId: string, name: string): Promise<Environment> {
     return this.change(organizationId, callerId, async (trx) => {
       // The ID as the database writes it, because the given one can have capitals.
@@ -112,7 +138,7 @@ export class ServicesService {
 async function readServices(trx: Transaction<Database>, serviceId?: string): Promise<Service[]> {
   const services = await trx
     .selectFrom('services')
-    .select(['id', 'name', 'created_at as createdAt'])
+    .select(['id', 'name', 'created_at as createdAt', 'attributes'])
     .$if(serviceId !== undefined, (select) => select.where('id', '=', serviceId!))
     .orderBy('name')
     .execute()

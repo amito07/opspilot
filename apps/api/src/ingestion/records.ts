@@ -102,11 +102,12 @@ class Rejection extends Error {
   }
 }
 
+// `extraNames` are the attributes that an admin lets the service send.
 // In each parser the order of the fields decides which reason a record with several faults gets.
-export function parseLog(input: unknown, now: Date): Parsed<LogRecord> {
+export function parseLog(input: unknown, now: Date, extraNames?: readonly string[]): Parsed<LogRecord> {
   return parse(input, LOG_FIELDS, (fields) => ({
     timestamp: readTimestamp(fields.timestamp, now),
-    attributes: readAttributes(fields.attributes),
+    attributes: readAttributes(fields.attributes, extraNames),
     severity: readSeverity(fields.severity),
     message: readMessage(fields.message),
     traceId: readId(fields.traceId, TRACE_ID, 'invalid_trace_id'),
@@ -114,10 +115,10 @@ export function parseLog(input: unknown, now: Date): Parsed<LogRecord> {
   }))
 }
 
-export function parseMetric(input: unknown, now: Date): Parsed<MetricRecord> {
+export function parseMetric(input: unknown, now: Date, extraNames?: readonly string[]): Parsed<MetricRecord> {
   return parse(input, METRIC_FIELDS, (fields) => ({
     timestamp: readTimestamp(fields.timestamp, now),
-    attributes: readAttributes(fields.attributes),
+    attributes: readAttributes(fields.attributes, extraNames),
     name: readName(fields.name),
     type: readType(fields.type),
     value: readValue(fields.value),
@@ -194,11 +195,11 @@ export function toMilliseconds(text: string): number | null {
   return asUtc + milliseconds + (sign === '-' ? offset : -offset)
 }
 
-function readAttributes(value: unknown): Record<string, AttributeValue> {
+function readAttributes(value: unknown, extraNames?: readonly string[]): Record<string, AttributeValue> {
   if (value === undefined || value === null) return {}
   if (!isObject(value)) throw new Rejection('invalid_attributes')
   if (Object.keys(value).length > MAX_ATTRIBUTES) throw new Rejection('too_many_attributes')
-  return filterAttributes(value)
+  return filterAttributes(value, extraNames)
 }
 
 function readSeverity(value: unknown): Severity {

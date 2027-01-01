@@ -1,3 +1,4 @@
+import { isAllowedName } from './custom-attributes.js'
 import { scrub } from './scrub.js'
 import { replaceIds } from './urls.js'
 
@@ -45,11 +46,17 @@ function isHarmless(value: number): boolean {
   return Number.isFinite(value) && scrub(String(value)) === String(value)
 }
 
-/** Keeps the listed attributes, with their text scrubbed. Everything else is dropped. */
-export function filterAttributes(input: Record<string, unknown>): Record<string, AttributeValue> {
+/**
+ * Keeps the listed attributes, with their text scrubbed. Everything else is dropped. `extraNames` are those that an
+ * admin has added. They are checked again, because one may have been added before it was forbidden.
+ */
+export function filterAttributes(
+  input: Record<string, unknown>,
+  extraNames: readonly string[] = [],
+): Record<string, AttributeValue> {
   const kept: Record<string, AttributeValue> = {}
   // Looping over the list, not the input, means that names such as `__proto__` have no effect.
-  for (const name of ALLOWED) {
+  for (const name of [...ALLOWED, ...extraNames.filter(isAllowedName)]) {
     const value = Object.hasOwn(input, name) ? input[name] : undefined
     if (typeof value === 'string') kept[name] = scrubValue(name, value)
     else if (typeof value === 'boolean' || (typeof value === 'number' && isHarmless(value))) kept[name] = value

@@ -38,6 +38,8 @@ export interface ServicesTable {
   name: string
   created_at: Generated<Date>
   updated_at: Generated<Date>
+  /** Names of attributes that the service may send in addition to the fixed list. */
+  attributes: Generated<string[]>
 }
 
 export interface ServiceEnvironmentsTable {

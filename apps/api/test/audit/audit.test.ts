@@ -40,7 +40,7 @@ afterAll(async () => {
   await Promise.all([app.close(), operatorPool.end()])
 })
 
-type Method = 'get' | 'post' | 'patch' | 'delete'
+type Method = 'get' | 'post' | 'patch' | 'put' | 'delete'
 
 function send(method: Method, path: string, cookie: string, body?: object) {
   return http[method](`/v1/${path}`).set('Origin', WEB_ORIGIN).set('Cookie', cookie).send(body)
@@ -217,6 +217,15 @@ const CHANGES: Record<string, (workspace: Workspace) => Change | Promise<Change>
       action: 'service.renamed',
       target: () => id,
       details: { from: 'search', to: 'search-v2' },
+    }
+  },
+  'PUT v1/services/:id/attributes': async (workspace) => {
+    const { id } = await addService(workspace)
+    return {
+      request: () => send('put', `services/${id}/attributes`, workspace.admin.cookie, { attributes: ['tenant.plan'] }),
+      action: 'service.attributes_changed',
+      target: () => id,
+      details: { added: ['tenant.plan'], removed: [] },
     }
   },
   'POST v1/services/:id/environments': async (workspace) => {

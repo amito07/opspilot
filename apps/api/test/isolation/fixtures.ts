@@ -82,7 +82,7 @@ export const fixtures: Record<string, Fixture> = {
     bulkChange: () => ({ updated_at: new Date(0) }),
     grants: { opspilot_api: ['select', 'insert', 'update'], opspilot_worker: ['select'] },
     insertable: { opspilot_api: 'all', opspilot_worker: [] },
-    updatable: { opspilot_api: ['name', 'updated_at'], opspilot_worker: [] },
+    updatable: { opspilot_api: ['name', 'updated_at', 'attributes'], opspilot_worker: [] },
   },
   service_environments: {
     tenantColumn: 'organization_id',
