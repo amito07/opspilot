@@ -446,6 +446,15 @@ async def test_says_when_something_started(worker, telemetry):
     assert metric.summary.endswith("outside its earlier range from 10:08")
 
 
+async def test_knows_whether_something_began_or_was_there_before(worker, telemetry):
+    telemetry.log("old", BEFORE)
+    for _ in range(9):
+        telemetry.log("old")
+    telemetry.log("new")
+    items = await logs(worker, telemetry.scope)
+    assert {item.excerpt: item.is_start for item in items} == {"old": False, "new": True}
+
+
 async def test_keeps_severities_apart(worker, telemetry):
     telemetry.log("x")
     telemetry.log("x", severity="WARN")

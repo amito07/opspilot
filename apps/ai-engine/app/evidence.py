@@ -213,6 +213,8 @@ class Evidence:
     first_at: datetime
     # The same for the same finding, so that it is listed only once.
     key: str
+    # Whether it began at `first_at`. Otherwise that is only the first time seen in the window.
+    is_start: bool = True
 
 
 @dataclass(frozen=True)
@@ -273,6 +275,7 @@ async def search_logs(
                 changed=row["changed"],
                 first_at=row["first_at"],
                 key=f"logs:{scope.service_id}:{severity}:{pattern}",
+                is_start=row["count_before"] == 0,
             )
         )
     return Found(items, _group_count(rows))
@@ -323,6 +326,7 @@ async def get_metric_timeseries(
                 source_ids=evidence.source_ids,
                 changed=evidence.changed,
                 first_at=evidence.first_at,
+                is_start=evidence.is_start,
                 key=f"series:{evidence.key}",
             )
         )
@@ -516,6 +520,7 @@ def _metric_evidence(row: DictRow, scope: Scope) -> Evidence:
         source_ids=row["source_ids"],
         changed=row["changed"],
         first_at=row["outside_from"] or row["window_first_at"],
+        is_start=row["outside_from"] is not None,
         key=f"metrics:{scope.service_id}:{json.dumps(names)}",
     )
 

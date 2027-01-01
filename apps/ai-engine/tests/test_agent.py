@@ -252,6 +252,26 @@ async def test_leaves_out_causes_that_did_not_change_with_their_summary(worker, 
     assert provider.kinds == ["checks", "answer"]  # nothing is left to disprove
 
 
+async def test_asks_again_when_the_deployment_came_too_late(worker, telemetry):
+    telemetry.log("fine", BEFORE, severity="INFO")
+    telemetry.metric("disk", 0.5, BEFORE)
+    telemetry.metric("disk", 0.9, START)
+    telemetry.deployment("v2", START + timedelta(minutes=12))
+    blaming = answer_with(
+        hypothesis(statement="v2 did it", strength="strong", supports=["E1", "E2"])
+    )
+    provider = ScriptedProvider(blaming, answer_with(hypothesis(statement="The disk is full")))
+    _, outcome = await run(worker, telemetry, provider)
+    assert provider.kinds == ["checks", "answer", "answer", "checks"]
+    assert "began before the deployment" in provider.calls[2][1].replace("\n", " ")
+    assert [item.statement for item in outcome.answer.hypotheses] == ["The disk is full"]
+
+    _, outcome = await run(worker, telemetry, ScriptedProvider(blaming))
+    assert [item.strength for item in outcome.answer.hypotheses] == ["weak"]
+    gap = "1 explanation was rated weak, because what supports it began before the deployment"
+    assert gap in outcome.data_gaps
+
+
 async def test_asks_no_model_without_evidence(worker, telemetry):
     _, other = add_called_service(telemetry)
     provider = ScriptedProvider("never asked", checks=[[search(other, "x")]])

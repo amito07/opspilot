@@ -1,3 +1,6 @@
+from dataclasses import replace
+from datetime import timedelta
+
 import pytest
 from conftest import START
 
@@ -57,6 +60,35 @@ def test_how_strong_a_hypothesis_may_be(supports, limit):
     judged = judge(answer_of(("strong", supports, [])), EVIDENCE)
     assert [hypothesis.strength for hypothesis in judged.hypotheses] == ([limit] if limit else [])
     assert judged.without_change == (limit is None)
+
+
+def at(source: str, minute: float, *, is_start: bool = True, changed: bool = True) -> Evidence:
+    time = START + timedelta(minutes=minute)
+    return replace(item(source, changed), first_at=time, is_start=is_start)
+
+
+@pytest.mark.parametrize(
+    ("others", "is_too_late"),
+    [
+        ([at("logs", 12), at("metrics", 13)], False),
+        ([at("logs", 12), at("metrics", 0)], True),
+        ([at("logs", 7), at("metrics", 12)], False),  # a deployment takes some minutes
+        ([at("logs", 6.9), at("metrics", 12)], True),
+        ([at("logs", 0, is_start=False), at("metrics", 12)], False),  # it was there before too
+        ([at("logs", 0, changed=False), at("metrics", 12)], False),
+        ([at("deployments", 0), at("metrics", 12)], False),
+    ],
+)
+def test_a_deployment_cannot_cause_what_began_before_it(others, is_too_late):
+    evidence = {"E1": at("deployments", 12), "E2": others[0], "E3": others[1]}
+    judged = judge(answer_of(("strong", ["E1", "E2", "E3"], [])), evidence)
+    [kept] = judged.hypotheses
+    assert (kept.strength, judged.with_late_deployment) == (
+        ("weak", 1) if is_too_late else ("strong", 0)
+    )
+    # Only if the deployment speaks for the explanation.
+    judged = judge(answer_of(("strong", ["E2", "E3"], ["E1"])), evidence)
+    assert judged.with_late_deployment == 0
 
 
 @pytest.mark.parametrize("strength", ["weak", "moderate", "strong"])

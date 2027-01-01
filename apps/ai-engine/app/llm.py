@@ -68,14 +68,16 @@ Answer with one JSON object and nothing else:
 
 Give at most 3 hypotheses, the most likely first, and at most 5 next steps. Name the deepest cause \
 that the evidence shows. Do not claim anything that it does not show, such as more traffic. For \
-each hypothesis, look for evidence against it. Refer to evidence only by labels that are in the \
+each hypothesis, look for evidence against it. Compare the times: a deployment cannot have caused \
+what began before it. Refer to evidence only by labels that are in the \
 data, such as E1. If the evidence does not support any cause, give no hypotheses.
 """
 
 REPAIR_INSTRUCTIONS = f"""\
 {ANSWER_INSTRUCTIONS}
 Your last answer was refused. It must be one complete JSON object in this form. Each hypothesis \
-needs supporting evidence, may use only labels that are in the data, and may use each only once.
+needs supporting evidence, may use only labels that are in the data, and may use each only once. A \
+deployment is no cause if other evidence began before the deployment.
 """
 
 

@@ -197,7 +197,7 @@ class _Agent:
 
         shown = {label: self.evidence[label] for label in labels}
         answer = await ask(ANSWER_INSTRUCTIONS, "hypotheses", optional=is_optional)
-        if (answer is None or judge(answer, shown).with_wrong_citations) and (
+        if (answer is None or judge(answer, shown).needs_repair) and (
             self._may_ask() if is_optional else self.model_calls < self.budgets.model_calls
         ):
             # A failed repair must not cost what the first answer had.
@@ -463,6 +463,11 @@ class _Agent:
             gaps.append(
                 f"{_count(judged.with_wrong_citations)} left out, because the evidence it cited "
                 "does not exist"
+            )
+        if judged.with_late_deployment:
+            gaps.append(
+                f"{_count(judged.with_late_deployment)} rated weak, because what supports it began "
+                "before the deployment"
             )
         changes: dict[str, object] = {"hypotheses": judged.hypotheses}
         if answer.hypotheses and not judged.hypotheses:
