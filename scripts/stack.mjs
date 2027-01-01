@@ -22,6 +22,7 @@ const TABLES = [
   'investigations',
   'incident_comments',
   'incidents',
+  'deployment_events',
   'metric_samples',
   'application_logs',
   'ingestion_usage',

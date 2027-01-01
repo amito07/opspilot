@@ -177,6 +177,23 @@ export const fixtures: Record<string, Fixture> = {
     insertable: { opspilot_api: 'all', opspilot_worker: [] },
     updatable: { opspilot_api: [], opspilot_worker: [] },
   },
+  deployment_events: {
+    tenantColumn: 'organization_id',
+    parents: ['service_environments'],
+    row: (organizationId, ids) => ({
+      organization_id: organizationId,
+      service_id: ids.services,
+      environment_id: ids.service_environments,
+      timestamp: new Date(),
+      version: randomName(),
+      status: 'succeeded',
+    }),
+    change: () => ({ version: randomName() }),
+    bulkChange: () => ({ version: randomName() }),
+    grants: { opspilot_api: ['insert'], opspilot_worker: ['select'] },
+    insertable: { opspilot_api: 'all', opspilot_worker: [] },
+    updatable: { opspilot_api: [], opspilot_worker: [] },
+  },
   incidents: {
     tenantColumn: 'organization_id',
     parents: ['service_environments'],

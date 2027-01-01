@@ -23,6 +23,9 @@ export type Reason =
   | 'unsupported_metric_type'
   | 'invalid_value'
   | 'invalid_unit'
+  | 'invalid_version'
+  | 'invalid_status'
+  | 'invalid_description'
 
 export interface LogRecord {
   timestamp: Date
@@ -42,6 +45,15 @@ export interface MetricRecord {
   attributes: Record<string, AttributeValue>
 }
 
+const DEPLOYMENT_STATUSES = ['started', 'succeeded', 'failed', 'rolled_back'] as const
+
+export interface DeploymentRecord {
+  timestamp: Date
+  version: string
+  status: (typeof DEPLOYMENT_STATUSES)[number]
+  description: string | null
+}
+
 /** A record with the key that recognizes it when it is sent again. */
 export type Keyed<T> = T & { recordKey: Buffer }
 export type Parsed<T> = { record: Keyed<T> } | { reason: Reason }
@@ -49,13 +61,15 @@ export type Parsed<T> = { record: Keyed<T> } | { reason: Reason }
 const MAX_BYTES = 16_384
 const MAX_ATTRIBUTES = 50
 const MAX_EVENT_ID = 200
+const MAX_DESCRIPTION = 1000
 const MAX_AGE_MS = 24 * 60 * 60 * 1000
 const MAX_AHEAD_MS = 5 * 60 * 1000
 
 // `serviceId` and `environment` are checked by the caller.
-const SHARED_FIELDS = ['serviceId', 'environment', 'eventId', 'timestamp', 'attributes']
-const LOG_FIELDS = new Set([...SHARED_FIELDS, 'severity', 'message', 'traceId', 'spanId'])
-const METRIC_FIELDS = new Set([...SHARED_FIELDS, 'name', 'type', 'value', 'unit'])
+const SHARED_FIELDS = ['serviceId', 'environment', 'eventId', 'timestamp']
+const LOG_FIELDS = new Set([...SHARED_FIELDS, 'attributes', 'severity', 'message', 'traceId', 'spanId'])
+const METRIC_FIELDS = new Set([...SHARED_FIELDS, 'attributes', 'name', 'type', 'value', 'unit'])
+const DEPLOYMENT_FIELDS = new Set([...SHARED_FIELDS, 'version', 'status', 'description'])
 
 // A Map, so that names such as `constructor` are not found.
 const SEVERITIES = new Map<string, Severity>([
@@ -78,6 +92,7 @@ const TIMESTAMP = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|([+-])([0
 const TRACE_ID = /^[0-9a-f]{32}$/i
 const SPAN_ID = /^[0-9a-f]{16}$/i
 const METRIC_NAME = /^[A-Za-z][A-Za-z0-9_./-]{0,127}$/
+const VERSION = /^(?=.*\S).{1,200}$/s
 const UNIT = /^[A-Za-z0-9%{}/._^*-]{1,32}$/
 
 class Rejection extends Error {
@@ -86,7 +101,7 @@ class Rejection extends Error {
   }
 }
 
-// In both parsers the order of the fields decides which reason a record with several faults gets.
+// In each parser the order of the fields decides which reason a record with several faults gets.
 export function parseLog(input: unknown, now: Date): Parsed<LogRecord> {
   return parse(input, LOG_FIELDS, (fields) => ({
     timestamp: readTimestamp(fields.timestamp, now),
@@ -106,6 +121,15 @@ export function parseMetric(input: unknown, now: Date): Parsed<MetricRecord> {
     type: readType(fields.type),
     value: readValue(fields.value),
     unit: readUnit(fields.unit),
+  }))
+}
+
+export function parseDeployment(input: unknown, now: Date): Parsed<DeploymentRecord> {
+  return parse(input, DEPLOYMENT_FIELDS, (fields) => ({
+    timestamp: readTimestamp(fields.timestamp, now),
+    version: readVersion(fields.version),
+    status: readStatus(fields.status),
+    description: readDescription(fields.description),
   }))
 }
 
@@ -215,6 +239,24 @@ function readUnit(value: unknown): string | null {
   if (value === undefined || value === null) return null
   if (!isPlainName(value, UNIT)) throw new Rejection('invalid_unit')
   return value
+}
+
+function readVersion(value: unknown): string {
+  if (!isPlainName(value, VERSION)) throw new Rejection('invalid_version')
+  return value
+}
+
+function readStatus(value: unknown): DeploymentRecord['status'] {
+  if (value === undefined || value === null) return 'succeeded'
+  const status = DEPLOYMENT_STATUSES.find((known) => known === value)
+  if (!status) throw new Rejection('invalid_status')
+  return status
+}
+
+function readDescription(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string' || value.length > MAX_DESCRIPTION) throw new Rejection('invalid_description')
+  return scrub(value)
 }
 
 // A redacted name or ID is useless, so one that holds a secret is refused instead.

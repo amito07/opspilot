@@ -56,7 +56,7 @@ async function newSender(options: { capabilities?: Capability[]; expiresAt?: Dat
     organizationId,
     service: 'payment-service',
     environment: 'production',
-    capabilities: ['logs', 'metrics'],
+    capabilities: ['logs', 'metrics', 'deployments'],
     ...options,
   })
   const { rows } = await admin.query<{ service_id: string; environment_id: string }>(
@@ -392,6 +392,15 @@ test('planted secrets are nowhere', async () => {
   const named = tokens.flatMap(({ secret }) => [metric({ name: secret }), metric({ unit: secret })])
   const metrics = await send(key, { records: [...named, metric()] }, METRICS).expect(202)
   responses.push(metrics.text)
+
+  const now = new Date().toISOString()
+  const deployments = [
+    ...PLANTED.map(({ text }, index) => ({ timestamp: now, version: `v${index}`, description: text })),
+    ...tokens.map(({ secret }) => ({ timestamp: now, version: secret })),
+  ]
+  const deployed = await send(key, { records: deployments }, '/v1/ingestion/deployments').expect(202)
+  expect(deployed.body).toMatchObject({ accepted: PLANTED.length })
+  responses.push(deployed.text)
 
   // Short enough that the parser's own message would repeat all of it.
   const broken = await http

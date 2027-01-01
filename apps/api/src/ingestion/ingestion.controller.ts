@@ -22,4 +22,11 @@ export class IngestionController {
   metrics(@Req() request: CredentialRequest, @Body() body: unknown): Promise<IngestionResult> {
     return this.ingestion.storeMetrics(request.credential, body)
   }
+
+  @Post('deployments')
+  @HttpCode(202)
+  @RequiresCapability('deployments')
+  deployments(@Req() request: CredentialRequest, @Body() body: unknown): Promise<IngestionResult> {
+    return this.ingestion.storeDeployments(request.credential, body)
+  }
 }

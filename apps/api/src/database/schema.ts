@@ -80,19 +80,28 @@ interface TelemetryTable {
   timestamp: Date
   /** The same for a record that is sent again. */
   record_key: Generated<Buffer>
-  /** Written as JSON text. */
-  attributes: ColumnType<Record<string, unknown>, string>
   received_at: Generated<Date>
 }
 
-export interface ApplicationLogsTable extends TelemetryTable {
+interface WithAttributes {
+  /** Written as JSON text. */
+  attributes: ColumnType<Record<string, unknown>, string>
+}
+
+export interface ApplicationLogsTable extends TelemetryTable, WithAttributes {
   severity: string
   message: string
   trace_id: string | null
   span_id: string | null
 }
 
-export interface MetricSamplesTable extends TelemetryTable {
+export interface DeploymentEventsTable extends TelemetryTable {
+  version: string
+  status: string
+  description: string | null
+}
+
+export interface MetricSamplesTable extends TelemetryTable, WithAttributes {
   name: string
   type: string
   value: number
@@ -232,6 +241,7 @@ export interface Database {
   ingestion_usage: IngestionUsageTable
   application_logs: ApplicationLogsTable
   metric_samples: MetricSamplesTable
+  deployment_events: DeploymentEventsTable
   incidents: IncidentsTable
   incident_comments: IncidentCommentsTable
   investigations: InvestigationsTable

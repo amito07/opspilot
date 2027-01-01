@@ -7,7 +7,7 @@ import type { Database } from '../database/schema.js'
 import { TenantDatabase } from '../database/tenant-database.js'
 import { ApiError } from '../http/api-error.js'
 import { useQuota } from './quota.js'
-import { type Keyed, type Parsed, parseLog, parseMetric, type Reason } from './records.js'
+import { type Keyed, type Parsed, parseDeployment, parseLog, parseMetric, type Reason } from './records.js'
 
 export interface IngestionResult {
   /** How many records are new. */
@@ -81,6 +81,13 @@ export class IngestionService {
         attributes: JSON.stringify(attributes),
       }))
       return trx.insertInto('metric_samples').values(rows).onConflict((any) => any.doNothing()).executeTakeFirst()
+    })
+  }
+
+  storeDeployments(scope: CredentialScope, body: unknown): Promise<IngestionResult> {
+    return this.store(scope, body, parseDeployment, (trx, records) => {
+      const rows = records.map(({ recordKey, ...same }) => ({ ...scopeColumns(scope), ...same, record_key: recordKey }))
+      return trx.insertInto('deployment_events').values(rows).onConflict((any) => any.doNothing()).executeTakeFirst()
     })
   }
 
