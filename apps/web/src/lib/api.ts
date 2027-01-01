@@ -19,14 +19,19 @@ export class ApiFailure extends Error {
     method: Method,
     status: number,
     code: string,
-    { message = '', field = null, retryAfter = null }: { message?: string; field?: string | null; retryAfter?: number | null } = {},
+    {
+      message = '',
+      field = null,
+      retryAfter = null,
+      isRepeatable = method === 'GET',
+    }: { message?: string; field?: string | null; retryAfter?: number | null; isRepeatable?: boolean } = {},
   ) {
     super(message)
     this.status = status
     this.code = code
     this.field = field
     this.retryAfter = retryAfter
-    this.mayBeSaved = method !== 'GET' && (code === 'no_answer' || code === 'api_unreachable')
+    this.mayBeSaved = !isRepeatable && (code === 'no_answer' || code === 'api_unreachable')
   }
 }
 
@@ -41,11 +46,21 @@ export function showOrganization(id: string | null): void {
   shownOrganization = id
 }
 
-/** Sends a request to the API. `path` comes after `/v1/`, and its variable parts must be encoded. */
-export async function request<T = void>(method: Method, path: string, body?: unknown): Promise<T> {
+/**
+ * Sends a request to the API. `path` comes after `/v1/`, and its variable parts must be encoded. With an
+ * `idempotencyKey`, sending it again does nothing twice.
+ */
+export async function request<T = void>(
+  method: Method,
+  path: string,
+  body?: unknown,
+  { idempotencyKey }: { idempotencyKey?: string } = {},
+): Promise<T> {
+  const isRepeatable = method === 'GET' || idempotencyKey !== undefined
   const headers = new Headers()
   if (shownOrganization) headers.set('X-Organization-Id', shownOrganization)
   if (body !== undefined) headers.set('Content-Type', 'application/json')
+  if (idempotencyKey !== undefined) headers.set('Idempotency-Key', idempotencyKey)
   let response: Response
   let text: string
   try {
@@ -56,16 +71,17 @@ export async function request<T = void>(method: Method, path: string, body?: unk
     })
     text = await response.text()
   } catch {
-    throw new ApiFailure(method, 0, 'no_answer')
+    throw new ApiFailure(method, 0, 'no_answer', { isRepeatable })
   }
   const answer = text === '' ? undefined : parse(text)
   if (response.ok && answer !== null) return answer as T
-  if (response.ok) throw new ApiFailure(method, response.status, 'no_answer')
+  if (response.ok) throw new ApiFailure(method, response.status, 'no_answer', { isRepeatable })
 
   const { error } = (answer ?? {}) as { error?: { code?: string; message?: string; details?: { field?: string } } }
   const code = error?.code ?? 'unknown'
   if (SESSION_CODES.includes(code)) sessionRefusals.dispatchEvent(new Event(code))
   throw new ApiFailure(method, response.status, code, {
+    isRepeatable,
     message: error?.message,
     // The database finds a taken name, so the API does not say which field that is.
     field: error?.details?.field ?? (code === 'name_taken' ? 'name' : null),
@@ -85,6 +101,27 @@ function parse(text: string): unknown {
 /** Loads something and keeps it up to date. Without a path, it loads nothing. */
 export function useApi<T>(path: string | null) {
   return useSWR<T, ApiFailure>(path, (key: string) => request<T>('GET', key), { shouldRetryOnError: false })
+}
+
+const POLL_MS = 2000
+
+/** Loads something again every two seconds until it is over, but not in a hidden tab. */
+export function usePolling<T>(
+  path: string | null,
+  isOver: (data: T) => boolean,
+  load: (path: string) => Promise<T> = (key) => request<T>('GET', key),
+) {
+  const { data, error, mutate } = useSWR<T, ApiFailure>(path, load, {
+    refreshInterval: (latest) => (latest !== undefined && isOver(latest) ? 0 : POLL_MS),
+    dedupingInterval: POLL_MS / 2,
+    focusThrottleInterval: POLL_MS / 2,
+    // After a failure, SWR rests until a retry succeeds.
+    onErrorRetry: (failure, _key, _config, revalidate, { retryCount }) => {
+      const mayPass = failure.status === 0 || failure.status >= 500
+      if (mayPass) setTimeout(() => void revalidate({ retryCount }), POLL_MS)
+    },
+  })
+  return { data, failure: error, reload: async () => void (await mutate()) }
 }
 
 /** Loads a list part by part. `path` may have a query. */

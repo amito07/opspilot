@@ -1,3 +1,4 @@
+import { investigationStatus } from './investigations'
 import type { Severity, Status, TimelineEntry } from './types'
 
 export const SEVERITIES: Record<Severity, string> = {
@@ -29,19 +30,6 @@ export const NEXT_STATUSES: Record<Status, { status: Status; text: string }[]> =
   closed: [{ status: 'open', text: 'Reopen' }],
 }
 
-const INVESTIGATION_STATUSES: Record<string, string> = {
-  queued: 'Waiting',
-  running: 'Running',
-  completed: 'Completed',
-  inconclusive: 'No cause found',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
-}
-
-export function investigationStatus(status: string): string {
-  return INVESTIGATION_STATUSES[status] ?? status
-}
-
 export const SECRET_REMOVED = 'Something that looked like a secret was removed.'
 
 /** Whether the API has stored another text than the one that was typed. It removes secrets. */
@@ -58,6 +46,18 @@ export function actorOf({ actor }: TimelineEntry): string {
   if (actor.type === 'operator') return 'The operator'
   if (actor.type === 'system') return 'OpsPilot'
   return actor.name ?? 'A former member'
+}
+
+const REVIEWED: Record<string, string> = {
+  accepted: 'accepted an explanation',
+  rejected: 'rejected an explanation',
+  confirmed: 'marked an explanation as the confirmed cause',
+}
+
+/** The investigation that an entry is about, if any. */
+export function investigationOf({ action, targetId, details }: TimelineEntry): string | null {
+  if (action.startsWith('investigation.')) return targetId
+  return typeof details.investigationId === 'string' ? details.investigationId : null
 }
 
 /** The rest of the sentence after the actor. */
@@ -80,9 +80,7 @@ export function describeEntry({ action, details }: TimelineEntry): string {
         ? `finished an investigation: ${investigationStatus(details.status).toLowerCase()}`
         : 'finished an investigation'
     case 'hypothesis.reviewed':
-      return typeof details.decision === 'string'
-        ? `reviewed an explanation: ${details.decision.replaceAll('_', ' ')}`
-        : 'reviewed an explanation'
+      return REVIEWED[String(details.decision)] ?? 'reviewed an explanation'
     default:
       // Newer than this page.
       return `did something that this page does not know (${action})`

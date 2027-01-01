@@ -2,19 +2,20 @@
 
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CancelButton, Dialog } from '@/components/dialog'
 import { Failure, Field, Form, SelectField, TextField } from '@/components/form'
 import { Heading } from '@/components/heading'
 import { LoadMore } from '@/components/load-more'
 import { Loading } from '@/components/loading'
+import { StartInvestigation } from '@/components/start-investigation'
 import { Time } from '@/components/time'
-import { ApiFailure, request, useApi, useApiPages } from '@/lib/api'
+import { ApiFailure, request, useApiPages, usePolling } from '@/lib/api'
 import {
   actorOf,
   describeEntry,
   formatNumber,
-  investigationStatus,
+  investigationOf,
   NEXT_STATUSES,
   SECRET_REMOVED,
   SEVERITIES,
@@ -22,33 +23,49 @@ import {
   STATUSES,
   wasScrubbed,
 } from '@/lib/incidents'
+import { investigationPath, investigationStatus, isRunning } from '@/lib/investigations'
 import { useSession } from '@/lib/session'
 import type { Comment, Incident, IncidentDetail, Severity, Status, Timeline } from '@/lib/types'
 import { useSubmit } from '@/lib/use-submit'
 
 // The refusals that mean that this page shows an older state.
 const OUTDATED = ['invalid_transition', 'incident_closed']
+// As in the API.
+const MAX_INVESTIGATIONS = 20
 
 export default function IncidentPage() {
   const path = `incidents/${encodeURIComponent(useParams<{ id: string }>().id)}`
   const { can, announce } = useSession()
-  const { data: incident, error, mutate } = useApi<IncidentDetail>(path)
+  const { data: incident, failure, reload: reloadIncident } = usePolling<IncidentDetail>(path, isQuiet)
   const timeline = useApiPages<Timeline>(`${path}/timeline`)
   const [isEditing, setEditing] = useState(false)
   const canChange = can('engineer')
+
+  // When an investigation has made a step, the timeline has a new entry.
+  const { reload: reloadTimeline } = timeline
+  const progress = incident?.investigations.map(({ id, status }) => id + status).join()
+  const shownProgress = useRef(progress)
+  useEffect(() => {
+    if (shownProgress.current !== undefined && shownProgress.current !== progress) reloadTimeline()
+    shownProgress.current = progress
+  })
 
   if (!incident) {
     return (
       <>
         <Heading title="Incident" />
-        <Loading failure={error} />
+        <Loading failure={failure} />
       </>
     )
   }
 
   const reload = () => {
-    void mutate()
+    void reloadIncident()
     timeline.reload()
+  }
+  const showAsItIs = () => {
+    announce('Somebody else has changed this incident. This is how it is now.')
+    reload()
   }
   /** Sends a change. If somebody else was faster, shows how the incident is now. */
   const change = async (body: object): Promise<Incident | null> => {
@@ -56,7 +73,7 @@ export default function IncidentPage() {
       return await request<Incident>('PATCH', path, body)
     } catch (failure) {
       if (!(failure instanceof ApiFailure) || !OUTDATED.includes(failure.code)) throw failure
-      announce('Somebody else has changed this incident. This is how it is now.')
+      showAsItIs()
       return null
     }
   }
@@ -101,19 +118,25 @@ export default function IncidentPage() {
 
       <section className="card">
         <h2>Investigations</h2>
+        {canChange && status !== 'closed' && isQuiet(incident) && (
+          <StartInvestigation incidentId={incident.id} outdated={showAsItIs} />
+        )}
         {incident.investigations.length === 0 ? (
           <p className="soft">None yet</p>
         ) : (
           <ul className="list">
             {incident.investigations.map(({ id, status: state, createdAt }) => (
               <li key={id} className="row">
-                <p>
-                  Started <Time at={createdAt} />
-                </p>
+                <Link href={investigationPath(incident.id, id)}>
+                  Investigation of <Time at={createdAt} />
+                </Link>
                 <span className="tag plain">{investigationStatus(state)}</span>
               </li>
             ))}
           </ul>
+        )}
+        {incident.investigations.length >= MAX_INVESTIGATIONS && (
+          <p className="soft">These are the newest {MAX_INVESTIGATIONS}.</p>
         )}
       </section>
 
@@ -135,6 +158,11 @@ export default function IncidentPage() {
                     <p>
                       <bdi>{actorOf(entry)}</bdi> {describeEntry(entry)}
                     </p>
+                    {investigationOf(entry) && (
+                      <p>
+                        <Link href={investigationPath(incident.id, investigationOf(entry)!)}>Open the investigation</Link>
+                      </p>
+                    )}
                     {entry.comment !== undefined && <blockquote className="written">{entry.comment}</blockquote>}
                   </li>
                 ))}
@@ -157,6 +185,11 @@ export default function IncidentPage() {
       )}
     </>
   )
+}
+
+/** Whether no investigation is waiting or running. */
+function isQuiet({ investigations }: IncidentDetail): boolean {
+  return !investigations.some(({ status }) => isRunning(status))
 }
 
 type Change = (body: object) => Promise<Incident | null>

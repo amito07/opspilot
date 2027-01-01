@@ -1,4 +1,4 @@
-import type { Incident, IncidentDetail, TimelineEntry } from '@/lib/types'
+import type { Incident, IncidentDetail, Investigation, Steps, TimelineEntry } from '@/lib/types'
 
 export const INCIDENT_ID = '01900000-0000-7000-8000-000000000041'
 export const SHOP = {
@@ -39,5 +39,33 @@ export const entry = (action: string, changes: Partial<TimelineEntry> = {}): Tim
   actor: { type: 'user', name: 'Ada' },
   targetId: INCIDENT_ID,
   details: {},
+  ...changes,
+})
+
+export const INVESTIGATION_ID = '01900000-0000-7000-8000-000000000051'
+export const investigation = (changes: Partial<Investigation> = {}): Investigation => ({
+  id: INVESTIGATION_ID,
+  incidentId: INCIDENT_ID,
+  parentInvestigationId: null,
+  note: null,
+  status: 'running',
+  errorCode: null,
+  createdAt: '2027-01-01T10:40:00.000Z',
+  startedAt: null,
+  finishedAt: null,
+  ...changes,
+})
+
+type Step = Steps['steps'][number]
+
+export const step = (kind: string, changes: Partial<Step> = {}): Step => ({
+  position: 1,
+  kind,
+  tool: null,
+  service: null,
+  status: 'succeeded',
+  evidenceCount: null,
+  startedAt: '2027-01-01T10:40:01.000Z',
+  finishedAt: '2027-01-01T10:40:02.000Z',
   ...changes,
 })

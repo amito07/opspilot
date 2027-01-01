@@ -1,0 +1,93 @@
+import { act, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { SessionProvider } from '@/lib/session'
+import { usePolling } from '@/lib/api'
+import { broken, fakeApi, type Handler, json, me, refuse } from './fake-api'
+import { router } from './router'
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+function Shown() {
+  const { data, failure } = usePolling<{ n: number; over?: boolean }>('thing', ({ over }) => over === true)
+  return (
+    <p>
+      {data ? `n=${data.n}` : 'nothing'} {failure ? 'failed' : 'fine'}
+    </p>
+  )
+}
+
+const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+async function open(thing: Handler) {
+  const api = fakeApi({ 'GET /v1/auth/me': () => json(me()), 'GET /v1/thing': thing })
+  render(
+    <SessionProvider>
+      <Shown />
+    </SessionProvider>,
+  )
+  await pass(10)
+  return { ...api, asked: () => api.sent('GET', '/v1/thing').length }
+}
+
+test('asks every two seconds until it is over', async () => {
+  let n = 0
+  const { asked } = await open(() => json({ n: ++n, over: n === 3 }))
+  expect(screen.getByText('n=1 fine')).toBeTruthy()
+  await pass(1900)
+  expect(asked()).toBe(1)
+  await pass(200)
+  expect(screen.getByText('n=2 fine')).toBeTruthy()
+  await pass(2100)
+  expect(screen.getByText('n=3 fine')).toBeTruthy()
+  await pass(20_000)
+  expect(asked()).toBe(3)
+})
+
+test('goes on after failed requests, and keeps what it has', async () => {
+  let n = 0
+  const api = await open(() => json({ n: ++n }))
+  const good = api.routes['GET /v1/thing']!
+  api.routes['GET /v1/thing'] = broken
+  await pass(2100)
+  expect(screen.getByText('n=1 failed')).toBeTruthy()
+  await pass(6000)
+  expect(api.asked()).toBeGreaterThanOrEqual(4)
+  api.routes['GET /v1/thing'] = good
+  await pass(2100)
+  expect(screen.getByText('n=2 fine')).toBeTruthy()
+  await pass(2100)
+  expect(screen.getByText('n=3 fine')).toBeTruthy()
+})
+
+test('does not ask again for what does not exist', async () => {
+  const { asked } = await open(() => refuse(404, 'not_found'))
+  await pass(10_000)
+  expect(asked()).toBe(1)
+})
+
+test('rests in a hidden tab, and goes on when it is seen again', async () => {
+  let n = 0
+  const { asked } = await open(() => json({ n: ++n }))
+  const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  await pass(10_000)
+  expect(asked()).toBe(1)
+  state.mockReturnValue('visible')
+  act(() => void document.dispatchEvent(new Event('visibilitychange')))
+  await pass(100)
+  expect(asked()).toBe(2)
+})
+
+test('ends with the session', async () => {
+  const api = await open(() => json({ n: 1 }))
+  api.routes['GET /v1/thing'] = () => refuse(401, 'not_signed_in')
+  await pass(2100)
+  expect(router.path).toMatch(/^\/login/)
+  const before = api.asked()
+  await pass(10_000)
+  expect(api.asked()).toBe(before)
+})
