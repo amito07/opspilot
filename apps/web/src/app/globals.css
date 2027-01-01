@@ -482,3 +482,13 @@ dialog::backdrop {
 .pair {
   display: contents;
 }
+
+.windows {
+  margin: 0.75rem 0;
+}
+
+.list blockquote {
+  margin: 0;
+  padding-left: 0.85rem;
+  border-left: 3px solid var(--line);
+}

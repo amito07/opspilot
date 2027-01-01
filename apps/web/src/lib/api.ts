@@ -1,4 +1,5 @@
 import useSWR from 'swr'
+import useSWRInfinite from 'swr/infinite'
 
 export type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
@@ -74,6 +75,27 @@ function parse(text: string): unknown {
 /** Loads something and keeps it up to date. Without a path, it loads nothing. */
 export function useApi<T>(path: string | null) {
   return useSWR<T, ApiFailure>(path, (key: string) => request<T>('GET', key), { shouldRetryOnError: false })
+}
+
+/** Loads a list part by part. `path` may have a query. */
+export function useApiPages<T extends { nextCursor: string | null }>(path: string | null) {
+  const { data, error, size, setSize, mutate } = useSWRInfinite<T, ApiFailure>(
+    (index: number, before: T | null) => {
+      if (path === null || index === 0) return path
+      if (!before?.nextCursor) return null
+      return `${path}${path.includes('?') ? '&' : '?'}cursor=${encodeURIComponent(before.nextCursor)}`
+    },
+    (key: string) => request<T>('GET', key),
+    { shouldRetryOnError: false },
+  )
+  return {
+    pages: data,
+    failure: error,
+    isLoadingMore: !error && data !== undefined && data.length < size,
+    /** Undefined when everything is there. */
+    loadMore: data?.at(-1)?.nextCursor ? () => void setSize(size + (error ? 0 : 1)) : undefined,
+    reload: () => void mutate(),
+  }
 }
 
 const EXPLANATIONS: Record<string, string> = {
