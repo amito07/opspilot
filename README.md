@@ -22,7 +22,8 @@ On Linux, Ollama listens only on the computer's own address, which containers ca
 | `pnpm smoke:login` | Check sign-in, roles, invites and password resets with test accounts, then remove them |
 | `pnpm smoke:incidents` | Take a test incident from its creation to its end, check the report, the audit log and that another organization sees nothing, then remove it |
 | `pnpm demo` | Send an incident's telemetry, have it investigated, print and check the report, then remove it. See [Demo](#demo) |
-| `pnpm check` | Run linting, type checks and tests. Starts its own test database in Docker |
+| `pnpm check` | Run linting, type checks and tests, then the speed tests on their own. Starts its own test database in Docker |
+| `pnpm speed` | Check that scrubbing stays fast on hostile input. Takes about a minute and a half |
 | `pnpm db:test` | Recreate the test databases, for running one app's tests on its own |
 | `pnpm operator` | Create an organization or a credential (see [Sending telemetry](docs/sending-telemetry.md#create-a-credential)), invite its first admin or reset a password (see [Sign in](#sign-in)), or create an incident, start an investigation and show its report (see [Investigate an incident](#investigate-an-incident)) |
 | `pnpm stack:down` | Stop everything and keep the data |

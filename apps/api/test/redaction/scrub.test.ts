@@ -3,19 +3,6 @@ import { scrub } from '../../src/redaction/scrub.js'
 import { PLANTED } from './planted-secrets.js'
 import { LONG, SHAPES, UNUSUAL } from './shapes.js'
 
-/**
- * The milliseconds that the fastest of several runs takes. A slow pattern slows every run, but a busy computer only
- * some of them, so this notices the first and not the second.
- */
-function fastestRun(text: string, runs = 64): number {
-  const times = Array.from({ length: runs }, () => {
-    const started = performance.now()
-    scrub(text)
-    return performance.now() - started
-  })
-  return Math.min(...times)
-}
-
 test.each(PLANTED)('removes $name', ({ text, secret }) => {
   expect(text).toContain(secret)
   expect(scrub(`before ${text}`)).not.toContain(secret)
@@ -40,13 +27,6 @@ test('replaces IDs in URL paths', () => {
 })
 
 test('returns text that Postgres can store', () => expect(scrub('a\u0000b\ud800c')).toBe('abc'))
-
-test('stays fast on hostile input', () => {
-  for (const piece of ['a', 'select ', 'eyJ', 'password', '1 ', 'x.', '/', '-----BEGIN PRIVATE KEY', 'http://']) {
-    const text = piece.repeat(Math.floor(16_000 / piece.length))
-    expect(64 * fastestRun(text), piece).toBeLessThan(1000) // about one full request
-  }
-})
 
 test.each(SHAPES)('removes the secret from %j', (text) => expect(scrub(text)).not.toContain('planted'))
 
@@ -114,35 +94,6 @@ test.each([
   'Failed to update app .env set PORT = 3',
 ])('keeps %j for the investigation', (text) => expect(scrub(text)).toBe(text))
 
-test.each([
-  ['password="', '\\'],
-  ['password=[', '"'],
-  ['', '\\"@.'],
-  ['', 'token_'],
-  ['', '.x-api-key'],
-  ['', ' - /u:p@tcp('],
-  ['', '<update12345678Bearer null'],
-  ['redis://', '4111 1111 1111 1111@'],
-  ['https://', "?a='"],
-  ['cookie: ', 'a=b;'],
-  ['insert ', '/* '],
-  ['a@', 'b.'],
-  ['', 'cookie:[a= '],
-  ['', '{cookie: (1[=4111 '],
-])('stays fast on %j followed by many %j', (start, piece) => {
-  const text = (start + piece.repeat(16_000)).slice(0, 16_000)
-  expect(64 * fastestRun(text)).toBeLessThan(1000)
-})
-
-test.each(['cookie:[a= ', '{cookie: (1[=4111 ', 'authorization: (a ', 'password=[', 'select a, ', 'delete from a '])(
-  'takes time in proportion to the length of many %j',
-  (piece) => {
-    const fastest = (length: number) => fastestRun(piece.repeat(length).slice(0, length), 15)
-    // Four times the length takes 4 times as long when linear, and 16 times when quadratic.
-    expect(fastest(64_000)).toBeLessThan(fastest(16_000) * 8 + 30)
-  },
-)
-
 test('reaches a stable result however deep a text is nested', () => {
   const nestings = [
     `pass${String.raw`\u001b[`.repeat(7)}${'0m'.repeat(7)}word=hunter2`,
@@ -175,18 +126,6 @@ test.each(LONG)('has no length limit that a secret could hide behind: %#', (text
   const scrubbed = scrub(text)
   expect(scrubbed).not.toContain('hunter2')
   expect(scrubbed).not.toContain('12345678')
-})
-
-test.each([
-  ['', 'update '],
-  ['update ', '\u00a0'],
-  ['merge into ', '\u3000'],
-  ['', 'authorization=&'],
-  ['', 'authorization:a&b='],
-  ['', 'cookie:a`:`'],
-])('is fast for %j followed by many %j', (start, piece) => {
-  const text = (start + piece.repeat(16_000)).slice(0, 16_000)
-  expect(64 * fastestRun(text)).toBeLessThan(1000)
 })
 
 test.each(UNUSUAL)('removes the secret behind an unusual name or character in %j', (text) =>

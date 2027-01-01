@@ -9,6 +9,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:speed": "vitest run --config vitest.speed.config.ts",
     "db:setup": "node dist/database/setup.js"
   },
   "dependencies": {
